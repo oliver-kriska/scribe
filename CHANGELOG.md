@@ -6,6 +6,17 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Fixed
 
+- **One session ccrider lost the messages for no longer keeps
+  `sync --sessions` degraded on every run (#171).** The remine pass
+  reported "max sequence below the mined watermark" each run, so doctor
+  showed a FAIL that never cleared. A session with no messages left in
+  ccrider is now skipped with one log line and no degraded status. A real
+  rewrite (max sequence above 0 but below the watermark) is still degraded,
+  but once per session. Both cases write a `remine_skip` mark on the
+  `wiki/_sessions_log.json` entry so later runs stay silent; the mark is
+  cleared when ccrider's messages change, and the sessions-log merge keeps
+  it across machines.
+
 - **`scribe tier write` no longer bumps `updated:`.** Filling in or
   recomputing `index_tier` is derived metadata, not an edit, but every
   write set `updated:` to today, so one `tier write --missing-only` sweep
