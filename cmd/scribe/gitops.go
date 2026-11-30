@@ -173,6 +173,27 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	return true, beforeSHA != "" && afterSHA != "" && beforeSHA != afterSHA, nil
 }
 
+// rebaseCommitCount is the number of commits the rebase in progress
+// replays, from git's own counter (merge backend: rebase-merge/end; apply
+// backend: rebase-apply/last). 0 when unknown.
+func rebaseCommitCount(repoPath string) int {
+	for _, sub := range []string{"rebase-merge/end", "rebase-apply/last"} {
+		p := runCmd(repoPath, "git", "rev-parse", "--git-path", sub)
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(repoPath, p)
+		}
+		if data, err := os.ReadFile(p); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
 // rebaseInProgress reports whether repoPath has a rebase mid-flight.
 func rebaseInProgress(repoPath string) bool {
 	for _, sub := range []string{"rebase-merge", "rebase-apply"} {
@@ -215,7 +236,11 @@ func autoResolveDerivedConflicts(repoPath string) (bool, error) {
 	if !rebaseInProgress(repoPath) {
 		return false, nil
 	}
-	for round := 0; round < 20 && rebaseInProgress(repoPath); round++ {
+	// Each replayed commit can stop on its own conflict (after a delete
+	// wins, every later local edit of that file conflicts again), so the
+	// cap grows with the number of commits the rebase replays.
+	maxRounds := 20 + rebaseCommitCount(repoPath)
+	for round := 0; round < maxRounds && rebaseInProgress(repoPath); round++ {
 		conflicted := conflictedFiles(repoPath)
 		for _, f := range conflicted {
 			if !derivedRegenerable[f] && semanticMergers[f] == nil {

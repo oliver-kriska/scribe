@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -372,6 +374,7 @@ func TestTeamConflict_UntrackedReportStaysDeleted(t *testing.T) {
 		wantTracked   bool
 	}{
 		{"remote untracks, local modifies", attentionReportFile, true, true, false},
+		// Already handled before #173 (no local blob → git rm); kept as a guard.
 		{"local untracks, remote modifies", attentionReportFile, false, true, false},
 		{"not ignored: local side kept", "wiki/_digest.md", true, false, true},
 	}
@@ -400,6 +403,39 @@ func TestTeamConflict_UntrackedReportStaysDeleted(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTeamConflict_UntrackedReportManyLocalCommits: a machine that stalled
+// for weeks replays more report-changing commits than the old fixed
+// 20-round cap. Once the delete wins, each of them conflicts again, so the
+// pull must still converge and keep the file untracked.
+func TestTeamConflict_UntrackedReportManyLocalCommits(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	isolateEnv(t)
+	seed, bob := baseClones(t, attentionReportFile)
+	mustGit(t, seed, "rm", "-q", "--cached", "--", attentionReportFile)
+	writeKBFile(t, seed, ".gitignore", attentionReportFile+"\n")
+	mustGit(t, seed, "add", ".gitignore")
+	mustGit(t, seed, "commit", "-q", "-m", "untrack")
+	mustGit(t, seed, "push", "-q")
+	const localCommits = 25
+	for day := range localCommits {
+		writeKBFile(t, bob, attentionReportFile, fmt.Sprintf("day %d\n", day))
+		writeKBFile(t, bob, fmt.Sprintf("wiki/day%d.md", day), "note\n")
+		mustGit(t, bob, "add", "-A")
+		mustGit(t, bob, "commit", "-q", "-m", fmt.Sprintf("day %d", day))
+	}
+	if ok, _, err := pullRebase(bob); !ok || err != nil {
+		t.Fatalf("bob pull: ok=%v err=%v", ok, err)
+	}
+	if tracked := strings.TrimSpace(mustGit(t, bob, "ls-files", "--", attentionReportFile)); tracked != "" {
+		t.Errorf("%s re-tracked after the pull", attentionReportFile)
+	}
+	if got := strings.TrimSpace(mustGit(t, bob, "rev-list", "--count", "origin/main..HEAD")); got != strconv.Itoa(localCommits) {
+		t.Errorf("replayed %s local commits, want %d", got, localCommits)
 	}
 }
 

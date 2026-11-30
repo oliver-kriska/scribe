@@ -2268,7 +2268,7 @@ func attentionReportCheck(tracked, hasRemote bool) check {
 	case tracked && hasRemote:
 		c.Status = statusWarn
 		c.Detail = attentionReportFile + " is tracked; it is a per-machine report, so machines that share this KB conflict on it"
-		c.Fix = "git rm --cached " + attentionReportFile + " && echo " + attentionReportFile + " >> .gitignore, then commit and push"
+		c.Fix = "git rm --cached " + attentionReportFile + ", add " + attentionReportFile + " to .gitignore, then commit and push"
 	case tracked:
 		c.Detail = attentionReportFile + " is tracked; no remote, so no pull conflicts"
 	}
