@@ -447,6 +447,25 @@ func TestMineGrownSessionsRemineSkip(t *testing.T) {
 	if len(degraded) != 0 || marks["empty"] != "" || marks["rewritten"] != remineSkipRewritten {
 		t.Fatalf("after messages reappear: degraded = %v, marks = %v", degraded, marks)
 	}
+
+	// A session marked for no messages that later shows a rewrite below
+	// its watermark changes reason, so it is reported (degraded) once more.
+	lostRow := insertFixtureSession(t, db, "lost", "/p", 10, old, old, "")
+	if err := updateSessionsLog(logPath, func(data map[string]any) {
+		data["processed"].(map[string]any)["lost"] = map[string]any{"extracted": minedAt, "through_seq": 100}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if degraded, marks = run(); len(degraded) != 0 || marks["lost"] != remineSkipNoMessages {
+		t.Fatalf("lost, no messages: degraded = %v, marks = %v", degraded, marks)
+	}
+	insertSeqMessage(t, db, lostRow, "user", "partial", 10)
+	if degraded, marks = run(); len(degraded) != 1 || marks["lost"] != remineSkipRewritten {
+		t.Fatalf("lost, rewritten: degraded = %v, marks = %v", degraded, marks)
+	}
+	if degraded, _ = run(); len(degraded) != 0 {
+		t.Fatalf("lost, rewritten again: degraded = %v, want silent", degraded)
+	}
 }
 
 func TestRemineSkipReason(t *testing.T) {

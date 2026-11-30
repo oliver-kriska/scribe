@@ -318,9 +318,9 @@ func withRemineSkip(winner, other json.RawMessage) json.RawMessage {
 	if !ok || reason == "" || entryRemineSkip(winnerEntry) != "" {
 		return winner
 	}
-	winnerSeq, _ := entryThroughSeq(winnerEntry)
-	otherSeq, _ := entryThroughSeq(otherEntry)
-	if winnerSeq != otherSeq {
+	winnerSeq, winnerOK := entryThroughSeq(winnerEntry)
+	otherSeq, otherOK := entryThroughSeq(otherEntry)
+	if !winnerOK || !otherOK || winnerSeq != otherSeq {
 		return winner
 	}
 	carried := maps.Clone(winnerMap)
