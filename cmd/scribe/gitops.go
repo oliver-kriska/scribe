@@ -231,6 +231,13 @@ func autoResolveDerivedConflicts(repoPath string) (bool, error) {
 				}
 				continue
 			}
+			if deleteWinsConflict(repoPath, f) {
+				if _, err := runCmdErr(repoPath, "git", "rm", "-q", "--", f); err != nil {
+					_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
+					return false, fmt.Errorf("removing %s during auto-resolve failed: %w (rebase aborted)", f, err)
+				}
+				continue
+			}
 			// Either side works — the file regenerates right after the
 			// pull. --theirs picks the local-commit version during a
 			// rebase; a delete/modify conflict has no blob to check out,
@@ -268,6 +275,22 @@ func autoResolveDerivedConflicts(repoPath string) (bool, error) {
 		return false, errors.New("rebase did not converge while auto-resolving derived files (aborted)")
 	}
 	return true, nil
+}
+
+// deleteWinsConflict reports a delete/modify conflict (one side has no
+// blob) on a path the KB ignores. The delete must win: keeping the
+// modified side re-tracks a file a teammate untracked, and a tracked
+// file ignores .gitignore from then on. Callers only ask for derived
+// files, where either side is acceptable. --no-index because the
+// unmerged path is still in the index.
+func deleteWinsConflict(repoPath, rel string) bool {
+	_, oursErr := runCmdErr(repoPath, "git", "cat-file", "-e", ":2:"+rel)
+	_, theirsErr := runCmdErr(repoPath, "git", "cat-file", "-e", ":3:"+rel)
+	if (oursErr == nil) == (theirsErr == nil) {
+		return false
+	}
+	_, err := runCmdErr(repoPath, "git", "check-ignore", "-q", "--no-index", "--", rel)
+	return err == nil
 }
 
 func firstLine(s string) string {

@@ -305,22 +305,7 @@ func TestTeamConflict_DigestAutoResolves(t *testing.T) {
 // same-file rebase conflict waiting for pullRebase(bob).
 func divergentClones(t *testing.T, rel string) (seed, bob string) {
 	t.Helper()
-	tmp := t.TempDir()
-	remote := filepath.Join(tmp, "remote.git")
-	mustGit(t, tmp, "init", "--bare", "-b", "main", remote)
-
-	seed = filepath.Join(tmp, "seed")
-	writeKBFile(t, seed, rel, "base line\n")
-	mustGit(t, seed, "init", "-b", "main")
-	setIdentity(t, seed, "Seed")
-	mustGit(t, seed, "add", "-A")
-	mustGit(t, seed, "commit", "-q", "-m", "base")
-	mustGit(t, seed, "remote", "add", "origin", remote)
-	mustGit(t, seed, "push", "-q", "-u", "origin", "main")
-
-	bob = filepath.Join(tmp, "bob")
-	mustGit(t, tmp, "clone", "-q", remote, bob)
-	setIdentity(t, bob, "Bob")
+	seed, bob = baseClones(t, rel)
 
 	// seed advances the shared file on the remote ...
 	writeKBFile(t, seed, rel, "seed change\n")
@@ -330,5 +315,111 @@ func divergentClones(t *testing.T, rel string) (seed, bob string) {
 	// ... while bob commits a conflicting change locally (no pull yet).
 	writeKBFile(t, bob, rel, "bob change\n")
 	mustGit(t, bob, "commit", "-q", "-a", "-m", "bob edit")
+	return seed, bob
+}
+
+// TestTeamConflict_AttentionReportConverges: both machines rewrite the
+// per-machine NEEDS-ATTENTION.md between pulls (#173). The rebase must
+// resolve it, and both clones must push and end on the same commit.
+func TestTeamConflict_AttentionReportConverges(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	isolateEnv(t)
+	seed, bob := divergentClones(t, attentionReportFile)
+
+	if ok, _, err := pullRebase(bob); !ok || err != nil {
+		t.Fatalf("bob pull: ok=%v err=%v", ok, err)
+	}
+	mustGit(t, bob, "push", "-q")
+	if ok, _, err := pullRebase(seed); !ok || err != nil {
+		t.Fatalf("seed pull: ok=%v err=%v", ok, err)
+	}
+	if a, b := gitSHA(seed), gitSHA(bob); a != b {
+		t.Errorf("clones did not converge: seed %s, bob %s", a, b)
+	}
+}
+
+// TestTeamConflict_UntrackedReportStaysDeleted: one clone untracks the
+// report (git rm --cached + .gitignore) while the other commits a change
+// to it. In either direction the delete wins, so no pull re-tracks it.
+// A derived file the KB does not ignore keeps today's rule (local side).
+func TestTeamConflict_UntrackedReportStaysDeleted(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	isolateEnv(t)
+	untrack := func(root, rel string, ignore bool) {
+		if !ignore {
+			mustGit(t, root, "rm", "-q", "--", rel) // a plain delete
+			mustGit(t, root, "commit", "-q", "-m", "delete "+rel)
+			return
+		}
+		mustGit(t, root, "rm", "-q", "--cached", "--", rel)
+		writeKBFile(t, root, ".gitignore", rel+"\n")
+		mustGit(t, root, "add", ".gitignore")
+		mustGit(t, root, "commit", "-q", "-m", "untrack "+rel)
+	}
+	modify := func(root, rel string) {
+		writeKBFile(t, root, rel, "changed on "+filepath.Base(root)+"\n")
+		mustGit(t, root, "commit", "-q", "-a", "-m", "edit "+rel)
+	}
+	cases := []struct {
+		name          string
+		rel           string
+		remoteUntrack bool // true: the remote untracks, bob modifies; false: the reverse
+		ignore        bool // the untracking commit also adds the .gitignore line
+		wantTracked   bool
+	}{
+		{"remote untracks, local modifies", attentionReportFile, true, true, false},
+		{"local untracks, remote modifies", attentionReportFile, false, true, false},
+		{"not ignored: local side kept", "wiki/_digest.md", true, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seed, bob := baseClones(t, tc.rel)
+			if tc.remoteUntrack {
+				untrack(seed, tc.rel, tc.ignore)
+				modify(bob, tc.rel)
+			} else {
+				modify(seed, tc.rel)
+				untrack(bob, tc.rel, tc.ignore)
+			}
+			mustGit(t, seed, "push", "-q")
+			if ok, _, err := pullRebase(bob); !ok || err != nil {
+				t.Fatalf("bob pull: ok=%v err=%v", ok, err)
+			}
+			mustGit(t, bob, "push", "-q")
+			if ok, _, err := pullRebase(seed); !ok || err != nil {
+				t.Fatalf("seed pull: ok=%v err=%v", ok, err)
+			}
+			for _, root := range []string{seed, bob} {
+				tracked := strings.TrimSpace(mustGit(t, root, "ls-files", "--", tc.rel)) != ""
+				if tracked != tc.wantTracked {
+					t.Errorf("%s: %s tracked=%v, want %v", filepath.Base(root), tc.rel, tracked, tc.wantTracked)
+				}
+			}
+		})
+	}
+}
+
+// baseClones is divergentClones without the edits: a bare remote holding
+// rel, a seed repo that pushed it, and a bob clone of the remote.
+func baseClones(t *testing.T, rel string) (seed, bob string) {
+	t.Helper()
+	tmp := t.TempDir()
+	remote := filepath.Join(tmp, "remote.git")
+	mustGit(t, tmp, "init", "--bare", "-b", "main", remote)
+	seed = filepath.Join(tmp, "seed")
+	writeKBFile(t, seed, rel, "base line\n")
+	mustGit(t, seed, "init", "-b", "main")
+	setIdentity(t, seed, "Seed")
+	mustGit(t, seed, "add", "-A")
+	mustGit(t, seed, "commit", "-q", "-m", "base")
+	mustGit(t, seed, "remote", "add", "origin", remote)
+	mustGit(t, seed, "push", "-q", "-u", "origin", "main")
+	bob = filepath.Join(tmp, "bob")
+	mustGit(t, tmp, "clone", "-q", remote, bob)
+	setIdentity(t, bob, "Bob")
 	return seed, bob
 }

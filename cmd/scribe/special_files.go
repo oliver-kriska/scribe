@@ -50,6 +50,10 @@ var specialKBFiles = map[string]specialFileSpec{
 	// Regenerated wholesale by `scribe hot` on every sync, so a
 	// conflict here carries no information either.
 	"wiki/_hot.md": {Class: classDerivedRegenerable},
+	// Per-machine doctor report: either side is fine, every machine
+	// rewrites it daily. Gitignored by the template; covers KBs that
+	// still track it.
+	attentionReportFile: {Class: classDerivedRegenerable},
 
 	"scripts/extraction-ledger.json": {Class: classSemanticMerge, Merge: mergeLedgerContent, AutoStage: true},
 	"scripts/dream-lease.json":       {Class: classSemanticMerge, Merge: mergeLeaseContent},

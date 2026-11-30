@@ -6,6 +6,16 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Fixed
 
+- **`NEEDS-ATTENTION.md` no longer stops team KB pulls** (#173). The
+  report describes one machine, but KBs tracked it, so two machines that
+  rewrote it between pulls hit a rebase conflict that aborted every pull
+  until someone merged by hand. `scribe init` now gitignores it. For KBs
+  that still track it, a content conflict takes either side, and a
+  delete/modify conflict on it lets the delete win once `.gitignore`
+  lists it, so a pull never re-tracks a file a teammate untracked.
+  `scribe doctor` warns (`attention-report`) when the file is tracked in a
+  KB with a remote, and prints the `git rm --cached` fix.
+
 - **`scribe tier write` no longer bumps `updated:`.** Filling in or
   recomputing `index_tier` is derived metadata, not an edit, but every
   write set `updated:` to today, so one `tier write --missing-only` sweep
