@@ -1207,6 +1207,11 @@ and for `scribe digest`; dream does not read it.
   skip. The holder releases the lease when its run ends; a lease left behind
   expires after 6 hours and becomes stealable. Best-effort — with the remote unreachable, two machines may dream
   once concurrently, which only costs duplicate consolidation churn.
+- **The weekly dream runs once per team.** After its pull, a full `scribe dream`
+  skips (run record `skipped`, exit 0) when the shared branch already has a
+  `dream: <date> (N files)` commit from any machine in the last 3 days;
+  `scribe dream --force` runs anyway. `scribe doctor` counts that commit as a
+  fresh dream on every machine. The nightly `dream --hot` stays per machine.
 - **One machine-level schedule serves every registered KB.** The macOS
   LaunchAgents and generated Linux crontab lines run `scribe each` across
   `scribe kb list`. Register secondary KBs explicitly with `scribe kb add`; on
