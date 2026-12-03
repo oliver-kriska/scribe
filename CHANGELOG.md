@@ -4,6 +4,17 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **Team KBs run the weekly full dream once per team, not once per
+  machine** (#175). The lease only stopped two dreams overlapping, so each
+  machine ran its own full pass. After its pull, a full `scribe dream` now
+  skips when the shared branch has a full-dream commit from any machine in
+  the last 3 days (`--force` overrides), and `scribe doctor` counts that
+  commit as a fresh dream instead of warning. The 3-day window is doctor's
+  10-day dream budget minus the weekly slot, so a skip never makes a working
+  team read as stale. `dream --hot` and solo KBs are unchanged.
+
 ## [0.7.2] — 2026-12-07
 
 `absorb.carry_sections: on` is now safe to turn on: it re-adds the

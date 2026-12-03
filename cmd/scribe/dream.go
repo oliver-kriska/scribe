@@ -16,6 +16,7 @@ type DreamCmd struct {
 	Model  string `help:"Claude model to use." default:"sonnet"`
 	Hot    bool   `help:"Run the daily hot-domain mini consolidation instead of the full weekly cycle." name:"hot"`
 	Domain string `help:"Explicit domain override for --hot (skips auto-selection and the churn-threshold gate)." name:"domain"`
+	Force  bool   `help:"Team KBs: run the full dream even if one already ran on the shared branch this week. No effect with --hot." name:"force"`
 }
 
 // dreamMonolithicTools is the tool grant for the monolithic dream. prompts/
@@ -81,6 +82,18 @@ func (d *DreamCmd) Run() error {
 	// only one machine runs it per window — replaces the manual "run
 	// dream on one machine only" rule. Solo KBs skip the round-trip.
 	if cfg.Team {
+		// Once per team, not once per machine: skip when the shared
+		// branch already has a recent full dream. Checked before the
+		// lease so a skip writes no lease commits.
+		if !d.Force {
+			if _, _, err := pullRebase(root); err != nil {
+				logMsg("dream", "team dream check pull failed: %s (checking local history)", err)
+			}
+			if reason, skip := teamDreamSkipReason(root, time.Now()); skip {
+				logMsg("dream", "%s — skipping this cycle; --force to override", reason)
+				return skipRun(reason)
+			}
+		}
 		acquired, holder := acquireDreamLease(root, time.Now())
 		if !acquired {
 			logMsg("dream", "dream lease held by %s — skipping this cycle", holder)
@@ -125,7 +138,7 @@ func (d *DreamCmd) Run() error {
 		}
 	}
 
-	return commitDreamCycle(root, today, "dream", preCount)
+	return commitDreamCycle(root, today, fullDreamCommitPrefix, preCount)
 }
 
 // commitDreamCycle runs the shared post-LLM tail for both the full weekly
