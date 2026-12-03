@@ -31,9 +31,9 @@ func TestFullDreamSubjectRe(t *testing.T) {
 	}
 }
 
-// commitAt makes an empty commit with fixed author and committer dates so
+// commitWithDates makes an empty commit with fixed author and committer dates so
 // the window tests never depend on the wall clock.
-func commitAt(t *testing.T, dir, subject string, authored, committed time.Time) {
+func commitWithDates(t *testing.T, dir, subject string, authored, committed time.Time) {
 	t.Helper()
 	cmd := exec.CommandContext(context.Background(), "git", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", subject)
 	cmd.Dir = dir
@@ -81,9 +81,9 @@ func TestTeamDreamSkipReason(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := initTestGitRepo(t, "Alice")
-			commitAt(t, repo, "base", hoursAgo(30*24), hoursAgo(30*24))
+			commitWithDates(t, repo, "base", hoursAgo(30*24), hoursAgo(30*24))
 			for _, c := range tt.commits {
-				commitAt(t, repo, c.subject, c.authored, c.committed)
+				commitWithDates(t, repo, c.subject, c.authored, c.committed)
 			}
 			reason, skip := teamDreamSkipReason(repo, now)
 			if skip != tt.wantSkip {
@@ -135,7 +135,7 @@ func TestDreamSkipsWhenTeammateDreamed(t *testing.T) {
 func TestCheckFreshnessCountsTeamDream(t *testing.T) {
 	now := time.Now()
 	repo := initTestGitRepo(t, "Bob")
-	commitAt(t, repo, "dream: 2026-12-01 (5 files)", now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	commitWithDates(t, repo, "dream: 2026-12-01 (5 files)", now.Add(-48*time.Hour), now.Add(-48*time.Hour))
 
 	dreamRow := func(team bool) check {
 		for _, c := range checkFreshness(repo, now, team) {
