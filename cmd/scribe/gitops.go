@@ -587,9 +587,18 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 		ok, err := resolveAutostashConflicts(repoPath)
 		return pullResolution{resolved: ok, stashResolved: ok}, err
 	}
+	// Per-file lines wait for the outcome: an abort in a later round
+	// undoes every earlier round's resolutions.
+	var notes []string
+	abort := func() {
+		_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
+		logResolutionNotes(notes, true)
+	}
 	for round := 0; round < maxRounds && rebaseInProgress(repoPath); round++ {
-		if err := resolveConflictedFiles(repoPath, conflictedFiles(repoPath)); err != nil {
-			_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
+		roundNotes, err := resolveConflictedFiles(repoPath, conflictedFiles(repoPath))
+		notes = append(notes, roundNotes...)
+		if err != nil {
+			abort()
 			return pullResolution{}, fmt.Errorf("%w (rebase aborted, working tree restored)", err)
 		}
 		// A resolution identical to the upstream side empties the
@@ -602,6 +611,7 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 				if rebaseInProgress(repoPath) {
 					continue
 				}
+				logResolutionNotes(notes, false)
 				return pullResolution{}, fmt.Errorf("rebase --skip failed: %w", err)
 			}
 			continue
@@ -612,13 +622,15 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 			if rebaseInProgress(repoPath) {
 				continue // stopped on the next commit's conflicts — next round
 			}
+			logResolutionNotes(notes, false)
 			return pullResolution{}, fmt.Errorf("rebase --continue failed: %w", err)
 		}
 	}
 	if rebaseInProgress(repoPath) {
-		_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
+		abort()
 		return pullResolution{}, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (aborted)", maxRounds)
 	}
+	logResolutionNotes(notes, false)
 	// The finished rebase re-applies the autostash, which can conflict too.
 	stashOK, err := resolveAutostashConflicts(repoPath)
 	return pullResolution{resolved: true, stashResolved: stashOK}, err
@@ -643,15 +655,20 @@ func resolveAutostashConflicts(repoPath string) (bool, error) {
 	if len(conflicted) == 0 {
 		return false, nil
 	}
-	if err := resolveConflictedFiles(repoPath, conflicted); err != nil {
+	// No rebase to abort here: what was resolved stays resolved.
+	notes, err := resolveConflictedFiles(repoPath, conflicted)
+	logResolutionNotes(notes, false)
+	if err != nil {
 		return false, fmt.Errorf("%w: %w (local edits are kept in the stash: git stash list)", errAutostashNeedsHuman, err)
 	}
 	return true, nil
 }
 
 // resolveConflictedFiles resolves every file or none: when any file needs
-// a human, nothing is touched and the error names all of them.
-func resolveConflictedFiles(repoPath string, files []string) error {
+// a human, nothing is touched and the error names all of them. It
+// returns one log line per file it resolved (see resolveConflictedFile),
+// also those resolved before a later file failed.
+func resolveConflictedFiles(repoPath string, files []string) ([]string, error) {
 	rules := make([]conflictRule, 0, len(files))
 	var manual []string
 	for _, f := range files {
@@ -662,14 +679,30 @@ func resolveConflictedFiles(repoPath string, files []string) error {
 		rules = append(rules, rule)
 	}
 	if len(manual) > 0 {
-		return fmt.Errorf("conflict in %s needs manual resolution", sanitizeLogLine(strings.Join(manual, ", ")))
+		return nil, fmt.Errorf("conflict in %s needs manual resolution", sanitizeLogLine(strings.Join(manual, ", ")))
 	}
+	var notes []string
 	for i, f := range files {
-		if err := resolveConflictedFile(repoPath, f, rules[i]); err != nil {
-			return err
+		note, err := resolveConflictedFile(repoPath, f, rules[i])
+		if err != nil {
+			return notes, err
+		}
+		if note != "" {
+			notes = append(notes, note)
 		}
 	}
-	return nil
+	return notes, nil
+}
+
+// logResolutionNotes logs the per-file lines of an auto-resolve.
+// rolledBack marks lines whose resolution a rebase abort undid.
+func logResolutionNotes(notes []string, rolledBack bool) {
+	for _, n := range notes {
+		if rolledBack {
+			n += " (rolled back)"
+		}
+		logMsg("git", "%s", n)
+	}
 }
 
 // conflictResolve names how resolveConflictedFile settles a file.
@@ -771,8 +804,12 @@ func specClassFor(rel string) specialFileClass {
 	return spec.Class
 }
 
-// resolveConflictedFile settles and stages one file by its rule.
-func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
+// resolveConflictedFile settles and stages one file by its rule. It
+// returns the line to log for the file instead of logging it: the
+// rebase can still abort in a later round, which rolls this back, so
+// the caller logs the lines once it knows the outcome.
+func resolveConflictedFile(repoPath, rel string, rule conflictRule) (string, error) {
+	var note string
 	switch rule.resolve {
 	case resolveKeepModified:
 		// The driver is not called for delete/modify. Keep the edit: a
@@ -782,37 +819,33 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 			side = "--ours"
 		}
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", side, "--", rel); err != nil {
-			return fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
-		logMsg("git", "delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
+		note = fmt.Sprintf("delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
 	case resolveMerge:
-		if !semanticResolve(repoPath, rel) {
-			return fmt.Errorf("semantic merge of %s failed", sanitizeLogLine(rel))
+		if err := semanticResolve(repoPath, rel); err != nil {
+			return "", fmt.Errorf("semantic merge of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(truncateBytes(err.Error(), 300)))
 		}
-		logMsg("git", "pull conflict in %s: merged both sides", sanitizeLogLine(rel))
-		return nil
+		return fmt.Sprintf("pull conflict in %s: merged both sides", sanitizeLogLine(rel)), nil
 	case resolveDelete:
 		// --cached: the file is ignored, so it stays on disk untracked
 		// instead of vanishing until its producer rewrites it.
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "rm", "--cached", "-q", "--", rel); err != nil {
-			return fmt.Errorf("untracking %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("untracking %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
-		logMsg("git", "delete/modify conflict on %s: kept the delete (ignored by .gitignore; the local copy stays untracked)", sanitizeLogLine(rel))
-		return nil
+		return fmt.Sprintf("delete/modify conflict on %s: kept the delete (ignored by .gitignore; the local copy stays untracked)", sanitizeLogLine(rel)), nil
 	case resolveEitherSide:
 		// Either side works — the file regenerates right after the pull.
 		// --theirs picks the local-commit version during a rebase.
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", "--theirs", "--", rel); err != nil {
-			return fmt.Errorf("checking out %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("checking out %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
+		note = fmt.Sprintf("pull conflict in %s: kept local side (%s)", sanitizeLogLine(rel), derivedResolutionNote(rel))
 	}
 	if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel); err != nil {
-		return fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+		return "", fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 	}
-	if rule.resolve == resolveEitherSide {
-		logMsg("git", "pull conflict in %s: kept local side (%s)", sanitizeLogLine(rel), derivedResolutionNote(rel))
-	}
-	return nil
+	return note, nil
 }
 
 func firstLine(s string) string {

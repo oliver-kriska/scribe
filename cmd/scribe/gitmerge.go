@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -31,20 +33,21 @@ import (
 // conflict.
 
 // semanticResolve merges one conflicted path during a rebase and stages
-// the result. Returns false when the blobs can't be read or written,
-// when the merger refuses (a nil result for non-empty sides: one side
-// would not parse, and writing the other alone would drop its entries),
-// or when the path is not a regular file inside the repo — the caller
-// aborts the rebase so a human merges it.
-func semanticResolve(repoPath, rel string) bool {
+// the result. It fails, saying why, when the blobs can't be read or
+// written, when the merger refuses (a nil result for non-empty sides: one
+// side would not parse, and writing the other alone would drop its
+// entries), or when the path is not a regular file inside the repo — the
+// caller aborts the rebase so a human merges it, and the abort message
+// carries the reason.
+func semanticResolve(repoPath, rel string) error {
 	merge := mergeFuncFor(rel)
 	if merge == nil {
-		return false
+		return errors.New("no semantic merger for this path")
 	}
 	ours, oursErr := gitShowBytes(repoPath, ":2:"+rel)
 	theirs, theirsErr := gitShowBytes(repoPath, ":3:"+rel)
 	if oursErr != nil && theirsErr != nil {
-		return false
+		return errors.New("neither side of the conflict could be read from the index")
 	}
 	if oursErr != nil {
 		ours = nil
@@ -62,7 +65,7 @@ func semanticResolve(repoPath, rel string) bool {
 		merged = merge(ours, theirs)
 	}
 	if merged == nil && (len(ours) > 0 || len(theirs) > 0) {
-		return false
+		return errors.New("one side does not parse, so merging would drop its entries")
 	}
 	// A teammate can commit the path (or a parent dir) as a symlink;
 	// writing through it would land outside the KB. Refuse anything that
@@ -70,19 +73,21 @@ func semanticResolve(repoPath, rel string) bool {
 	abs := filepath.Join(repoPath, rel)
 	if fi, err := os.Lstat(abs); err == nil {
 		if !fi.Mode().IsRegular() {
-			return false
+			return fmt.Errorf("the file is not a regular file (%s), refusing to write through it", fi.Mode().Type())
 		}
 	} else if !os.IsNotExist(err) {
-		return false
+		return fmt.Errorf("cannot stat the file: %w", err)
 	}
 	if symlinkEscapes(repoPath, abs) {
-		return false
+		return errors.New("a parent directory is a symlink leading outside the KB, refusing to write through it")
 	}
 	if err := writeFileAtomic(abs, merged, 0o644); err != nil {
-		return false
+		return fmt.Errorf("writing the merged file failed: %w", err)
 	}
-	_, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel)
-	return err == nil
+	if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel); err != nil {
+		return fmt.Errorf("git add of the merged file failed: %s", firstLine(out))
+	}
+	return nil
 }
 
 // mergeLedgerContent unions the extraction-ledger maps, keeping the

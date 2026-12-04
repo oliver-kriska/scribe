@@ -623,6 +623,9 @@ func TestPullRebaseAbortsOnUnparseableLogSide(t *testing.T) {
 	if err == nil || ok {
 		t.Fatalf("pull must fail on an unmergeable %s, got ok=%v err=%v", rel, ok, err)
 	}
+	if !strings.Contains(err.Error(), "does not parse") {
+		t.Errorf("abort message does not say why the merge failed: %v", err)
+	}
 	if rebaseInProgress(clone) {
 		t.Fatal("rebase left in progress; it must be aborted")
 	}
@@ -656,11 +659,91 @@ func TestSemanticResolveRefusesSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if semanticResolve(clone, rel) {
-		t.Error("semanticResolve resolved through a symlink; want refusal")
+	if err := semanticResolve(clone, rel); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("semanticResolve through a symlink = %v; want a refusal naming the reason", err)
 	}
 	if got, _ := os.ReadFile(outside); string(got) != "outside\n" {
 		t.Errorf("symlink target was written: %q", got)
+	}
+}
+
+// TestSemanticResolveRefusesSymlinkedParent: the file itself is regular,
+// but its directory is a symlink leading out of the KB (symlinkEscapes).
+// Lstat on the file follows the parent link, so only the escape check
+// stands between the merge and a write outside the repo.
+func TestSemanticResolveRefusesSymlinkedParent(t *testing.T) {
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel,
+		`{}`+"\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n",
+		`{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	if _, err := runCmdErr(clone, "git", "pull", "--rebase"); err == nil || !rebaseInProgress(clone) {
+		t.Fatalf("expected a conflicted rebase, got err=%v", err)
+	}
+
+	outsideDir := filepath.Join(t.TempDir(), "wiki")
+	wikiDir := filepath.Join(clone, "wiki")
+	if err := os.Rename(wikiDir, outsideDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, wikiDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(wikiDir)
+		_ = os.Rename(outsideDir, wikiDir)
+		_, _ = runCmdErr(clone, "git", "rebase", "--abort")
+	})
+	outside := filepath.Join(outsideDir, "_absorb_log.json")
+	before, err := os.ReadFile(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := semanticResolve(clone, rel); err == nil || !strings.Contains(err.Error(), "symlink leading outside the KB") {
+		t.Errorf("semanticResolve through a symlinked parent = %v; want a refusal naming the reason", err)
+	}
+	if got, _ := os.ReadFile(outside); !bytes.Equal(got, before) {
+		t.Errorf("file behind the symlinked parent was written: %q", got)
+	}
+}
+
+// TestPullRebaseRollsBackEarlierRoundLines: round one merges the log, round
+// two stops on a file only a person can merge and aborts the rebase. The
+// round-one merge is undone, so its line must not read as done.
+func TestPullRebaseRollsBackEarlierRoundLines(t *testing.T) {
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel,
+		`{}`+"\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n",
+		`{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	origin := strings.TrimSpace(runCmd(clone, "git", "remote", "get-url", "origin"))
+	mate := filepath.Join(t.TempDir(), "mate")
+	gitRun(t, t.TempDir(), "clone", "-q", origin, mate)
+	gitRun(t, mate, "config", "user.name", "Mate")
+	gitRun(t, mate, "config", "user.email", "m@example.com")
+	writeKBFile(t, mate, "README.md", "mate\n")
+	gitRun(t, mate, "add", ".")
+	gitRun(t, mate, "commit", "-q", "-m", "mate readme")
+	gitRun(t, mate, "push", "-q", "origin", "HEAD:main")
+	writeKBFile(t, clone, "README.md", "bob\n")
+	gitRun(t, clone, "add", ".")
+	gitRun(t, clone, "commit", "-q", "-m", "bob readme")
+	logs := captureSlog(t)
+
+	ok, _, err := pullRebase(clone)
+	if err == nil || ok || !strings.Contains(err.Error(), "README.md needs manual resolution") {
+		t.Fatalf("pull must abort on the README conflict, got ok=%v err=%v", ok, err)
+	}
+	if rebaseInProgress(clone) {
+		t.Fatal("rebase left in progress; it must be aborted")
+	}
+	got := logs.String()
+	if !strings.Contains(got, "pull conflict in "+rel+": merged both sides (rolled back)") {
+		t.Errorf("log does not mark the round-one merge as rolled back:\n%s", got)
+	}
+	if strings.Contains(got, "merged both sides\"") || strings.Contains(got, "merged both sides\n") {
+		t.Errorf("log reports the rolled-back merge as done:\n%s", got)
 	}
 }
 

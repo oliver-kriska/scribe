@@ -249,6 +249,12 @@ about half were false positives and are listed in the research note, not here.
   run** (follow-up to #164). A rejected push pulls first; the end-of-run
   retry now reindexes and surfaces subscribed arrivals when that moved
   HEAD, as the pull at the start of sync does.
+- **A pull that aborts on a team-file conflict says why** (follow-up to
+  #154). The error names the reason the semantic merge refused (a side
+  that does not parse, a symlink, a failed write or `git add`) instead of
+  only "semantic merge failed". Per-file "merged both sides" lines are now
+  logged once the pull's outcome is known, and marked "(rolled back)" when
+  a later conflict aborted the rebase.
 
 ## [0.6.3] — 2026-11-13
 
