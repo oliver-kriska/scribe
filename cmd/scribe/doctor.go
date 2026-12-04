@@ -1281,9 +1281,7 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		})
 	}
 
-	if hasGit(root) {
-		out = append(out, attentionReportCheck(repoFileTracked(root, attentionReportFile), gitRemoteURL(root) != ""))
-	}
+	out = append(out, gitStateChecks(root, cfg)...)
 
 	// scribe.yaml scaffolded before an option existed never mentions it —
 	// no migration needed (absent keys default safely), but the user
@@ -2271,6 +2269,22 @@ func humanBytes(n int64) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+// gitStateChecks are checkState's git-repo rows: the tracked attention
+// report, the merge driver, and a rebase left in progress.
+func gitStateChecks(root string, cfg *ScribeConfig) []check {
+	var out []check
+	if hasGit(root) {
+		out = append(out, attentionReportCheck(repoFileTracked(root, attentionReportFile), gitRemoteURL(root) != ""))
+	}
+	if ck, ok := mergeDriverCheck(root, cfg != nil && cfg.Team); ok {
+		out = append(out, ck)
+	}
+	if ck, ok := rebaseInProgressCheck(root); ok {
+		out = append(out, ck)
+	}
+	return out
 }
 
 // attentionReportCheck flags a tracked NEEDS-ATTENTION.md in a KB that
