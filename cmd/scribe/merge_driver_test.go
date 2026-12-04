@@ -86,14 +86,6 @@ func TestMergeArticle(t *testing.T) {
 			want: []string{"title: Y", "tail from b"},
 		},
 		{
-			name:   "both changed a scalar: lexical pick",
-			base:   base,
-			a:      strings.Replace(base, "title: X", "title: Zed", 1),
-			b:      strings.Replace(base, "title: X", "title: Alpha", 1),
-			want:   []string{"title: Alpha"},
-			absent: []string{"Zed"},
-		},
-		{
 			name: "bodies edited in different places merge cleanly",
 			base: base,
 			a:    strings.Replace(base, "line one", "line ONE", 1),
@@ -575,7 +567,7 @@ func TestMergeAppendOnly_LogKeepsRepeatedLines(t *testing.T) {
 
 func TestMergeDriverCommand_ShellFallback(t *testing.T) {
 	cmd := mergeDriverCommandFor("/opt/my scribe/scribe")
-	for _, w := range []string{"[ -x '/opt/my scribe/scribe' ]", "exec '/opt/my scribe/scribe' merge-file -- %O %A %B %P", "git merge-file"} {
+	for _, w := range []string{"[ -x '/opt/my scribe/scribe' ]", "'/opt/my scribe/scribe' merge-file -- %O %A %B %P; rc=$?", "git merge-file"} {
 		if !strings.Contains(cmd, w) {
 			t.Errorf("driver %q lacks %q", cmd, w)
 		}
@@ -724,5 +716,66 @@ func TestMergeKBFile_Files154(t *testing.T) {
 	cmd := MergeFileCmd{Base: writeTemp(t, dir, "o", "{}\n"), Current: writeTemp(t, dir, "a", a+"\n"), Other: writeTemp(t, dir, "b", "garbage\n"), Path: "wiki/_absorb_log.json"}
 	if err := cmd.Run(); err == nil {
 		t.Error("driver must leave an unparseable side to git")
+	}
+}
+
+// --- round 2 review of #162 ---
+
+// TestMergeArticle_BothChangedScalarConflicts: two different values for
+// the same scalar (status, title…) go to a person, not a silent pick.
+func TestMergeArticle_BothChangedScalarConflicts(t *testing.T) {
+	base := "---\ntitle: X\nstatus: draft\nupdated: 2026-11-01\n---\nbody\n"
+	a := strings.Replace(base, "status: draft", "status: active", 1)
+	b := strings.Replace(base, "status: draft", "status: superseded", 1)
+	if got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b); ok {
+		t.Errorf("both sides changed status: must conflict, got:\n%s", got)
+	}
+	// The same updated date written two ways: a symmetric pick.
+	a = strings.Replace(base, "updated: 2026-11-01", "updated: '2026-11-12'", 1)
+	b = strings.Replace(base, "updated: 2026-11-01", "updated: \"2026-11-12\"", 1)
+	if _, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b); !ok {
+		t.Error("equal updated dates must resolve")
+	}
+}
+
+// TestMergeAppendOnly_AddAddSharedHeader: with no base the union must not
+// concatenate both whole files.
+func TestMergeAppendOnly_AddAddSharedHeader(t *testing.T) {
+	fm := "---\ntitle: \"Alpha Learnings\"\nrolling: true\n---\n\n# Alpha learnings\n\n"
+	got, _, ok := mergeBothWays(t, "projects/alpha/learnings.md", "", fm+"- alice\n", fm+"- bob\n")
+	if !ok {
+		t.Fatal("must resolve")
+	}
+	if strings.Count(got, "title:") != 1 || strings.Count(got, "# Alpha learnings") != 1 {
+		t.Errorf("shared header duplicated:\n%s", got)
+	}
+	if !strings.Contains(got, "- alice") || !strings.Contains(got, "- bob") {
+		t.Errorf("lost an entry:\n%s", got)
+	}
+}
+
+// TestMergeDriverCheck_DoesNotWriteIndex: doctor is read-only; a plain
+// git status refreshes and rewrites the index (taking index.lock).
+func TestMergeDriverCheck_DoesNotWriteIndex(t *testing.T) {
+	defer stubMergeDriverCommand("/opt/scribe merge-file -- %O %A %B %P")()
+	repo := initTestGitRepo(t, "Tester")
+	if _, err := ensureGitattributes(repo); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, repo, "attrs")
+	if err := ensureMergeDriver(repo); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, ".gitattributes"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(repo, ".git", "index")
+	before, _ := os.ReadFile(index)
+	if row, _ := mergeDriverCheck(repo, true); row.Status != statusOK {
+		t.Fatalf("row = %+v", row)
+	}
+	if after, _ := os.ReadFile(index); !bytes.Equal(before, after) {
+		t.Error("mergeDriverCheck rewrote .git/index")
 	}
 }

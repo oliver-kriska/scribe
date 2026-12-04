@@ -75,6 +75,9 @@ func commitRun(root string) error {
 	stampContributor(root)
 
 	// Stage everything except output/
+	if stagingBlockedByConflicts(root) {
+		return nil
+	}
 	runCmd(root, "git", "add", "--ignore-errors", "--", ".", ":!output/")
 	unstageConflictMarkers(root)
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -217,6 +218,12 @@ func main() {
 		return
 	}
 
+	if errors.Is(err, errMergeUnresolved) {
+		// The merge driver's "conflict left" is an answer, not an error:
+		// exit 1 without a "scribe: error:" line, which git would relay
+		// and the pull would report as git's reason.
+		os.Exit(1)
+	}
 	ctx.FatalIfErrorf(err)
 }
 

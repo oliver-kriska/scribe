@@ -422,12 +422,19 @@ func TestMergeSessionsLogContent(t *testing.T) {
 		}
 	})
 
-	t.Run("garbage on one side does not lose the other", func(t *testing.T) {
-		out := mergeSessionsLogContent(
-			[]byte(`{"processed":{"keep":{"extracted":"2026-01-01T00:00:00Z"}}}`),
-			[]byte(`not json at all`))
-		if !strings.Contains(string(out), "keep") {
-			t.Errorf("valid side lost: %s", out)
+	// A garbage side must not lose the other: the merge refuses (nil) and
+	// the conflict goes to a person, instead of the garbage side's
+	// entries being dropped as if it were empty.
+	t.Run("garbage on one side refuses the merge", func(t *testing.T) {
+		valid := []byte(`{"processed":{"keep":{"extracted":"2026-01-01T00:00:00Z"}}}`)
+		for _, out := range [][]byte{
+			mergeSessionsLogContent(valid, []byte(`not json at all`)),
+			mergeSessionsLogContent([]byte(`not json at all`), valid),
+			mergeSessionsLogContent(valid, []byte(`{"processed":"oops"}`)),
+		} {
+			if out != nil {
+				t.Errorf("garbage side must refuse the merge, got %s", out)
+			}
 		}
 	})
 
@@ -726,5 +733,20 @@ func TestSemanticMergers_OrderIndependent(t *testing.T) {
 		if spec, ok := specialKBFiles[rel]; ok && spec.Class == classSemanticMerge && !covered[rel] {
 			t.Errorf("%s reaches the merge driver but has no order-independence case", rel)
 		}
+	}
+}
+
+// TestMergeLedgerContent_RefusesUnparseableSide: treating a garbage side
+// as empty would drop every repo it held.
+func TestMergeLedgerContent_RefusesUnparseableSide(t *testing.T) {
+	valid := []byte(`{"repos":{"r":{"sha":"a","extracted_at":"2026-12-01T10:00:00Z"}}}`)
+	if out := mergeLedgerContent(valid, []byte("not json")); out != nil {
+		t.Errorf("garbage theirs: %s", out)
+	}
+	if out := mergeLedgerContent([]byte("not json"), valid); out != nil {
+		t.Errorf("garbage ours: %s", out)
+	}
+	if out := mergeLedgerContent(valid, nil); !bytes.Contains(out, []byte(`"r"`)) {
+		t.Errorf("an empty side is still an empty ledger: %s", out)
 	}
 }

@@ -81,7 +81,7 @@ func semanticResolve(repoPath, rel string) bool {
 	if err := writeFileAtomic(abs, merged, 0o644); err != nil {
 		return false
 	}
-	_, err := runCmdErr(repoPath, "git", "add", "--", rel)
+	_, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel)
 	return err == nil
 }
 
@@ -91,15 +91,30 @@ func semanticResolve(repoPath, rel string) bool {
 // truth, so the worst possible merge outcome is one redundant
 // extraction.
 func mergeLedgerContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) map[string]ledgerEntry {
+	// A side that does not parse refuses the merge (nil), like the
+	// #154 mergers: treating it as empty would drop all its entries.
+	parse := func(b []byte) (map[string]ledgerEntry, bool) {
 		var l extractionLedger
-		if len(b) == 0 || json.Unmarshal(b, &l) != nil || l.Repos == nil {
-			return map[string]ledgerEntry{}
+		if len(bytes.TrimSpace(b)) == 0 {
+			return map[string]ledgerEntry{}, true
 		}
-		return l.Repos
+		if json.Unmarshal(b, &l) != nil {
+			l = extractionLedger{}
+			if json.NewDecoder(bytes.NewReader(b)).Decode(&l) != nil {
+				return nil, false
+			}
+		}
+		if l.Repos == nil {
+			return map[string]ledgerEntry{}, true
+		}
+		return l.Repos, true
 	}
-	merged := parse(ours)
-	for key, theirEntry := range parse(theirs) {
+	merged, okOurs := parse(ours)
+	theirRepos, okTheirs := parse(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	for key, theirEntry := range theirRepos {
 		ourEntry, ok := merged[key]
 		switch {
 		case !ok, ledgerEntryNewer(theirEntry, ourEntry):
@@ -149,28 +164,29 @@ func ledgerEntryNewer(a, b ledgerEntry) bool {
 // string, the current one an object) and unknown top-level keys must
 // survive a round-trip.
 func mergeSessionsLogContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) map[string]json.RawMessage {
-		var m map[string]json.RawMessage
-		if len(b) == 0 || json.Unmarshal(b, &m) != nil || m == nil {
-			return map[string]json.RawMessage{}
-		}
-		return m
-	}
-	processed := func(doc map[string]json.RawMessage) map[string]json.RawMessage {
-		var out map[string]json.RawMessage
-		if raw, ok := doc["processed"]; ok {
-			if json.Unmarshal(raw, &out) != nil || out == nil {
-				out = map[string]json.RawMessage{}
+	// A side (or its processed map) that does not parse refuses the
+	// merge (nil) rather than count as empty and drop every entry.
+	processed := func(doc map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+		out := map[string]json.RawMessage{}
+		if raw, ok := doc["processed"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+			if json.Unmarshal(raw, &out) != nil {
+				return nil, false
 			}
-		} else {
-			out = map[string]json.RawMessage{}
 		}
-		return out
+		return out, true
 	}
 
-	ourDoc, theirDoc := parse(ours), parse(theirs)
-	merged := processed(ourDoc)
-	for id, theirEntry := range processed(theirDoc) {
+	ourDoc, okOurs := decodeJSONObjectLenient(ours)
+	theirDoc, okTheirs := decodeJSONObjectLenient(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	merged, okOurs := processed(ourDoc)
+	theirProcessed, okTheirs := processed(theirDoc)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	for id, theirEntry := range theirProcessed {
 		ourEntry, ok := merged[id]
 		if !ok {
 			merged[id] = theirEntry

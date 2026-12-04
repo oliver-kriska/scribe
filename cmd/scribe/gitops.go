@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -143,9 +144,22 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 		return false, false, nil
 	}
 	// A rebase the user started by hand is theirs to --continue or
-	// --abort: never resolve, finish or abort it from here.
+	// --abort: never resolve, finish or abort it from here. One that a
+	// scribe pull left behind when it was killed (Ctrl-C, power loss) is
+	// scribe's own: abort it, or every later pull would refuse forever.
 	if rebaseInProgress(repoPath) {
-		return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
+		if !scribePullInterrupted(repoPath) {
+			return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
+		}
+		logMsg("git", "an interrupted scribe pull left a rebase in progress; aborting it")
+		if out, aErr := runCmdErr(repoPath, "git", "rebase", "--abort"); aErr != nil {
+			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", sanitizeLogLine(out))
+		}
+	}
+	sentinel := scribePullSentinel(repoPath)
+	if sentinel != "" {
+		_ = os.WriteFile(sentinel, fmt.Appendf(nil, "%d %d\n", os.Getpid(), time.Now().Unix()), 0o644)
+		defer os.Remove(sentinel)
 	}
 	if dErr := ensureMergeDriver(repoPath); dErr != nil {
 		logMsg("git", "merge driver not configured (git falls back to its built-in merge): %v", dErr)
@@ -175,12 +189,22 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	// A failed pull with no rebase running did not create these
 	// conflicts (a manual merge or cherry-pick may be in progress), so
 	// the resolver leaves them alone.
-	var resolved bool
+	var res pullResolution
 	var rErr error
 	if runErr == nil || rebaseInProgress(repoPath) {
-		resolved, rErr = autoResolveDerivedConflicts(repoPath, maxRounds)
+		res, rErr = autoResolve(repoPath, maxRounds)
 	}
 	invalidateRepoTrackedCache()
+	resolved := res.resolved
+	// The pull itself went through; only re-applying the autostash needs
+	// a person. Report success so push and reindex still run: the local
+	// edits stay in the stash and the conflict stays on disk (doctor
+	// shows it, and nothing stages or commits an unmerged path).
+	if errors.Is(rErr, errAutostashNeedsHuman) && !rebaseInProgress(repoPath) {
+		logMsg("git", "warning: %s", sanitizeLogLine(rErr.Error()))
+		afterSHA := gitSHA(repoPath)
+		return true, beforeSHA != "" && afterSHA != "" && beforeSHA != afterSHA, nil
+	}
 	if runErr != nil && !resolved {
 		msg := redactSubprocessOutput(firstLine(gitMessage))
 		if msg == "" {
@@ -196,6 +220,8 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	}
 	if resolved {
 		logMsg("git", "pull conflicts auto-resolved (per-file lines above)")
+	}
+	if res.stashResolved {
 		dropResolvedAutostash(repoPath, stashBefore)
 	}
 	afterSHA := gitSHA(repoPath)
@@ -217,6 +243,110 @@ func dropResolvedAutostash(repoPath, stashBefore string) {
 	if out, err := runCmdErr(repoPath, "git", "stash", "drop", "-q", "stash@{0}"); err != nil {
 		logMsg("git", "could not drop the resolved autostash entry: %s", sanitizeLogLine(out))
 	}
+}
+
+// scribePullSentinel is the path of the file pullRebase holds while it
+// runs ("" outside a repo): "<pid> <unix start>". A rebase in progress
+// with a sentinel whose process is gone was started by a scribe pull that
+// was killed, not by a person.
+func scribePullSentinel(repoPath string) string {
+	p := runCmd(repoPath, "git", "rev-parse", "--git-path", "scribe-pull")
+	if p == "" {
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repoPath, p)
+	}
+	return p
+}
+
+// scribePullStaleAfter: a sentinel this old is stale even when its pid
+// is alive again (pid reuse); no pull runs for hours.
+const scribePullStaleAfter = 2 * time.Hour
+
+// scribePullInterrupted reports whether the pull sentinel names a scribe
+// pull that is no longer running.
+func scribePullInterrupted(repoPath string) bool {
+	p := scribePullSentinel(repoPath)
+	if p == "" {
+		return false
+	}
+	data, err := readRegularFile(p)
+	if err != nil {
+		return false
+	}
+	var pid, started int64
+	if _, err := fmt.Sscanf(string(data), "%d %d", &pid, &started); err != nil {
+		return true // a garbled sentinel is still scribe's
+	}
+	if time.Since(time.Unix(started, 0)) > scribePullStaleAfter {
+		return true
+	}
+	return !processAlive(int(pid))
+}
+
+// processAlive reports whether pid names a running process (EPERM: it
+// runs under another user).
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// commitBlocked says why committing in root would be wrong right now, or
+// nil. Mid-rebase HEAD is detached: a commit there lands on no branch,
+// the push fails "not on a branch", and the --abort that ends the rebase
+// throws the commit away. A merge in progress would turn scribe's commit
+// into the person's merge commit, and unmerged paths need a person.
+func commitBlocked(root string) error {
+	switch {
+	case rebaseInProgress(root):
+		return errors.New("a rebase is in progress (HEAD is detached): not committing; finish it with git rebase --continue or --abort (see scribe doctor)")
+	case runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
+		return errors.New("HEAD is not on a branch: not committing")
+	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
+		return errors.New("a merge is in progress: not committing; finish it with git commit or git merge --abort")
+	}
+	if files := conflictedFiles(root); len(files) > 0 {
+		return fmt.Errorf("unmerged paths need a person (%s): not committing", sanitizeLogLine(strings.Join(files, ", ")))
+	}
+	return nil
+}
+
+// stagingBlockedByConflicts reports (and logs) unmerged paths, before
+// which nothing is staged: `git add` would mark them resolved, and a file
+// whose markers sit in a code fence or a scribe:allow line, or a
+// marker-less one a failed driver left, passes the marker scan. An
+// exclude pathspec does not help, since git add resolves unmerged
+// entries regardless. commitBlocked refuses the commit anyway.
+func stagingBlockedByConflicts(root string) bool {
+	files := conflictedFiles(root)
+	if len(files) == 0 {
+		return false
+	}
+	logMsg("git", "not staging: unmerged paths need a person first: %s", sanitizeLogLine(strings.Join(files, ", ")))
+	return true
+}
+
+// rebaseInProgressCheck is the doctor row for a stopped rebase; read-only
+// and two rev-parse calls. ok is false when no rebase is in progress.
+func rebaseInProgressCheck(root string) (check, bool) {
+	if !hasGit(root) || !rebaseInProgress(root) {
+		return check{}, false
+	}
+	row := check{
+		Section: "state", Name: "rebase-in-progress", Status: statusFail,
+		Detail: "a rebase is in progress (HEAD is detached): scribe neither pulls nor commits until it ends",
+		Fix: "resolve the conflicted files, git add them, then git rebase --continue; or git rebase --abort to return to the branch " +
+			"as it was (--abort also discards any commits made since the rebase started)",
+	}
+	if scribePullInterrupted(root) {
+		row.Status = statusWarn
+		row.Detail = "a rebase is in progress, left by an interrupted scribe pull: the next sync aborts it and pulls again"
+	}
+	return row, true
 }
 
 // minRebaseRounds is the resolver's round cap when few commits replay.
@@ -276,46 +406,72 @@ func conflictedFiles(repoPath string) []string {
 // With no rebase in progress it resolves conflicts that --autostash left
 // when it re-applied local edits after the pull.
 func autoResolveDerivedConflicts(repoPath string, maxRounds int) (bool, error) {
+	res, err := autoResolve(repoPath, maxRounds)
+	return res.resolved, err
+}
+
+// pullResolution is what autoResolve did: resolved is true once the
+// conflicts it handled are gone; stashResolved is true when they
+// included the autostash re-apply (so its kept stash entry may go).
+type pullResolution struct {
+	resolved, stashResolved bool
+}
+
+// errAutostashNeedsHuman marks a pull that completed but whose autostash
+// re-apply left conflicts only a person can merge.
+var errAutostashNeedsHuman = errors.New("autostash")
+
+func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 	if !rebaseInProgress(repoPath) {
-		return resolveAutostashConflicts(repoPath)
+		ok, err := resolveAutostashConflicts(repoPath)
+		return pullResolution{resolved: ok, stashResolved: ok}, err
 	}
 	for round := 0; round < maxRounds && rebaseInProgress(repoPath); round++ {
 		if err := resolveConflictedFiles(repoPath, conflictedFiles(repoPath)); err != nil {
 			_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
-			return false, fmt.Errorf("%w (rebase aborted, working tree restored)", err)
+			return pullResolution{}, fmt.Errorf("%w (rebase aborted, working tree restored)", err)
 		}
 		// A resolution identical to the upstream side empties the
 		// replayed commit; `rebase --continue` refuses an empty commit,
 		// so skip it instead (the remote already has the content).
 		if !gitHasStagedChanges(repoPath) && len(conflictedFiles(repoPath)) == 0 {
-			out, err := runCmdErr(repoPath, "git", "-c", "commit.gpgsign=false", "rebase", "--skip")
+			out, err := runRebaseStep(repoPath, "--skip")
 			relayMergeDriverLines(out)
 			if err != nil {
 				if rebaseInProgress(repoPath) {
 					continue
 				}
-				return false, fmt.Errorf("rebase --skip failed: %w", err)
+				return pullResolution{}, fmt.Errorf("rebase --skip failed: %w", err)
 			}
 			continue
 		}
-		out, err := runCmdErr(repoPath, "git", "-c", "core.editor=true", "-c", "commit.gpgsign=false", "rebase", "--continue")
+		out, err := runRebaseStep(repoPath, "--continue")
 		relayMergeDriverLines(out)
 		if err != nil {
 			if rebaseInProgress(repoPath) {
 				continue // stopped on the next commit's conflicts — next round
 			}
-			return false, fmt.Errorf("rebase --continue failed: %w", err)
+			return pullResolution{}, fmt.Errorf("rebase --continue failed: %w", err)
 		}
 	}
 	if rebaseInProgress(repoPath) {
 		_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
-		return false, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (aborted)", maxRounds)
+		return pullResolution{}, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (aborted)", maxRounds)
 	}
 	// The finished rebase re-applies the autostash, which can conflict too.
-	if _, err := resolveAutostashConflicts(repoPath); err != nil {
-		return false, err
-	}
-	return true, nil
+	stashOK, err := resolveAutostashConflicts(repoPath)
+	return pullResolution{resolved: true, stashResolved: stashOK}, err
+}
+
+// runRebaseStep runs `git rebase --continue` or `--skip` with no editor
+// and no signing. GIT_EDITOR in the environment beats -c core.editor, so
+// it is overridden too.
+func runRebaseStep(repoPath, step string) (string, error) {
+	cmd := exec.Command("git", "-c", "core.editor=true", "-c", "commit.gpgsign=false", "rebase", step) //nolint:noctx // local git subprocess
+	cmd.Dir = repoPath
+	cmd.Env = append(os.Environ(), "GIT_EDITOR=true")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // resolveAutostashConflicts resolves the conflicts --autostash leaves
@@ -327,7 +483,7 @@ func resolveAutostashConflicts(repoPath string) (bool, error) {
 		return false, nil
 	}
 	if err := resolveConflictedFiles(repoPath, conflicted); err != nil {
-		return false, fmt.Errorf("autostash: %w (local edits are kept in the stash: git stash list)", err)
+		return false, fmt.Errorf("%w: %w (local edits are kept in the stash: git stash list)", errAutostashNeedsHuman, err)
 	}
 	return true, nil
 }
@@ -376,7 +532,7 @@ type conflictRule struct {
 // when only a human can merge it.
 func conflictResolution(repoPath, rel string) (conflictRule, bool) {
 	rule := conflictRule{}
-	out := runCmd(repoPath, "git", "ls-files", "-u", "--", rel)
+	out := runCmd(repoPath, "git", "--literal-pathspecs", "ls-files", "-u", "--", rel)
 	for line := range strings.SplitSeq(out, "\n") {
 		meta, _, _ := strings.Cut(line, "\t")
 		fields := strings.Fields(meta)
@@ -429,7 +585,7 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 		if rule.ours {
 			side = "--ours"
 		}
-		if out, err := runCmdErr(repoPath, "git", "checkout", side, "--", rel); err != nil {
+		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", side, "--", rel); err != nil {
 			return fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
 		logMsg("git", "delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
@@ -442,11 +598,11 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 	case resolveEitherSide:
 		// Either side works — the file regenerates right after the pull.
 		// --theirs picks the local-commit version during a rebase.
-		if out, err := runCmdErr(repoPath, "git", "checkout", "--theirs", "--", rel); err != nil {
-			return fmt.Errorf("checking out %s failed: %s", rel, out)
+		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", "--theirs", "--", rel); err != nil {
+			return fmt.Errorf("checking out %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
 	}
-	if out, err := runCmdErr(repoPath, "git", "add", "--", rel); err != nil {
+	if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel); err != nil {
 		return fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 	}
 	if rule.resolve == resolveEitherSide {
@@ -540,6 +696,9 @@ func gitAddWiki(root string) bool {
 	if len(args) == 1 {
 		return true
 	}
+	if stagingBlockedByConflicts(root) {
+		return true
+	}
 	cmd := exec.Command("git", args...) //nolint:noctx // git add subprocess
 	cmd.Dir = root
 	_ = cmd.Run()
@@ -563,8 +722,8 @@ func unstageConflictMarkers(root string) {
 		if err != nil || firstConflictMarkerLine(data) == 0 {
 			continue
 		}
-		if _, err := runCmdErr(root, "git", "reset", "-q", "--", rel); err == nil {
-			logMsg("git", "not staging %s: it contains git conflict markers (resolve by hand, see `scribe doctor`)", rel)
+		if _, err := runCmdErr(root, "git", "--literal-pathspecs", "reset", "-q", "--", rel); err == nil {
+			logMsg("git", "not staging %s: it contains git conflict markers (resolve by hand, see `scribe doctor`)", sanitizeLogLine(rel))
 		}
 	}
 }
@@ -572,6 +731,9 @@ func unstageConflictMarkers(root string) {
 // gitCommit creates a commit with the given message. Captures stderr so callers
 // see the real reason (pre-commit hook failure, signing issue, nothing staged).
 func gitCommit(root, message string) error {
+	if err := commitBlocked(root); err != nil {
+		return fmt.Errorf("git commit: %w", err)
+	}
 	cmd := exec.Command("git", "commit", "-m", message, "-m", versionTrailer(), "--no-gpg-sign") //nolint:noctx // git commit subprocess
 	cmd.Dir = root
 	var stderr bytes.Buffer

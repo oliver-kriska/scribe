@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -237,7 +238,10 @@ func mergeFrontmatter(base, a, b string) (string, bool) {
 
 	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for _, k := range keys {
-		value := mergeFrontmatterValue(k, baseMap.values[k], aMap.values[k], bMap.values[k])
+		value, ok := mergeFrontmatterValue(k, baseMap.values[k], aMap.values[k], bMap.values[k])
+		if !ok {
+			return "", false
+		}
 		if value == nil {
 			continue
 		}
@@ -291,32 +295,36 @@ func yamlText(n *yaml.Node) string {
 }
 
 // mergeFrontmatterValue merges one key. nil means the key is dropped.
-func mergeFrontmatterValue(key string, base, a, b *yaml.Node) *yaml.Node {
+//
+// ok is false when both sides set the key to different values and no
+// rule settles it (status, title, summary, confidence…): picking one
+// would silently drop the other machine's edit, so the file falls back to
+// a conflict for a person.
+func mergeFrontmatterValue(key string, base, a, b *yaml.Node) (*yaml.Node, bool) {
 	textBase, textA, textB := yamlText(base), yamlText(a), yamlText(b)
 	switch {
 	case textA == textB, textB == textBase:
-		return a
+		return a, true
 	case textA == textBase:
-		return b
+		return b, true
 	}
 	// Both sides changed the key.
 	switch {
 	case a == nil:
-		return b
+		return b, true
 	case b == nil:
-		return a
+		return a, true
 	case key == "updated" && a.Kind == yaml.ScalarNode && b.Kind == yaml.ScalarNode:
-		if a.Value >= b.Value {
-			return a
+		// The later date wins; equal dates written differently ('…' vs
+		// "…") compare by their YAML text, so the pick is symmetric.
+		if a.Value > b.Value || (a.Value == b.Value && textA >= textB) {
+			return a, true
 		}
-		return b
+		return b, true
 	case mergeListKeys[key] && a.Kind == yaml.SequenceNode && b.Kind == yaml.SequenceNode:
-		return unionSequence(base, a, b)
+		return unionSequence(base, a, b), true
 	}
-	if textA <= textB {
-		return a
-	}
-	return b
+	return nil, false
 }
 
 // unionSequence merges two YAML lists three-way: base items both sides
@@ -455,6 +463,12 @@ func gitMergeFileText(current, base, other string, flags ...string) (string, err
 // the base-less line union when git cannot run.
 func mergeAppendOnly(base, a, b []byte, fallback func(ours, theirs []byte) []byte) []byte {
 	first, second := lexOrder(a, b)
+	// add/add: with no base the union would concatenate both whole files
+	// (two frontmatter blocks, two headers); the line union keeps the
+	// shared lines once.
+	if len(bytes.TrimSpace(base)) == 0 {
+		return fallback(first, second)
+	}
 	// --diff3 caps xdiff at its "eager" level: the default "zealous"
 	// level trims lines both inserted blocks share (the blank line and
 	// --- that end every rolling entry) out of the conflict, and the
@@ -597,11 +611,15 @@ func mergeRawArticle(base, a, b string) (string, bool) {
 // mergeDriverCommand is the merge.scribe.driver value. A var so tests can
 // point git at the test binary. The absolute path matters: LaunchAgents
 // run with a short PATH.
-var mergeDriverCommand = func() string {
+var mergeDriverCommand = defaultMergeDriverCommand
+
+func defaultMergeDriverCommand() string {
 	binary := resolveScribeBinary()
-	if !fileExists(binary) {
-		// Under launchd a Homebrew install is off the short PATH, and
-		// resolveScribeBinary then names a missing ~/.local/bin/scribe.
+	// Under launchd a Homebrew install is off the short PATH, and
+	// resolveScribeBinary then names a missing ~/.local/bin/scribe. An
+	// older scribe there predates merge-file; a path with a newline cannot
+	// sit in a one-line shell command. This binary is the next best.
+	if !fileExists(binary) || strings.ContainsAny(binary, "\n\r") || !binaryHasMergeFile(binary) {
 		if self, err := os.Executable(); err == nil {
 			binary = self
 		}
@@ -609,16 +627,40 @@ var mergeDriverCommand = func() string {
 	return mergeDriverCommandFor(binary)
 }
 
+// mergeFileProbes caches binaryHasMergeFile per path: sync registers the
+// driver before every pull and doctor compares it, so probe once.
+var mergeFileProbes sync.Map
+
+// binaryHasMergeFile reports whether binary knows the merge-file command
+// (`merge-file --help` exits 0).
+func binaryHasMergeFile(binary string) bool {
+	if v, ok := mergeFileProbes.Load(binary); ok {
+		ok, _ := v.(bool)
+		return ok
+	}
+	cmd := exec.Command(binary, "merge-file", "--help") //nolint:noctx // local, bounded probe
+	cmd.Stdout, cmd.Stderr = nil, nil
+	ok := cmd.Run() == nil
+	mergeFileProbes.Store(binary, ok)
+	return ok
+}
+
 // mergeDriverCommandFor builds the driver line for binary. Git runs it
 // through the shell. When the binary is gone (uninstalled, moved), git's
 // own text merge runs instead: a driver that cannot start leaves %A
 // untouched and marks the file conflicted with no markers, which a
-// manual pull would then commit as one side silently. "--" keeps a %P
-// that starts with "-" from parsing as a flag.
+// manual pull would then commit as one side silently. The same fallback
+// runs when the binary exits with anything but 0 (merged) or 1 (conflict
+// left with markers): a binary that predates merge-file fails with a
+// usage error and leaves %A untouched. "--" keeps a %P that starts with
+// "-" from parsing as a flag. Git expands %O/%A/%B/%P anywhere in the
+// line, quotes included, so a "%" in the path is written "%%".
 func mergeDriverCommandFor(binary string) string {
-	q := shellQuote(binary)
-	return "if [ -x " + q + " ]; then exec " + q + " merge-file -- %O %A %B %P; " +
-		"else git merge-file -L ours -L base -L theirs %A %O %B; fi"
+	q := strings.ReplaceAll(shellQuote(binary), "%", "%%")
+	return "if [ -x " + q + " ]; then " + q + " merge-file -- %O %A %B %P; rc=$?; " +
+		"if [ $rc -le 1 ]; then exit $rc; fi; " +
+		"fi; " + // closes the -x test
+		"git merge-file -L ours -L base -L theirs %A %O %B"
 }
 
 // ensureMergeDriver writes merge.scribe.driver into the KB's .git/config
@@ -739,7 +781,7 @@ func mergeDriverCheck(root string, team bool) (check, bool) {
 	case len(missing) > 0:
 		row.Status, row.Detail = statusWarn, fmt.Sprintf(".gitattributes lacks %d merge=scribe line(s) (e.g. %q): content conflicts stop the pull", len(missing), missing[0])
 		row.Fix = "run `scribe init`, then commit and push .gitattributes"
-	case runCmd(root, "git", "status", "--porcelain", "--", ".gitattributes") != "":
+	case runCmd(root, "git", "--no-optional-locks", "status", "--porcelain", "--", ".gitattributes") != "":
 		row.Status, row.Detail = statusWarn, ".gitattributes has merge=scribe lines that are not committed: other members do not get them"
 		row.Fix = "commit and push .gitattributes"
 	case driver == "":
