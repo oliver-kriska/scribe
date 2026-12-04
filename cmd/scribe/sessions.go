@@ -79,7 +79,11 @@ func entryExtracted(e any) string {
 
 type SessionsStatsCmd struct {
 	JSON bool `help:"Output JSON instead of a table."`
+	IDs  bool `help:"List the session IDs under each remine_skip reason (at most 50 each; --json always includes them)." name:"ids"`
 }
+
+// remineSkipIDsMax caps the IDs stats lists per remine_skip reason.
+const remineSkipIDsMax = 50
 
 func (c *SessionsStatsCmd) Run() error {
 	root, err := kbDir()
@@ -99,11 +103,13 @@ func (c *SessionsStatsCmd) Run() error {
 	// re-mineable (#171). Each is reported only once when marked, so
 	// this is where the running total stays visible.
 	remineSkips := make(map[string]int)
+	remineSkipIDs := make(map[string][]string)
 	var firstExtract, lastExtract string
 
-	for _, e := range view.processed {
+	for id, e := range view.processed {
 		if reason := entryRemineSkip(e); reason != "" {
 			remineSkips[reason]++
+			remineSkipIDs[reason] = append(remineSkipIDs[reason], id)
 		}
 		if entryIsSkipped(e) {
 			skipped++
@@ -127,6 +133,12 @@ func (c *SessionsStatsCmd) Run() error {
 	}
 
 	lastScan, _ := view.raw["last_scan"].(string)
+	// Sorted so output is stable across runs; capped so a log with
+	// thousands of marked sessions does not flood the terminal.
+	for reason, ids := range remineSkipIDs {
+		sort.Strings(ids)
+		remineSkipIDs[reason] = ids[:min(len(ids), remineSkipIDsMax)]
+	}
 
 	if c.JSON {
 		out := map[string]any{
@@ -139,6 +151,9 @@ func (c *SessionsStatsCmd) Run() error {
 			"last_extract":  lastExtract,
 			"last_scan":     lastScan,
 			"remine_skip":   remineSkips,
+			// The first remineSkipIDsMax IDs per reason, sorted; the
+			// count in remine_skip says how many there are in all.
+			"remine_skip_ids": remineSkipIDs,
 		}
 		data, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
@@ -170,6 +185,18 @@ func (c *SessionsStatsCmd) Run() error {
 		fmt.Println("\nNot re-mineable (remine_skip):")
 		for _, k := range sortedCountKeys(remineSkips) {
 			fmt.Printf("  %-30s %4d\n", k, remineSkips[k])
+			if !c.IDs {
+				continue
+			}
+			for _, id := range remineSkipIDs[k] {
+				fmt.Printf("    %s\n", sanitizeLogLine(id))
+			}
+			if more := remineSkips[k] - len(remineSkipIDs[k]); more > 0 {
+				fmt.Printf("    … and %d more\n", more)
+			}
+		}
+		if !c.IDs {
+			fmt.Println("  (--ids lists the session IDs)")
 		}
 	}
 

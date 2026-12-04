@@ -152,6 +152,10 @@ about half were false positives and are listed in the research note, not here.
   instead of turning `[FAIL]` after 6 hours.
 - **`git push` is bounded to 5 minutes** (follow-up to #164). A hung
   network (dead VPN, captive portal) could hold the sync lock with no end.
+- **`scribe sessions stats` names the sessions behind each
+  `remine_skip` reason** (follow-up to #172). `--json` adds
+  `remine_skip_ids` and `--ids` lists them in the table, at most 50 per
+  reason, sorted.
 
 ### Fixed
 

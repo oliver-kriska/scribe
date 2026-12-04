@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -401,6 +402,54 @@ func TestSessionsStatsCmd_RemineSkip(t *testing.T) {
 	}
 	if !strings.Contains(out, "Not re-mineable") || !strings.Contains(out, remineSkipNoMessages) {
 		t.Errorf("table output missing remine skip section:\n%s", out)
+	}
+	if strings.Contains(out, "    a\n") {
+		t.Errorf("table output lists IDs without --ids:\n%s", out)
+	}
+}
+
+// TestSessionsStatsCmd_RemineSkipIDs: the count alone does not say which
+// sessions to inspect or unskip; --json and --ids name them, capped.
+func TestSessionsStatsCmd_RemineSkipIDs(t *testing.T) {
+	root := sessionsTestKB(t, "")
+	var b strings.Builder
+	b.WriteString(`{"processed": {"z": {"extracted": "2026-06-01T10:00:00Z", "remine_skip": "ccrider_seq_below_watermark"}`)
+	for i := range remineSkipIDsMax + 5 {
+		fmt.Fprintf(&b, `, "s%03d": {"extracted": "2026-06-01T10:00:00Z", "remine_skip": "ccrider_no_messages"}`, i)
+	}
+	b.WriteString("}}")
+	writeKBFile(t, root, "wiki/_sessions_log.json", b.String())
+
+	var err error
+	out := captureLintStdout(t, func() {
+		err = (&SessionsStatsCmd{JSON: true}).Run()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		RemineSkip    map[string]int      `json:"remine_skip"`
+		RemineSkipIDs map[string][]string `json:"remine_skip_ids"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("bad JSON output: %v\n%s", err, out)
+	}
+	ids := payload.RemineSkipIDs[remineSkipNoMessages]
+	if payload.RemineSkip[remineSkipNoMessages] != remineSkipIDsMax+5 || len(ids) != remineSkipIDsMax || ids[0] != "s000" || ids[len(ids)-1] != fmt.Sprintf("s%03d", remineSkipIDsMax-1) {
+		t.Errorf("no-messages: count %d, ids %v; want %d counted, first %d listed in order", payload.RemineSkip[remineSkipNoMessages], ids, remineSkipIDsMax+5, remineSkipIDsMax)
+	}
+	if got := payload.RemineSkipIDs[remineSkipRewritten]; len(got) != 1 || got[0] != "z" {
+		t.Errorf("rewritten ids = %v, want [z]", got)
+	}
+
+	out = captureLintStdout(t, func() {
+		err = (&SessionsStatsCmd{IDs: true}).Run()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "    s000\n") || !strings.Contains(out, "    z\n") || !strings.Contains(out, "… and 5 more") || strings.Contains(out, fmt.Sprintf("    s%03d\n", remineSkipIDsMax)) {
+		t.Errorf("--ids output does not list the capped IDs:\n%s", out)
 	}
 }
 
