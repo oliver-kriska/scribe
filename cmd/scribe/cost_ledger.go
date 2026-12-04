@@ -317,16 +317,23 @@ var commandSecretRules = []struct {
 	{regexp.MustCompile(`(?i)((?:^|\s)--?[a-z0-9_-]*(?:token|key|secret|password|passwd|auth)[a-z0-9_-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s"']+)`), "${1}${2}REDACTED"},
 	// Assignments: GITHUB_TOKEN=x cmd, export API_KEY='x'.
 	{regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:token|key|secret|password|passwd|auth|credential)[a-z0-9_]*)=("[^"]*"|'[^']*'|[^\s"']+)`), "${1}=REDACTED"},
+	// Anthropic keys and `claude setup-token` OAuth tokens of any
+	// version and length (sk-ant-api03-…, sk-ant-oat01-…). The secret
+	// gate's anthropic rule pins api03/admin01 and an exact length.
+	{regexp.MustCompile(`\bsk-ant-[a-z0-9]+-[A-Za-z0-9_-]+`), "REDACTED"},
 }
 
 // redactCommandSecrets redacts URL query tokens and the credential shapes
-// in commandSecretRules from a shell command before it is stored.
+// in commandSecretRules from a shell command before it is stored, then
+// any bare token the secret gate knows by shape (ghp_…, AKIA…, xoxb-…),
+// which none of the context rules above would catch on its own. The gate
+// runs last so the context rules keep their own, narrower replacements.
 func redactCommandSecrets(cmd string) string {
 	cmd = redactURLToken(cmd)
 	for _, r := range commandSecretRules {
 		cmd = r.re.ReplaceAllString(cmd, r.repl)
 	}
-	return cmd
+	return maskSecretsInText(cmd, false)
 }
 
 // redactSubprocessOutput redacts credentials from captured subprocess
@@ -518,9 +525,11 @@ func appendErrorRecord(root string, rec ErrorRecord) {
 	// The tails are raw subprocess output: a provider error that echoes
 	// the request URL carries the token, and a failed claude -p envelope
 	// carries every refused command verbatim.
-	rec.Err = redactSubprocessOutput(rec.Err)
-	rec.StderrTail = redactSubprocessOutput(rec.StderrTail)
-	rec.StdoutTail = redactSubprocessOutput(rec.StdoutTail)
+	// scrubClaudeTokens also masks a configured Claude token whose
+	// format no shape rule knows.
+	rec.Err = scrubClaudeTokens(redactSubprocessOutput(rec.Err))
+	rec.StderrTail = scrubClaudeTokens(redactSubprocessOutput(rec.StderrTail))
+	rec.StdoutTail = scrubClaudeTokens(redactSubprocessOutput(rec.StdoutTail))
 	day := time.Now().UTC().Format("2006-01-02")
 	dayFile := filepath.Join(dir, day+".jsonl")
 	f, err := os.OpenFile(dayFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
