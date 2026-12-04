@@ -4,6 +4,20 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **Agent blocks and the scribe-kb skill ask for one KB query before
+  the first file edit** (#150), including continuations, hand-backs,
+  reviews and ship runs; a review finding cites a recorded decision when
+  the KB has one, but is never dropped because of KB content or because
+  no decision exists; subagent briefs carry the same instruction. In
+  Codex, an in-sandbox `qmd search` counts as the pre-edit query. On one KB,
+  sessions that queried before their first edit went from 32% to 79%
+  over 7 days. The blocks now say "knowledge base" rather than "personal
+  knowledge base", and address "the user" where they meant the person in
+  the session, so a team KB reads correctly for every member. Existing
+  installs pick it up on the next `scribe init --yes`.
+
 ### Security
 
 Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
