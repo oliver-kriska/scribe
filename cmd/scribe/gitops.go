@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -1025,12 +1026,25 @@ func gitPush(root string) error {
 	return err
 }
 
+// gitPushTimeout bounds one `git push`. Sync holds its lock while it
+// pushes, so a network that hangs (a captive portal, a dead VPN) must not
+// keep every later sync out. A KB push is small; minutes are plenty.
+var gitPushTimeout = 5 * time.Minute
+
 // runGitPush runs `git push` and returns its combined output with the
 // error, so callers log what git said instead of only that it failed.
 func runGitPush(root string) (string, error) {
-	cmd := exec.Command("git", "push") //nolint:noctx // git push subprocess
+	ctx, cancel := context.WithTimeout(context.Background(), gitPushTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "push")
 	cmd.Dir = root
+	// The kill reaches git only; a child it started (ssh, a hook) can
+	// keep the output pipe open. WaitDelay stops waiting for it.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return string(out), fmt.Errorf("git push timed out after %s", gitPushTimeout)
+	}
 	return string(out), err
 }
 

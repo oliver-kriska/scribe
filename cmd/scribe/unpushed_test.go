@@ -57,6 +57,19 @@ func TestUnpushedWork(t *testing.T) {
 			mustGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 			commitAt(t, repo, now.Add(-48*time.Hour))
 		}, true, 0, false, "origin/main of main does not exist"},
+		// A bare git push works here, so measure against origin/main.
+		{"no upstream, push.autoSetupRemote", func(t *testing.T, repo string) {
+			mustGit(t, repo, "branch", "--unset-upstream")
+			mustGit(t, repo, "config", "push.autoSetupRemote", "true")
+			commitAt(t, repo, now.Add(-48*time.Hour))
+		}, true, 1, true, ""},
+		// Before the first push there is no origin/<branch>: every commit
+		// no origin ref holds is unpushed.
+		{"no upstream, push.default=current, branch not on remote", func(t *testing.T, repo string) {
+			mustGit(t, repo, "config", "push.default", "current")
+			mustGit(t, repo, "checkout", "-q", "-b", "feature")
+			commitAt(t, repo, now.Add(-48*time.Hour))
+		}, true, 1, true, ""},
 		{"zero ahead", func(*testing.T, string) {}, true, 0, false, ""},
 		{"ahead and young", func(t *testing.T, repo string) {
 			commitAt(t, repo, now.Add(-time.Hour))
@@ -170,34 +183,39 @@ func writeSyncRun(t *testing.T, root string, ts time.Time, args ...string) {
 func TestCheckUnpushedWorkRow(t *testing.T) {
 	now := time.Now()
 	repo := newUnpushedFixture(t)
-	if rows := checkUnpushedWork(repo, now); len(rows) != 1 || rows[0].Status != statusOK || rows[0].Name != "unpushed-work" {
+	if rows := checkUnpushedWork(repo, now, false); len(rows) != 1 || rows[0].Status != statusOK || rows[0].Name != "unpushed-work" {
 		t.Fatalf("clean clone: got %+v, want one ok unpushed-work row", rows)
 	}
 	commitAt(t, repo, now.Add(-16*time.Hour))
 	// Woke from sleep: no sync has tried since the commit turned 6h old.
 	writeSyncRun(t, repo, now.Add(-15*time.Hour))
-	if rows := checkUnpushedWork(repo, now); len(rows) != 1 || rows[0].Status != statusWarn {
+	if rows := checkUnpushedWork(repo, now, false); len(rows) != 1 || rows[0].Status != statusWarn {
 		t.Fatalf("no sync since it turned stuck: got %+v, want one warn row", rows)
 	}
 	// Sync modes that end before the push are not push attempts.
 	for _, flag := range []string{"--dry-run", "--reindex", "--discover", "--changed=proj"} {
 		writeSyncRun(t, repo, now.Add(-time.Hour), flag)
-		if rows := checkUnpushedWork(repo, now); len(rows) != 1 || rows[0].Status != statusWarn {
+		if rows := checkUnpushedWork(repo, now, false); len(rows) != 1 || rows[0].Status != statusWarn {
 			t.Fatalf("only a sync %s since it turned stuck: got %+v, want one warn row", flag, rows)
 		}
 	}
 	// A sync ran after that and still could not push: stuck for real.
 	writeSyncRun(t, repo, now.Add(-time.Hour), "--sessions")
-	rows := checkUnpushedWork(repo, now)
+	rows := checkUnpushedWork(repo, now, false)
 	if len(rows) != 1 || rows[0].Status != statusFail || !strings.Contains(rows[0].Detail, "1 commit") {
 		t.Fatalf("stuck clone: got %+v, want one FAIL row naming 1 commit", rows)
 	}
+	// Pull-before-sync off (offline/air-gapped): sync does not retry, so
+	// old commits are expected and the row stays a warn.
+	if rows := checkUnpushedWork(repo, now, true); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Detail, "intentionally local") {
+		t.Fatalf("keep-local clone: got %+v, want one warn row saying the work is intentionally local", rows)
+	}
 	mustGit(t, repo, "branch", "--unset-upstream")
-	if rows := checkUnpushedWork(repo, now); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Fix, "git push -u origin main") {
+	if rows := checkUnpushedWork(repo, now, false); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Fix, "git push -u origin main") {
 		t.Fatalf("remote but no upstream: got %+v, want one warn row with a push -u fix", rows)
 	}
 	mustGit(t, repo, "remote", "remove", "origin")
-	if rows := checkUnpushedWork(repo, now); len(rows) != 0 {
+	if rows := checkUnpushedWork(repo, now, false); len(rows) != 0 {
 		t.Fatalf("no remote: got %+v, want no row", rows)
 	}
 }
@@ -241,15 +259,141 @@ func TestReportUnpushedWorkNotifiesOnlyWhenStuck(t *testing.T) {
 	now := time.Now()
 	repo := newUnpushedFixture(t)
 	commitAt(t, repo, now.Add(-time.Hour))
-	reportUnpushedWork(repo, now)
+	reportUnpushedWork(repo, now, false)
 	if sent != 0 {
 		t.Fatalf("young commit: sent %d notifications, want 0", sent)
 	}
 	commitAt(t, repo, now.Add(-7*time.Hour))
-	reportUnpushedWork(repo, now)
+	reportUnpushedWork(repo, now, true)
+	if sent != 0 {
+		t.Fatalf("old commit kept local on purpose: sent %d notifications, want 0", sent)
+	}
+	reportUnpushedWork(repo, now, false)
 	if sent != 1 {
 		t.Fatalf("old commit: sent %d notifications, want 1", sent)
 	}
+}
+
+// A push that hangs (dead VPN, captive portal) held the sync lock with no
+// end. A pre-push hook that sleeps stands in for the network.
+func TestRunGitPushTimesOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook is a shell script")
+	}
+	repo := newUnpushedFixture(t)
+	commitAt(t, repo, time.Now())
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 20\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "config", "core.hooksPath", hooks)
+	orig := gitPushTimeout
+	t.Cleanup(func() { gitPushTimeout = orig })
+	gitPushTimeout = 500 * time.Millisecond
+
+	start := time.Now()
+	_, err := runGitPush(repo)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("runGitPush = %v, want a timeout error", err)
+	}
+	if took := time.Since(start); took > 15*time.Second {
+		t.Fatalf("runGitPush took %s; the timeout did not bound it", took)
+	}
+}
+
+// The retry's push can be rejected and pull teammates' commits first.
+// Those arrived after this run indexed, so they get the post-pull
+// handling: here, the subscription line for a matching article.
+func TestPushPendingAndCatchUpHandlesPulledCommits(t *testing.T) {
+	t.Setenv("SCRIBE_SKIP_REINDEX", "1")
+	now := time.Now()
+	repo := newUnpushedFixture(t)
+	commitAt(t, repo, now.Add(-7*time.Hour))
+	remote := strings.TrimSpace(mustGit(t, repo, "remote", "get-url", "origin"))
+	mate := filepath.Join(t.TempDir(), "mate")
+	mustGit(t, filepath.Dir(mate), "clone", "-q", remote, mate)
+	setIdentity(t, mate, "Bob")
+	mustGit(t, mate, "config", "commit.gpgsign", "false")
+	writeKBFile(t, mate, "wiki/patterns/ratelimit.md", "---\ntitle: \"Token bucket\"\ndomain: backend\n---\nbody\n")
+	mustGit(t, mate, "add", ".")
+	mustGit(t, mate, "commit", "-q", "-m", "bob article")
+	mustGit(t, mate, "push", "-q")
+	logs := captureSlog(t)
+
+	cfg := &ScribeConfig{Subscriptions: SubscriptionsConfig{Domains: []string{"backend"}}}
+	(&SyncCmd{}).pushPendingAndCatchUp(repo, cfg)
+
+	if u, ok := unpushedWork(repo, now); !ok || u.Count != 0 {
+		t.Fatalf("after the retry: got %+v ok=%v, want everything pushed", u, ok)
+	}
+	if got := logs.String(); !strings.Contains(got, "pulled new commits from remote first") || !strings.Contains(got, "subscribed: Token bucket") {
+		t.Errorf("pulled commits were not handled after the push:\n%s", got)
+	}
+}
+
+// When sync retries the push of older commits: not on --dry-run or
+// --discover (they end before it), not after commitPhase already pushed,
+// not with pull-before-sync off; a plain sync does.
+func TestSyncRunPushPendingWorkGate(t *testing.T) {
+	isolateEnv(t)
+	tmp := t.TempDir()
+	remote := filepath.Join(tmp, "remote.git")
+	mustGit(t, tmp, "init", "--bare", "-b", "main", remote)
+	kb := filepath.Join(tmp, "kb")
+	if err := os.MkdirAll(kb, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scaffoldTeamKB(t, kb, "kb", filepath.Join(tmp, "locks"))
+	// Solo: a team KB commits its regenerated digest on every sync.
+	if solo := strings.Replace(readKBFile(t, kb, "scribe.yaml"), "\nteam: true\n", "\nteam: false\n", 1); !strings.Contains(solo, "team: false") {
+		t.Fatal("team: line not found in the rendered scribe.yaml")
+	} else {
+		writeKBFile(t, kb, "scribe.yaml", solo)
+	}
+	mustGit(t, kb, "init", "-b", "main")
+	setIdentity(t, kb, "Alice")
+	mustGit(t, kb, "add", "-A")
+	mustGit(t, kb, "commit", "-q", "-m", "scaffold")
+	mustGit(t, kb, "remote", "add", "origin", remote)
+	mustGit(t, kb, "push", "-q", "-u", "origin", "main")
+	t.Setenv("SCRIBE_KB", kb)
+
+	calls := 0
+	orig := pushPendingWorkFn
+	t.Cleanup(func() { pushPendingWorkFn = orig })
+	pushPendingWorkFn = func(string) { calls++ }
+	run := func(name string, s *SyncCmd, want int) {
+		t.Helper()
+		calls = 0
+		s.Max, s.Parallel, s.Model, s.SessionsMax, s.SessionSort = 3, 1, "sonnet", 3, "score"
+		if err := s.Run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if calls != want {
+			t.Errorf("%s: pushPendingWork called %d time(s), want %d", name, calls, want)
+		}
+	}
+
+	run("--dry-run", &SyncCmd{DryRun: true}, 0)
+	run("--discover", &SyncCmd{DiscoverOnly: true}, 0)
+	// A new article: commitPhase commits and pushes, so no second push.
+	writeKBFile(t, kb, "wiki/patterns/new.md", "---\ntitle: \"New\"\ndomain: backend\n---\nbody\n")
+	run("sync that pushed in commitPhase", &SyncCmd{}, 0)
+	if u, ok := unpushedWork(kb, time.Now()); !ok || u.Count != 0 {
+		t.Fatalf("commitPhase did not push: %+v ok=%v", u, ok)
+	}
+	logs := captureSlog(t)
+	run("plain sync with nothing to commit", &SyncCmd{}, 1)
+	if t.Failed() {
+		t.Log(logs.String())
+	}
+	yaml := readKBFile(t, kb, "scribe.yaml")
+	off := strings.Replace(yaml, "\nsync:\n", "\nsync:\n  always_pull_before_sync: false\n", 1)
+	if off == yaml {
+		t.Fatal("sync: block not found in the rendered scribe.yaml")
+	}
+	writeKBFile(t, kb, "scribe.yaml", off)
+	run("pull-before-sync off", &SyncCmd{}, 0)
 }
 
 func TestNotifyUnpushedThrottle(t *testing.T) {

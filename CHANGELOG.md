@@ -144,6 +144,15 @@ about half were false positives and are listed in the research note, not here.
   7.1.0, codeql-action 4.39.5, scorecard-action 2.6.0, goreleaser-action
   7.3.0, cosign-installer 4.1.4, sbom-action 0.24.4.
 
+- **`sync.always_pull_before_sync: false` now also keeps sync from
+  retrying old pushes** (follow-up to #164). That is the setting for
+  offline and air-gapped machines, so sync no longer retries the push of
+  older commits at the end of every run, sends no desktop alert, and the
+  `unpushed-work` doctor row stays `[warn]` ("work intentionally local")
+  instead of turning `[FAIL]` after 6 hours.
+- **`git push` is bounded to 5 minutes** (follow-up to #164). A hung
+  network (dead VPN, captive portal) could hold the sync lock with no end.
+
 ### Fixed
 
 - **Team KBs: `contextualize` only adds the retrieval-context block to raw
@@ -230,6 +239,16 @@ about half were false positives and are listed in the research note, not here.
   The cut now backs up to a character boundary. The same fix applies to the
   truncated text in `sessions`, `triage`, chapter titles and a relations
   error message.
+
+- **No false "no upstream" alert with `push.autoSetupRemote` or
+  `push.default=current`** (follow-up to #164). A bare `git push` works
+  there without an upstream, so unpushed work is now measured against
+  `origin/<branch>` (or every commit no origin ref holds, before the first
+  push).
+- **Teammates' commits pulled by the push retry are indexed in the same
+  run** (follow-up to #164). A rejected push pulls first; the end-of-run
+  retry now reindexes and surfaces subscribed arrivals when that moved
+  HEAD, as the pull at the start of sync does.
 
 ## [0.6.3] — 2026-11-13
 

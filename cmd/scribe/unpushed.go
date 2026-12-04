@@ -57,26 +57,42 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 	res := unpushed{Now: now}
 	short := strings.TrimPrefix(branch, "refs/heads/")
 	upstream := runCmd(root, "git", "for-each-ref", "--format=%(upstream)", branch)
-	if upstream == "" {
-		if gitRemoteURL(root) == "" {
-			return unpushed{}, false
+	var revs []string // what git log lists: the commits not pushed yet
+	var upShort string
+	switch {
+	case upstream == "" && gitRemoteURL(root) == "":
+		return unpushed{}, false
+	case upstream == "" && barePushCreatesBranch(root):
+		// push.default=current or push.autoSetupRemote: a bare git push
+		// goes to origin/<branch> without an upstream, so measure
+		// against that. Before the first push the remote branch does
+		// not exist; then every commit no origin ref holds is unpushed.
+		upShort = "origin/" + short
+		if runCmd(root, "git", "rev-parse", "--verify", "-q", "refs/remotes/"+upShort+"^{commit}") != "" {
+			revs = []string{"refs/remotes/" + upShort + ".." + branch}
+		} else {
+			revs = []string{branch, "--not", "--remotes=origin"}
 		}
+	case upstream == "":
 		res.Problem = "branch " + short + " has no upstream, so sync's push has nowhere to go"
 		res.Fix = "git push -u origin " + short
 		return res, true
-	}
-	upShort := strings.TrimPrefix(upstream, "refs/remotes/")
-	// A configured upstream whose ref is gone (pruned, renamed, or never
-	// fetched) makes git log fail; read as zero, that was a false [ok].
-	if runCmd(root, "git", "rev-parse", "--verify", "-q", upstream+"^{commit}") == "" {
-		res.Problem = "upstream " + upShort + " of " + short + " does not exist (pruned, renamed, or not fetched yet)"
-		res.Fix = "git fetch; if it is still missing, `git branch --set-upstream-to=<remote>/<branch>` or `git push -u origin " + short + "`"
-		return res, true
+	default:
+		upShort = strings.TrimPrefix(upstream, "refs/remotes/")
+		// A configured upstream whose ref is gone (pruned, renamed, or
+		// never fetched) makes git log fail; read as zero, that was a
+		// false [ok].
+		if runCmd(root, "git", "rev-parse", "--verify", "-q", upstream+"^{commit}") == "" {
+			res.Problem = "upstream " + upShort + " of " + short + " does not exist (pruned, renamed, or not fetched yet)"
+			res.Fix = "git fetch; if it is still missing, `git branch --set-upstream-to=<remote>/<branch>` or `git push -u origin " + short + "`"
+			return res, true
+		}
+		revs = []string{upstream + ".." + branch}
 	}
 	// --no-show-signature: log.showSignature=true would otherwise put gpg
 	// output ("Signature made Fri 04 Dec 2026 ...") among the timestamps.
 	// Stdout only, and an error is not zero commits.
-	out, err := runCmdRaw(root, "git", "log", "--no-show-signature", "--format=%at", upstream+".."+branch)
+	out, err := runCmdRaw(root, "git", append([]string{"log", "--no-show-signature", "--format=%at"}, revs...)...)
 	if err != nil {
 		res.Problem = "cannot read commits ahead of " + upShort + ": " + sanitizeLogLine(truncateBytes(gitErrText(err), 200))
 		res.Fix = "run `git log " + upShort + ".." + short + "` in the KB to see the error"
@@ -98,6 +114,14 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 		res.Count++
 	}
 	return res, true
+}
+
+// barePushCreatesBranch reports whether a bare `git push` from a branch
+// with no upstream still pushes: push.autoSetupRemote=true, or
+// push.default=current (both push to the same-named remote branch).
+func barePushCreatesBranch(root string) bool {
+	return runCmd(root, "git", "config", "--type=bool", "--get", "push.autoSetupRemote") == "true" ||
+		runCmd(root, "git", "config", "--get", "push.default") == "current"
 }
 
 // gitErrText is the first line of git's stderr for a failed command, or
@@ -138,7 +162,10 @@ func currentBranchRef(root string) string {
 // and sync start together at wake, and the sync may push them a moment
 // later. FAIL needs a sync that ran after the work turned stuck and still
 // left it unpushed; until then the row is a warn, which the report skips.
-func checkUnpushedWork(root string, now time.Time) []check {
+// keepLocal (sync.always_pull_before_sync: false, the offline/air-gapped
+// setting) caps the row at warn: sync does not retry pushes there, so old
+// commits are expected, not stuck.
+func checkUnpushedWork(root string, now time.Time, keepLocal bool) []check {
 	u, ok := unpushedWork(root, now)
 	if !ok {
 		return nil
@@ -151,6 +178,12 @@ func checkUnpushedWork(root string, now time.Time) []check {
 		row.Detail = u.String()
 	}
 	if !u.stuck() {
+		return []check{row}
+	}
+	if keepLocal {
+		row.Status = statusWarn
+		row.Detail += " — work intentionally local (sync.always_pull_before_sync: false)"
+		row.Fix = "push by hand when online (`git push`), or set sync.always_pull_before_sync: true so sync retries"
 		return []check{row}
 	}
 	if !syncRanSince(root, u.Oldest.Add(unpushedStuckAfter)) {
@@ -216,15 +249,23 @@ func pushPendingWork(root string) {
 	logMsg("sync", "pushed")
 }
 
+// pushPendingWorkFn is a seam for tests of when sync retries the push.
+var pushPendingWorkFn = pushPendingWork
+
 // reportUnpushedWork writes one sync-log line per run and, when the work is
-// stuck, a desktop notification at most once a day.
-func reportUnpushedWork(root string, now time.Time) {
+// stuck, a desktop notification at most once a day. keepLocal (see
+// checkUnpushedWork) never notifies: the work is meant to stay local.
+func reportUnpushedWork(root string, now time.Time, keepLocal bool) {
 	u, ok := unpushedWork(root, now)
 	if !ok {
 		return
 	}
 	if u.Problem != "" {
 		logMsg("sync", "unpushed: %s", u.Problem)
+		return
+	}
+	if keepLocal {
+		logMsg("sync", "unpushed: %d commit(s), kept local (sync.always_pull_before_sync: false)", u.Count)
 		return
 	}
 	if !u.stuck() {

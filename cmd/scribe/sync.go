@@ -197,15 +197,36 @@ func (s *SyncCmd) Run() error {
 	if !s.DryRun {
 		// Commits from a run that could not push (offline, say) are
 		// retried here; commitPhase only pushes right after a new commit.
-		if !s.pushTried {
-			pushPendingWork(root)
+		// Not when pull-before-sync is off: that is the setting for
+		// offline and air-gapped machines, whose work stays local.
+		keepLocal := !pullBeforeSyncEnabled(cfg)
+		if !s.pushTried && !keepLocal {
+			s.pushPendingAndCatchUp(root, cfg)
 		}
-		reportUnpushedWork(root, time.Now())
+		reportUnpushedWork(root, time.Now(), keepLocal)
 	}
 
 	logMsg("sync", "done (discovered: %d, extracted: %d, sessions: %d, absorbed: %d)",
 		counters.discovered, counters.extracted, counters.sessionsScanned, counters.absorbed)
 	return nil
+}
+
+// pushPendingAndCatchUp retries the push of older commits. A rejected
+// push pulls first (gitPush), which brings teammates' commits in after
+// this run indexed; they get the same handling as pullPhase's pull, or
+// they would sit unsearchable until the next sync.
+func (s *SyncCmd) pushPendingAndCatchUp(root string, cfg *ScribeConfig) {
+	pre := gitSHA(root)
+	pushPendingWorkFn(root)
+	post := gitSHA(root)
+	if pre == "" || post == "" || pre == post {
+		return
+	}
+	logMsg("sync", "the push pulled new commits from remote first; reindexing")
+	surfaceSubscribedArrivals(root, cfg, pre)
+	if err := s.rebuildAndReindex(root); err != nil {
+		logPhaseFailure("sync", "post-push reindex", err)
+	}
 }
 
 // pullPhase (Phase 0) pulls latest from remote so teammates' committed
