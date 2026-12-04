@@ -46,6 +46,27 @@ const (
 	// capped prefix, the tools-mode large prompt). The rest is old
 	// content, so it is re-mined without waiting for new growth.
 	sessionsLogPartialKey = "partial"
+	// sessionsLogRemineSkipKey marks an entry the remine pass has already
+	// reported as not re-mineable (#171), so later runs skip it silently.
+	// The value is a stable reason token (it is in git on every machine;
+	// rewording it would re-report every marked session). It is cleared
+	// once ccrider's messages no longer match it.
+	//
+	// Known limitation: the mark records what this machine's ccrider DB
+	// held, but the sessions log is shared through git. A teammate (or a
+	// second machine) whose ccrider still has the session's messages
+	// clears the mark on its next run, and the machine that lost them then
+	// reports the session once more. That costs one repeat report per
+	// flip, not a lost session, so the mark stays per-entry rather than
+	// per-machine.
+	sessionsLogRemineSkipKey = "remine_skip"
+	remineSkipNoMessages     = "ccrider_no_messages"
+	remineSkipRewritten      = "ccrider_seq_below_watermark"
+	// remineSkipMassThreshold is how many sessions may newly lose all
+	// their ccrider messages in one run before the run is degraded. One
+	// or two is ordinary churn; a burst means ccrider was re-imported or
+	// cleaned up, and the user should hear about it once.
+	remineSkipMassThreshold = 5
 	// remineLabel is the batch label for re-mines; it maps to the
 	// session-mine prompt family (promptBaseForSessionLabel) and shows
 	// up as its own row in `scribe cost`.
@@ -91,6 +112,40 @@ func entryPartial(entry any) bool {
 	}
 	partial, _ := m[sessionsLogPartialKey].(bool)
 	return partial
+}
+
+// entryRemineSkip returns the remine skip mark of a processed entry, or "".
+func entryRemineSkip(entry any) string {
+	m, ok := entry.(map[string]any)
+	if !ok {
+		return ""
+	}
+	reason, _ := m[sessionsLogRemineSkipKey].(string)
+	return reason
+}
+
+// remineSkipReason says why a watermarked session cannot be re-mined, or
+// "" when it can. No messages at all is ccrider losing them (#171), not a
+// rewrite, so the two are told apart. hasMessages comes from whether
+// MAX(sequence) was NULL, not from maxSeq == 0: ccrider's sequence column
+// defaults to 0, so a real message can carry sequence 0.
+func remineSkipReason(hasMessages bool, maxSeq, throughSeq int) string {
+	switch {
+	case !hasMessages:
+		return remineSkipNoMessages
+	case maxSeq < throughSeq:
+		return remineSkipRewritten
+	}
+	return ""
+}
+
+// remineSkipChange sets (Reason != "") or clears a session's remine skip
+// mark. ThroughSeq is the watermark it was decided against; the write is
+// dropped if the entry has moved on since.
+type remineSkipChange struct {
+	ID         string
+	ThroughSeq int
+	Reason     string
 }
 
 // sessionsLogEntry builds the value to store for a mined session. It
@@ -294,6 +349,9 @@ type remineCandidate struct {
 	UpdatedAt  time.Time
 	NewChars   int
 	MaxSeq     int
+	// HasMessages is false when ccrider holds no messages for the
+	// session (MAX(sequence) was NULL).
+	HasMessages bool
 }
 
 // shouldRemine is the one predicate for "mined, but there is more to
@@ -315,21 +373,23 @@ func shouldRemine(c remineCandidate, minNewChars int, quiet time.Duration, now t
 }
 
 // findGrownSessions returns watermarked sessions that pass shouldRemine,
+// plus the remine skip marks to set or clear (see remineSkipReason),
 // in an order that rotates hourly (remineOrderKey). Cheap filters first
 // (quiet long enough, from the sessions row; any message past the
 // watermark, from MAX(sequence)), then one indexed per-session sum only
 // for the survivors. The size estimate matches
 // renderTranscriptForPrompt: text whole, tool payloads capped at 1200
 // bytes.
-func findGrownSessions(dbPath string, processed map[string]any, cfg SessionMineConfig, now time.Time) ([]grownSession, error) {
+func findGrownSessions(dbPath string, processed map[string]any, cfg SessionMineConfig, now time.Time) ([]grownSession, []remineSkipChange, error) {
 	db, err := openSQLiteRO(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("open ccrider db: %w", err)
+		return nil, nil, fmt.Errorf("open ccrider db: %w", err)
 	}
 	defer db.Close()
 
 	quiet := time.Duration(cfg.RemineQuietHours) * time.Hour
 	var grown []grownSession
+	var skips []remineSkipChange
 	for id, entry := range processed {
 		through, ok := entryThroughSeq(entry)
 		if !ok {
@@ -341,15 +401,33 @@ func findGrownSessions(dbPath string, processed map[string]any, cfg SessionMineC
 			return now.Sub(updatedAt) >= quiet
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !found {
 			continue
 		}
 		c.Partial = entryPartial(entry)
-		if c.MaxSeq < through {
-			logPhaseDegraded("sync", "session remine",
-				"session %s: ccrider max sequence %d is below the mined watermark %d (source rewritten?) — not re-mining", id, c.MaxSeq, through)
+		reason := remineSkipReason(c.HasMessages, c.MaxSeq, through)
+		// Report each session once per reason: a mark that never clears
+		// the run status trains users to ignore doctor's FAIL rows.
+		if reason != entryRemineSkip(entry) {
+			skips = append(skips, remineSkipChange{ID: id, ThroughSeq: through, Reason: reason})
+			switch reason {
+			case remineSkipNoMessages:
+				if c.Partial {
+					// The entry still had an unread remainder to re-mine;
+					// losing the messages loses that content for good.
+					logPhaseDegraded("sync", "session remine",
+						"session %s has no messages left in ccrider but was only partly mined (through %d) — its unread remainder is lost; skipping it from now on", id, through)
+				} else {
+					logMsg("sync", "remine: session %s has no messages left in ccrider (mined through %d) — skipping it from now on", id, through)
+				}
+			case remineSkipRewritten:
+				logPhaseDegraded("sync", "session remine",
+					"session %s: ccrider max sequence %d is below the mined watermark %d (source rewritten?) — not re-mining", id, c.MaxSeq, through)
+			}
+		}
+		if reason != "" {
 			continue
 		}
 		if shouldRemine(c, cfg.RemineMinNewChars, quiet, now) {
@@ -360,7 +438,7 @@ func findGrownSessions(dbPath string, processed map[string]any, cfg SessionMineC
 	sort.Slice(grown, func(i, j int) bool {
 		return remineOrderKey(grown[i].ID, bucket) < remineOrderKey(grown[j].ID, bucket)
 	})
-	return grown, nil
+	return grown, skips, nil
 }
 
 // remineOrderKey orders remine candidates. A failed re-mine leaves the
@@ -401,8 +479,8 @@ func queryRemineCandidate(db *sql.DB, sessionID string, throughSeq int, worthSiz
 	if err := db.QueryRow(`SELECT MAX(sequence) FROM messages WHERE session_id = ?`, pk).Scan(&maxSeq); err != nil {
 		return remineCandidate{}, false, fmt.Errorf("max sequence %s: %w", sessionID, err)
 	}
-	if int(maxSeq.Int64) <= throughSeq {
-		return remineCandidate{ThroughSeq: throughSeq, UpdatedAt: updatedAt, MaxSeq: int(maxSeq.Int64)}, true, nil
+	if !maxSeq.Valid || int(maxSeq.Int64) <= throughSeq {
+		return remineCandidate{ThroughSeq: throughSeq, UpdatedAt: updatedAt, MaxSeq: int(maxSeq.Int64), HasMessages: maxSeq.Valid}, true, nil
 	}
 	var newChars sql.NullInt64
 	//nolint:noctx // CLI top-level
@@ -415,10 +493,11 @@ func queryRemineCandidate(db *sql.DB, sessionID string, throughSeq int, worthSiz
 		return remineCandidate{}, false, fmt.Errorf("size session %s: %w", sessionID, err)
 	}
 	return remineCandidate{
-		ThroughSeq: throughSeq,
-		UpdatedAt:  updatedAt,
-		NewChars:   int(newChars.Int64),
-		MaxSeq:     int(maxSeq.Int64),
+		ThroughSeq:  throughSeq,
+		UpdatedAt:   updatedAt,
+		NewChars:    int(newChars.Int64),
+		MaxSeq:      int(maxSeq.Int64),
+		HasMessages: true,
 	}, true, nil
 }
 
@@ -436,11 +515,16 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 		logPhaseDegraded("sync", "session remine", "could not read sessions log: %v", err)
 		return 0, false
 	}
-	grown, err := findGrownSessions(cfg.CcriderDB, view.processed, cfg.SessionMine, time.Now())
+	grown, skips, err := findGrownSessions(cfg.CcriderDB, view.processed, cfg.SessionMine, time.Now())
 	if err != nil {
 		logPhaseDegraded("sync", "session remine", "%v", err)
 		return 0, false
 	}
+	if err := applyRemineSkips(view.path, skips); err != nil {
+		// Not fatal: the next run reports these sessions again.
+		logPhaseDegraded("sync", "session remine", "could not record remine skip marks: %v", err)
+	}
+	reportRemineSkips(skips)
 	ids := make([]string, 0, len(grown))
 	for _, g := range grown {
 		ids = append(ids, g.ID)
@@ -463,6 +547,52 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 		remineCfg.SessionMine.Model = s.Model
 	}
 	return s.mineSessionBatchesEnvelope(root, ids, 1, remineLabel, &remineCfg)
+}
+
+// reportRemineSkips records how many sessions were newly marked this run,
+// by reason, so a burst shows up in the run record even though each
+// no-messages session is only a log line. More than
+// remineSkipMassThreshold sessions losing their messages at once degrades
+// the run; the marks make that a one-time report.
+func reportRemineSkips(skips []remineSkipChange) {
+	counts := map[string]int{}
+	for _, change := range skips {
+		if change.Reason != "" {
+			counts[change.Reason]++
+		}
+	}
+	setRunStat("remine_skip_new_no_messages", counts[remineSkipNoMessages])
+	setRunStat("remine_skip_new_rewritten", counts[remineSkipRewritten])
+	if n := counts[remineSkipNoMessages]; n > remineSkipMassThreshold {
+		logPhaseDegraded("sync", "session remine",
+			"%d sessions lost all their ccrider messages since the last run (ccrider re-import or cleanup?) — they are skipped from now on; see `scribe sessions stats`", n)
+	}
+}
+
+// applyRemineSkips writes remine skip marks into the sessions log. A
+// change is dropped when the entry's watermark is no longer the one it
+// was decided against: a re-mine rebuilt the entry, and the mark with it.
+func applyRemineSkips(sessionsLog string, skips []remineSkipChange) error {
+	if len(skips) == 0 {
+		return nil
+	}
+	return updateSessionsLog(sessionsLog, func(data map[string]any) {
+		processed, _ := data["processed"].(map[string]any)
+		for _, change := range skips {
+			entry, ok := processed[change.ID].(map[string]any)
+			if !ok {
+				continue
+			}
+			if seq, _ := entryThroughSeq(entry); seq != change.ThroughSeq {
+				continue
+			}
+			if change.Reason == "" {
+				delete(entry, sessionsLogRemineSkipKey)
+			} else {
+				entry[sessionsLogRemineSkipKey] = change.Reason
+			}
+		}
+	})
 }
 
 // largeSessionPrompt is the tools-mode prompt that reads only the first

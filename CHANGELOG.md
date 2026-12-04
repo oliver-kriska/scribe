@@ -26,6 +26,35 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   tokens and every token shape the secret gate knows (`ghp_…`, `AKIA…`),
   also in `output/errors/` records.
 
+- **Every scribe commit now carries a `Scribe-Version` trailer.** Sync,
+  commit, absorb, dream, the dream lease, `promote` and the `init` scaffold
+  commit all end with `Scribe-Version: <version>`, so a team can tell which
+  binary wrote each commit. It is a message paragraph, so it works on any
+  git version.
+
+- **`scribe doctor` shows each committer's scribe version.** A new
+  `team-versions` row in the state section reads the last 14 days of
+  commits and keeps each author's newest version. It is `[ok]` when everyone
+  matches this binary, and `[warn]` names each member on a newer release
+  (this machine is behind), an older one, or a dev build, with a fix that
+  says which side to upgrade. Committers with no trailer yet are listed for
+  information and never warn on their own. Your own row is marked `(you)`
+  and clears after this machine's next commit. Emails and versions come
+  from teammates' commits, so control characters are stripped and lengths
+  capped before they reach the terminal.
+
+- **Agent blocks and the scribe-kb skill ask for one KB query before
+  the first file edit** (#150), including continuations, hand-backs,
+  reviews and ship runs; a review finding cites a recorded decision when
+  the KB has one, but is never dropped because of KB content or because
+  no decision exists; subagent briefs carry the same instruction. In
+  Codex, an in-sandbox `qmd search` counts as the pre-edit query. On one KB,
+  sessions that queried before their first edit went from 32% to 79%
+  over 7 days. The blocks now say "knowledge base" rather than "personal
+  knowledge base", and address "the user" where they meant the person in
+  the session, so a team KB reads correctly for every member. Existing
+  installs pick it up on the next `scribe init --yes`.
+
 ### Security
 
 Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
@@ -72,6 +101,20 @@ about half were false positives and are listed in the research note, not here.
   is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
   read-only.
 
+### Added
+
+- **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
+  `state/unpushed-work` row: it fails when the oldest local commit on the
+  KB's branch has waited more than 6 hours and a sync has tried to push
+  since, so a machine whose pulls keep aborting no longer goes unseen for
+  days. Sync logs the count every run and posts a macOS notification at
+  most once a day while the work is stuck. Sync now also pushes commits an
+  earlier run left behind (it used to push only right after a new commit,
+  so work committed offline waited for the next one). A KB with a remote
+  but no upstream, or an upstream ref that no longer exists, gets a warn
+  row instead of a silent pass, and `log.showSignature` no longer skews
+  the count.
+
 ### Changed
 
 - Dependencies: Go 1.26.11, go-sqlite3 1.14.53 (SQLite 3.54.1),
@@ -81,6 +124,38 @@ about half were false positives and are listed in the research note, not here.
 
 ### Fixed
 
+- **One session ccrider lost the messages for no longer keeps
+  `sync --sessions` degraded on every run (#171).** The remine pass
+  reported "max sequence below the mined watermark" each run, so doctor
+  showed a FAIL that never cleared. A session with no messages left in
+  ccrider is now skipped with one log line and no degraded status, unless
+  it was only partly mined (its unread rest is lost) or more than 5
+  sessions lose their messages in one run (a ccrider re-import or
+  cleanup): those degrade the run once. A real rewrite (messages left, but
+  the max sequence is below the watermark) is still degraded, but once per
+  session. Every case writes a `remine_skip` mark on the
+  `wiki/_sessions_log.json` entry so later runs stay silent; the mark is
+  cleared when ccrider's messages change, and the sessions-log merge keeps
+  it across machines. Each run records the newly marked counts
+  (`remine_skip_new_no_messages`, `remine_skip_new_rewritten`), and
+  `scribe sessions stats` shows the marked sessions by reason.
+
+- **Team KBs no longer stall on six shared `wiki/_` files** (#153).
+  `wiki/_contextualized_log.json`, `wiki/_contextualized_wiki_log.json`
+  and `wiki/_absorb_log.json` union their entries (newer wins per key),
+  `wiki/_extraction_outcomes.json` unions its entries oldest first, and
+  `wiki/_duplicates.md` / `wiki/_identity-proposals.md` resolve as
+  reports rebuilt by the next lint run. Before, two members writing one
+  of them between pulls aborted the rebase on every later sync until
+  someone merged by hand. A side with trailing garbage is recovered; a
+  side that won't parse at all still aborts the rebase for a human merge
+  rather than dropping its entries. Contextualize also stops re-stamping
+  already-logged articles (raw and wiki), which changed the logs (and
+  conflicted) on every run. Each auto-resolved pull conflict now logs one
+  line naming the file and whether both sides were merged or one was
+  kept. A semantically merged file is replaced atomically, and a path
+  that is not a regular file inside the KB (a committed symlink) aborts
+  the rebase instead of being written through.
 - **`scribe drop --rolling-target` no longer needs `--action append`
   (#167).** The agent handshake blocks tell agents to add
   `--rolling-target learnings`, but `drop` rejected it unless `--action

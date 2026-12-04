@@ -95,9 +95,16 @@ func (c *SessionsStatsCmd) Run() error {
 	var extracted, skipped int
 	byProject := make(map[string]int)
 	byDate := make(map[string]int)
+	// remineSkips counts entries the remine pass marked as not
+	// re-mineable (#171). Each is reported only once when marked, so
+	// this is where the running total stays visible.
+	remineSkips := make(map[string]int)
 	var firstExtract, lastExtract string
 
 	for _, e := range view.processed {
+		if reason := entryRemineSkip(e); reason != "" {
+			remineSkips[reason]++
+		}
 		if entryIsSkipped(e) {
 			skipped++
 			continue
@@ -131,6 +138,7 @@ func (c *SessionsStatsCmd) Run() error {
 			"first_extract": firstExtract,
 			"last_extract":  lastExtract,
 			"last_scan":     lastScan,
+			"remine_skip":   remineSkips,
 		}
 		data, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
@@ -155,6 +163,13 @@ func (c *SessionsStatsCmd) Run() error {
 		keys := sortedCountKeys(byProject)
 		for _, k := range keys {
 			fmt.Printf("  %-30s %4d\n", k, byProject[k])
+		}
+	}
+
+	if len(remineSkips) > 0 {
+		fmt.Println("\nNot re-mineable (remine_skip):")
+		for _, k := range sortedCountKeys(remineSkips) {
+			fmt.Printf("  %-30s %4d\n", k, remineSkips[k])
 		}
 	}
 
