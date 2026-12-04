@@ -19,8 +19,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -43,6 +45,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Pinned, not apt: --check compares the committed HTML byte-for-byte, and
       # Ubuntu's packaged pandoc is both older than the flags this script uses
@@ -52,6 +56,9 @@ jobs:
         run: |
           curl -fsSL -o /tmp/pandoc.deb \
             https://github.com/jgm/pandoc/releases/download/3.10.2/pandoc-3.10.2-1-amd64.deb
+          # Verify before installing as root: the release asset is not
+          # signed, so pin its digest (bump together with the version).
+          echo "6c06b69b49ae95087573631a6fcafb233ab7ab51e5cfa73f7539d6c964a2640d  /tmp/pandoc.deb" | sha256sum -c -
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
 
@@ -63,8 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -86,11 +95,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
+      # Pinned: the module proxy + sumdb verify a pinned version's content;
+      # @latest would run whatever was published last. Bump deliberately.
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags sqlite_fts5 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags sqlite_fts5 ./...

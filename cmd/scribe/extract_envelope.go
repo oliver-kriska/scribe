@@ -143,7 +143,13 @@ func wroteKnowledge(res ApplyResult) bool {
 // from into output/drops-unextracted/<project>/ instead of letting
 // finishDropStaging delete them.
 func parkUnextractedDrops(root, pname string, drops []string) {
-	dir := filepath.Join(root, "output", "drops-unextracted", pname)
+	// pname is a directory name, never a path: a manifest name with a
+	// separator or ".." must not move drops outside the parking dir.
+	segment := pname
+	if !safePathSegment(segment) {
+		segment = "unnamed"
+	}
+	dir := filepath.Join(root, "output", "drops-unextracted", segment)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		logPhaseDegraded("sync", "drop parking", " [%s] mkdir %s: %v", pname, dir, err)
 		return

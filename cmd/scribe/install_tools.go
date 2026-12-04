@@ -181,7 +181,17 @@ func downloadUV() (string, error) {
 // (lowercase hex), and returns the body bytes. Streaming to memory is
 // fine — the uv tarball is ~30 MB.
 func httpGetVerified(url, expectedSHA string) ([]byte, error) {
-	client := &http.Client{Timeout: 5 * time.Minute}
+	// The URL is built from pinned constants and the body is SHA-256
+	// checked below; the client still refuses a redirect off https.
+	client := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) >= maxFetchRedirects {
+				return fmt.Errorf("refusing redirect to %s", req.URL.Redacted())
+			}
+			return nil
+		},
+	}
 	resp, err := client.Get(url) //nolint:noctx // URL pinned by version constant; download is intentional
 	if err != nil {
 		return nil, fmt.Errorf("http get %s: %w", url, err)
@@ -190,7 +200,7 @@ func httpGetVerified(url, expectedSHA string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http get %s: status %d", url, resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBodyBounded(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read body: %w", err)
 	}

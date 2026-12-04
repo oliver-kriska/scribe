@@ -39,6 +39,7 @@ jobs:
       - name: Checkout default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
 
       - name: Snapshot GitHub usage signals
@@ -133,6 +134,7 @@ jobs:
       - name: Commit snapshot
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git add metrics/*.json
@@ -143,4 +145,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(metrics): snapshot $(date -u +%F) [skip ci]"
-          git push origin "HEAD:$DEFAULT_BRANCH"
+          # Checkout does not persist the token; pass it for this push only.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push origin "HEAD:$DEFAULT_BRANCH"

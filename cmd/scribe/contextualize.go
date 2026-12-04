@@ -267,7 +267,7 @@ func contextualizeOne(root, rawPath, model string) error {
 	// through SOURCE_META instead, labeled and unambiguous.
 	articleContent := stripFrontmatter(string(articleBytes))
 	if len(articleContent) > maxRawArticleBytesForContextualize {
-		articleContent = articleContent[:maxRawArticleBytesForContextualize] + "\n\n[…article truncated for contextualization]"
+		articleContent = truncateBytes(articleContent, maxRawArticleBytesForContextualize) + "\n\n[…article truncated for contextualization]"
 	}
 
 	// Feed the known source into the prompt as an authoritative field so the
@@ -376,9 +376,12 @@ func contextualizeSourceMeta(raw []byte) string {
 	if err != nil || fm == nil {
 		return ""
 	}
+	// Frontmatter is KB content (a teammate can push it): each field is
+	// flattened to one line and capped, so a multi-line value cannot add
+	// its own "authoritative" text to the prompt.
 	str := func(k string) string {
 		if s, ok := fm[k].(string); ok {
-			return strings.TrimSpace(s)
+			return truncateBytes(strings.Join(strings.Fields(s), " "), 500)
 		}
 		return ""
 	}
@@ -402,7 +405,7 @@ func contextualizeSourceMeta(raw []byte) string {
 		pub = stringFromAny(fm["date"])
 	}
 	if pub != "" {
-		parts = append(parts, "Published: "+pub)
+		parts = append(parts, "Published: "+truncateBytes(strings.Join(strings.Fields(pub), " "), 64))
 	}
 	if len(parts) == 0 {
 		return ""
