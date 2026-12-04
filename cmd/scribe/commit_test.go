@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // commitTestKB builds a team-mode KB fixture with a baseline commit so
@@ -247,5 +248,78 @@ func TestCommitCategoryCounts(t *testing.T) {
 	got := headSubject(t, root)
 	if !strings.Contains(got, "1 raw") || !strings.Contains(got, "1 config") {
 		t.Errorf("subject = %q, want '1 raw' and '1 config'", got)
+	}
+}
+
+// gitIn runs git in root with extra environment, failing the test on error.
+func gitIn(t *testing.T, root string, env []string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// TestCommitStagesNothingDuringRebase: a rebase stopped at an "edit" step
+// has no conflict, but git add there would slip unrelated edits into the
+// commit being replayed. scribe commit leaves the index alone, exits
+// non-zero, and its run record says why.
+func TestCommitStagesNothingDuringRebase(t *testing.T) {
+	root := commitTestKB(t)
+	article := func(title, body string) string {
+		return "---\ntitle: \"" + title + "\"\ntype: research\ndomain: general\ncreated: 2026-06-11\nupdated: 2026-06-11\nconfidence: low\ntags: []\nrelated: []\nsources: []\n---\n\n" + body + "\n"
+	}
+	writeTestArticle(t, root, "wiki/other.md", article("Other", "v1"))
+	gitIn(t, root, nil, "add", ".")
+	gitIn(t, root, nil, "commit", "-q", "--no-gpg-sign", "-m", "other")
+	writeTestArticle(t, root, "wiki/step.md", article("Step", "v1"))
+	gitIn(t, root, nil, "add", ".")
+	gitIn(t, root, nil, "commit", "-q", "--no-gpg-sign", "-m", "step")
+	gitIn(t, root, []string{"GIT_SEQUENCE_EDITOR=sed -i.bak -e s/^pick/edit/"}, "rebase", "-i", "HEAD~1")
+	if !rebaseInProgress(root) {
+		t.Fatal("fixture: rebase did not stop at the edit step")
+	}
+
+	// An unrelated tracked edit and a new article, as an agent session
+	// would leave them.
+	writeTestArticle(t, root, "wiki/other.md", article("Other", "v2"))
+	writeTestArticle(t, root, "wiki/new.md", article("New", "fresh"))
+	before := gitIn(t, root, nil, "status", "--porcelain", "--", ".", ":!output/")
+
+	resetRunOutcome()
+	t.Cleanup(resetRunOutcome)
+	t.Setenv("SCRIBE_KB", root)
+	started := time.Now()
+	err := commitRun(root)
+	writeRunRecord("commit", started, err)
+	if err == nil || !strings.Contains(err.Error(), "rebase is in progress") {
+		t.Fatalf("commitRun mid-rebase = %v, want a refusal naming the rebase", err)
+	}
+	if staged := strings.TrimSpace(gitIn(t, root, nil, "diff", "--cached", "--name-only")); staged != "" {
+		t.Fatalf("commitRun staged files mid-rebase:\n%s", staged)
+	}
+	if after := gitIn(t, root, nil, "status", "--porcelain", "--", ".", ":!output/"); after != before {
+		t.Fatalf("working tree or index changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	runs, _ := filepath.Glob(filepath.Join(root, "output", "runs", "*.jsonl"))
+	var sb strings.Builder
+	for _, f := range runs {
+		b, _ := os.ReadFile(f)
+		sb.Write(b)
+	}
+	if rec := sb.String(); !strings.Contains(rec, `"status":"error"`) || !strings.Contains(rec, "rebase is in progress") {
+		t.Errorf("run record does not say why the commit was refused:\n%s", rec)
+	}
+
+	// The user's rebase finishes with only its own changes (their other
+	// edits are set aside first, as git requires).
+	gitIn(t, root, nil, "stash", "push", "-q", "--include-untracked", "--", "wiki")
+	gitIn(t, root, []string{"GIT_EDITOR=true"}, "rebase", "--continue")
+	if files := gitIn(t, root, nil, "show", "--name-only", "--format=", "HEAD"); strings.TrimSpace(files) != "wiki/step.md" {
+		t.Errorf("replayed commit picked up other files: %q", files)
 	}
 }

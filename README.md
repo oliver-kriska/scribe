@@ -1234,8 +1234,8 @@ and for `scribe digest`; dream does not read it.
   semantically. Any other conflict aborts the rebase cleanly and logs "needs
   manual resolution"; resolve it by hand and re-run sync. While a rebase or
   merge is in progress, unmerged paths exist or HEAD is detached, sync writes
-  nothing and `scribe commit` exits non-zero, so your `git rebase --continue`
-  is not blocked by scribe's own changes.
+  nothing, and `scribe commit` stages nothing and exits non-zero, so your
+  rebase is neither blocked nor joined by scribe's changes.
 - **Session transcripts never leave the machine.** Only the distilled wiki
   articles are committed — but review what extraction writes before you wire a
   team remote, and keep anything sensitive behind `sources.exclude` (in your

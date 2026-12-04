@@ -23,9 +23,9 @@ per-machine report. If it is already tracked, run
 `attention-report` row says so). Team KBs: sync sets the merge driver in
 `.git/config` before every pull and adds any missing `merge=scribe` lines
 to `.gitattributes`, which its next commit carries, so no `scribe init`
-is needed. `scribe commit` exits non-zero, and sync pauses, while
-unmerged paths exist, a rebase or merge is in progress, or HEAD is
-detached. `git pull` and `git push` stop after 5 minutes; set
+is needed. While unmerged paths exist, a rebase or merge is in progress,
+or HEAD is detached, `scribe commit` stages and commits nothing and exits
+non-zero, and sync pauses. `git pull` and `git push` stop after 5 minutes; set
 `SCRIBE_GIT_TIMEOUT=15m` for a slow remote. Runs whose stdin is not a
 terminal set `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes`, so ssh
 passphrase prompts, `SSH_ASKPASS`, password logins and unknown host keys
@@ -108,10 +108,10 @@ after 7 to 14 days.
   files, leaves a rebase you started by hand alone (one left by a killed
   scribe pull is aborted on the next sync; one pull runs per repo at a
   time), and drops the autostash entry
-  once it has resolved its conflicts. scribe stages nothing while unmerged
-  paths exist, and commits nothing while a rebase or merge is in progress,
-  HEAD is detached, or unmerged paths exist (`scribe commit` then exits
-  non-zero). `scribe doctor`
+  once it has resolved its conflicts. scribe stages and commits nothing
+  while a rebase or merge is in progress, HEAD is detached, or unmerged
+  paths exist, and leaves the index as it is (`scribe commit` then exits
+  non-zero), so a paused rebase never picks up unrelated edits. `scribe doctor`
   shows a `merge-driver` row that warns when lines are missing or not
   committed, a `rebase-in-progress` row, and an `unmerged-paths` row.
 

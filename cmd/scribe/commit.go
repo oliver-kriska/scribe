@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -70,17 +69,20 @@ func commitRun(root string) error {
 		return nil
 	}
 
+	// A rebase or merge in progress, unmerged paths or a detached HEAD:
+	// touch nothing, the index included. git add would mark conflicts
+	// resolved, or slip unrelated edits into the commit a paused rebase
+	// is replaying. Non-zero exit; scribe doctor shows the state.
+	if reason := gitStateBlock(root); reason != "" {
+		return fmt.Errorf("%s: nothing staged or committed (see scribe doctor)", reason)
+	}
+
 	// New articles written by a sync whose commit was debounced (or that
 	// died before committing) land here — stamp contributor before they
 	// get staged, same as the gitAddWiki funnel.
 	stampContributor(root)
 
 	// Stage everything except output/
-	if stagingBlockedByConflicts(root) {
-		// Non-zero exit: nothing is committed until a person resolves them
-		// (scribe doctor shows the unmerged-paths row).
-		return errors.New("unmerged paths need a person first: nothing staged or committed (see scribe doctor)")
-	}
 	runCmd(root, "git", "add", "--ignore-errors", "--", ".", ":!output/")
 	unstageConflictMarkers(root)
 
