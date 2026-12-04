@@ -794,15 +794,9 @@ func ensureGitattributes(root string) (bool, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	have := map[string]bool{}
-	for line := range strings.SplitSeq(string(existing), "\n") {
-		have[strings.TrimSpace(line)] = true
-	}
-	var missing []string
-	for _, line := range gitattributesLines() {
-		if !have[line] {
-			missing = append(missing, line)
-		}
+	missing, kept := gitattributesGaps(string(existing))
+	if len(kept) > 0 {
+		logGitattributesKeptOnce(root, kept)
 	}
 	if len(missing) == 0 {
 		return false, nil
@@ -811,11 +805,57 @@ func ensureGitattributes(root string) (bool, error) {
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	if !have[gitattributesHeader] {
+	if !strings.Contains(content, gitattributesHeader) {
 		content += gitattributesHeader + "\n"
 	}
 	content += strings.Join(missing, "\n") + "\n"
 	return true, writeFileAtomic(path, []byte(content), 0o644)
+}
+
+// gitattributesGaps compares a .gitattributes with gitattributesLines by
+// pattern, ignoring spacing. A pattern with a line that already sets
+// merge=scribe is covered. One with a line that sets another merge
+// attribute (merge=<driver>, -merge, !merge, plain merge) is the user's
+// choice: it is returned in kept, and its line is never added.
+func gitattributesGaps(existing string) (missing, kept []string) {
+	ours := map[string]bool{}
+	theirs := map[string]bool{}
+	for line := range strings.SplitSeq(existing, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		for _, attr := range fields[1:] {
+			switch {
+			case attr == "merge=scribe":
+				ours[fields[0]] = true
+			case attr == "merge" || attr == "-merge" || attr == "!merge" || strings.HasPrefix(attr, "merge="):
+				theirs[fields[0]] = true
+			}
+		}
+	}
+	for _, line := range gitattributesLines() {
+		pattern := strings.Fields(line)[0]
+		switch {
+		case ours[pattern]:
+		case theirs[pattern]:
+			kept = append(kept, pattern)
+		default:
+			missing = append(missing, line)
+		}
+	}
+	return missing, kept
+}
+
+// gitattributesKeptLogged holds the KBs whose kept patterns this process
+// already logged, so a sync with several callers says it once.
+var gitattributesKeptLogged sync.Map
+
+func logGitattributesKeptOnce(root string, kept []string) {
+	if _, seen := gitattributesKeptLogged.LoadOrStore(root, true); seen {
+		return
+	}
+	logMsg("git", "not adding merge=scribe for %s: .gitattributes already sets a merge attribute there (your choice is kept)", sanitizeLogLine(strings.Join(kept, ", ")))
 }
 
 // mergeDriverCheck is the doctor `merge-driver` row. It shows for team
@@ -828,21 +868,14 @@ func mergeDriverCheck(root string, team bool) (check, bool) {
 	// readWithinKB: a pushed symlink (to /dev/zero, say) must not hang
 	// or leak into doctor.
 	attrs, readErr := readWithinKB(root, ".gitattributes")
-	have := map[string]bool{}
 	mentioned := false
 	for line := range strings.SplitSeq(string(attrs), "\n") {
 		line = strings.TrimSpace(line)
-		have[line] = true
 		if !strings.HasPrefix(line, "#") && strings.Contains(line, "merge=scribe") {
 			mentioned = true
 		}
 	}
-	var missing []string
-	for _, line := range gitattributesLines() {
-		if !have[line] {
-			missing = append(missing, line)
-		}
-	}
+	missing, kept := gitattributesGaps(string(attrs))
 	if !team && !mentioned {
 		return check{}, false
 	}
@@ -864,6 +897,9 @@ func mergeDriverCheck(root string, team bool) (check, bool) {
 	case driver != mergeDriverCommand():
 		row.Status, row.Detail = statusWarn, fmt.Sprintf("merge.scribe.driver is %q, expected %q", driver, mergeDriverCommand())
 		row.Fix = "run `scribe sync`: it sets the driver in .git/config before each pull"
+	}
+	if row.Status == statusOK && len(kept) > 0 {
+		row.Detail += fmt.Sprintf("; %s keep their own merge setting", sanitizeLogLine(strings.Join(kept, ", ")))
 	}
 	return row, true
 }

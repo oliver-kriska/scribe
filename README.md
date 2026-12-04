@@ -1164,7 +1164,8 @@ runs `init --bind --yes` inside it. Teammates do not each create a new team KB.
      scribe's shared JSON and log files to `merge=scribe`, and sync sets
      `merge.scribe.driver` in `.git/config` before every pull, so scribe's
      pulls and your own `git pull` or `git merge` use it. A team KB's sync
-     adds the `.gitattributes` lines when they are missing and commits them.
+     adds the `.gitattributes` lines when they are missing and commits them;
+     a pattern you gave your own merge attribute (`merge=…`, `-merge`) keeps it.
      It merges article frontmatter key by key (list keys as a three-way union,
      the later `updated` wins), bodies as a three-way text merge, rolling
      memory files and `log.md` as a union of whole entries, and derived files
@@ -1233,9 +1234,11 @@ and for `scribe digest`; dream does not read it.
   extraction ledger, dream lease, `log.md`, and session logs merge
   semantically. Any other conflict aborts the rebase cleanly and logs "needs
   manual resolution"; resolve it by hand and re-run sync. While a rebase or
-  merge is in progress, unmerged paths exist or HEAD is detached, sync writes
-  nothing, and `scribe commit` stages nothing and exits non-zero, so your
-  rebase is neither blocked nor joined by scribe's changes.
+  merge is in progress or unmerged paths exist, sync writes nothing and
+  `scribe commit` stages nothing and exits non-zero, so your rebase is
+  neither blocked nor joined by scribe's changes. On a detached HEAD (a KB
+  checked out as a submodule, say) sync runs but commits nothing, and
+  `scribe commit` refuses, until the KB is back on a branch.
 - **Session transcripts never leave the machine.** Only the distilled wiki
   articles are committed — but review what extraction writes before you wire a
   team remote, and keep anything sensitive behind `sources.exclude` (in your

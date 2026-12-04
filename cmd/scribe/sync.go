@@ -43,6 +43,9 @@ type SyncCmd struct {
 	// pullFailed is set when this run's pull failed (conflict, timeout,
 	// auth), so the retry of older unpushed commits does not repeat it.
 	pullFailed bool `kong:"-"`
+	// noCommitReason, when set, makes this run skip its commits (a
+	// detached HEAD); checkDetachedHead logs it once.
+	noCommitReason string `kong:"-"`
 }
 
 // Counters for the sync run summary.
@@ -107,21 +110,22 @@ func (s *SyncCmd) Run() error {
 		defer releaseLock(lf)
 	}
 
-	// First-use config discoverability: append the commented `absorb:`
-	// defaults block so the user finds the knobs next time they edit
-	// scribe.yaml. No-op when the key already exists or
-	// SCRIBE_NO_CONFIG_BACKFILL is set. Only a real sync run rewrites
-	// config — never --dry-run, and never a read-only command
-	// (loadConfig is pure as of 0.2.21).
-	// A rebase or merge the user is in the middle of, unmerged paths or a
-	// detached HEAD: every phase below writes tracked KB files (digest,
-	// hot.md, index, articles), and a dirty tree makes the user's
-	// git rebase --continue fail. A rebase an interrupted scribe pull left
-	// is the exception: pullPhase aborts it.
+	// A rebase or merge the user is in the middle of, or unmerged paths:
+	// every phase below writes tracked KB files (digest, hot.md, index,
+	// articles), and a dirty tree makes the user's git rebase --continue
+	// fail. A rebase an interrupted scribe pull left is the exception:
+	// pullPhase aborts it. A plain detached HEAD does not pause sync; only
+	// its commits are skipped (noCommitReason).
 	if !s.DryRun && s.pausedByGitState(root, true) {
 		return nil
 	}
 	if !s.DryRun {
+		// First-use config discoverability: append the commented `absorb:`
+		// defaults block so the user finds the knobs next time they edit
+		// scribe.yaml. No-op when the key already exists or
+		// SCRIBE_NO_CONFIG_BACKFILL is set. Only a real sync run rewrites
+		// config — never --dry-run, and never a read-only command
+		// (loadConfig is pure as of 0.2.21).
 		maybeBackfillAbsorbBlock(root)
 		// TOFU for the team-KB config trust layer — deliberately BEFORE
 		// the pull below, so the snapshot records the config the user
@@ -140,6 +144,9 @@ func (s *SyncCmd) Run() error {
 	}
 	if !s.DryRun && cfg.Team {
 		ensureTeamGitattributes(root)
+	}
+	if !s.DryRun {
+		s.checkDetachedHead(root)
 	}
 
 	var counters syncCounters
@@ -237,18 +244,33 @@ func (s *SyncCmd) Run() error {
 // through: the pull aborts it. The run still records itself, degraded,
 // so doctor shows why nothing happened.
 func (s *SyncCmd) pausedByGitState(root string, beforePull bool) bool {
-	if !hasGit(root) {
+	// insideGitWorkTree, not hasGit: a KB that is a linked worktree or a
+	// submodule has a .git file, not a directory.
+	if !insideGitWorkTree(root) {
 		return false
 	}
 	if beforePull && rebaseInProgress(root) && scribePullInterrupted(root) {
 		return false
 	}
-	reason := gitStateBlock(root)
+	reason := gitWorkInProgress(root)
 	if reason == "" {
 		return false
 	}
 	logPhaseDegraded("sync", "git state", "sync paused: %s; nothing that writes KB files runs until it is finished (see scribe doctor)", reason)
 	return true
+}
+
+// checkDetachedHead sets noCommitReason when HEAD is detached (a KB
+// checked out as a submodule, say). Sync still runs every phase; it only
+// skips its commits, and says so once, so the run reads as degraded.
+func (s *SyncCmd) checkDetachedHead(root string) {
+	if !insideGitWorkTree(root) {
+		return
+	}
+	if detached, err := headDetached(root); err == nil && detached {
+		s.noCommitReason = detachedHeadReason
+		logPhaseDegraded("sync", "commit", "%s: sync runs, but commits nothing until it is on a branch", detachedHeadReason)
+	}
 }
 
 // ensureTeamGitattributes adds the merge=scribe lines a team KB's
@@ -440,6 +462,9 @@ func (s *SyncCmd) extractPhase(root string, manifest *Manifest, cfg *ScribeConfi
 // commitPhase (Phase 3 tail) stages, commits, and pushes the run's
 // output, honoring the commit debounce window.
 func (s *SyncCmd) commitPhase(root string, counters syncCounters) {
+	if s.noCommitReason != "" {
+		return
+	}
 	cfg := loadConfig(root)
 	if debounced, age, window := commitDebounced(root, cfg); debounced {
 		logMsg("sync", "commit debounced (%s since last commit, window %s) — staged changes roll to next run", age.Round(time.Second), window)
@@ -503,7 +528,7 @@ func (s *SyncCmd) reindex(root string) error {
 // to "the commit that just happened" (recordBatchOutcome) must check
 // it, or they stamp this batch onto the PREVIOUS commit's SHA.
 func (s *SyncCmd) commitAndPush(root, message string) (bool, error) {
-	if !gitIsDirty(root) {
+	if s.noCommitReason != "" || !gitIsDirty(root) {
 		return false, nil
 	}
 	if debounced, age, window := commitDebounced(root, loadConfig(root)); debounced {

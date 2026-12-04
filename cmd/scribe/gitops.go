@@ -103,7 +103,7 @@ func gitListFiles(repoPath string, patterns []string) ([]string, bool) {
 		// corrupt index. The
 		// caller silently falls back to the filesystem walk, which
 		// reintroduces the #86 overcount; say so, or it is undiagnosable.
-		logMsg("git", "git ls-files failed in %s (%v) — falling back to a filesystem walk, which ignores .gitignore", repoPath, err)
+		logMsg("git", "git ls-files failed in %s (%s) — falling back to a filesystem walk, which ignores .gitignore", sanitizeLogLine(repoPath), gitErrReason(err))
 		return nil, false
 	}
 
@@ -527,12 +527,19 @@ func lockScribePull(repoPath string) (func(), error) {
 // throws the commit away. A merge in progress would turn scribe's commit
 // into the person's merge commit, and unmerged paths need a person.
 func commitBlocked(root string) error {
-	switch {
-	case rebaseInProgress(root):
+	if rebaseInProgress(root) {
 		return errors.New("a rebase is in progress (HEAD is detached): not committing; finish it with git rebase --continue or --abort (see scribe doctor)")
-	case runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
-		return errors.New("HEAD is not on a branch: not committing")
-	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
+	}
+	// A git that cannot read HEAD is not a detached HEAD: report git's
+	// own error instead of a wrong reason.
+	detached, err := headDetached(root)
+	if err != nil {
+		return fmt.Errorf("git failed: %s", gitErrReason(err))
+	}
+	if detached {
+		return errors.New(detachedHeadReason + ": not committing")
+	}
+	if runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "" {
 		return errors.New("a merge is in progress: not committing; finish it with git commit or git merge --abort")
 	}
 	if files := conflictedFiles(root); len(files) > 0 {
@@ -541,20 +548,67 @@ func commitBlocked(root string) error {
 	return nil
 }
 
-// gitStateBlock names the state of the repository that the user has to
-// finish before scribe writes tracked files: a rebase or merge in
-// progress, a detached HEAD, unmerged paths. Empty when there is none.
-func gitStateBlock(root string) string {
+// detachedHeadReason names a detached HEAD in log lines and errors.
+const detachedHeadReason = "HEAD is not on a branch (detached, e.g. a submodule checkout; git switch to one)"
+
+// headDetached reports whether HEAD is detached. git symbolic-ref -q
+// exits 1 with no output for a detached HEAD; any other failure (dubious
+// ownership under cron, a broken repository) is an error, not a detached
+// HEAD, so callers do not act on a wrong reason.
+func headDetached(root string) (bool, error) {
+	out, err := runCmdErr(root, "git", "symbolic-ref", "-q", "HEAD")
+	if err == nil {
+		return false, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(out) == "" {
+		return true, nil
+	}
+	if line := strings.TrimSpace(out); line != "" {
+		return false, fmt.Errorf("git symbolic-ref HEAD: %s", line)
+	}
+	return false, fmt.Errorf("git symbolic-ref HEAD: %w", err)
+}
+
+// gitErrReason is a git error for a log line: git's own message when the
+// error carries it, redacted and on one line.
+func gitErrReason(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+		if line := meaningfulGitLine(string(exit.Stderr)); line != "" {
+			return redactGitOutput(line)
+		}
+	}
+	return redactGitOutput(err.Error())
+}
+
+// gitWorkInProgress names an unfinished operation the user has to end
+// before scribe writes tracked files: a rebase or merge in progress, or
+// unmerged paths. Empty when there is none. Sync pauses on it. A git
+// that fails to answer reads as no operation, so a broken git does not
+// stop the phases that do not need it.
+func gitWorkInProgress(root string) string {
 	switch {
 	case rebaseInProgress(root):
 		return "a rebase is in progress (finish it with git rebase --continue or --abort)"
 	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
 		return "a merge is in progress (finish it with git commit or git merge --abort)"
-	case runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
-		return "HEAD is not on a branch (git switch to one)"
 	}
 	if files := conflictedFiles(root); len(files) > 0 {
 		return fmt.Sprintf("unmerged paths need a person (%s)", sanitizeLogLine(strings.Join(files, ", ")))
+	}
+	return ""
+}
+
+// gitStateBlock is gitWorkInProgress plus a detached HEAD: the states in
+// which scribe commit stages nothing. A failing git is left to the
+// commit itself, which reports git's own error.
+func gitStateBlock(root string) string {
+	if reason := gitWorkInProgress(root); reason != "" {
+		return reason
+	}
+	if detached, err := headDetached(root); err == nil && detached {
+		return detachedHeadReason
 	}
 	return ""
 }
@@ -600,9 +654,19 @@ func unmergedPathsCheck(root string) (check, bool) {
 	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
 		row.Detail = "a merge is in progress (MERGE_HEAD exists): scribe commits nothing until it ends"
 		row.Fix = "finish it with git commit, or git merge --abort to drop it"
-	case !rebasing && runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
-		row.Detail = "HEAD is detached (not on a branch): scribe commits nothing until it is back on one"
-		row.Fix = "git switch <branch> (git switch - returns to the last one)"
+	case !rebasing:
+		detached, err := headDetached(root)
+		switch {
+		case err != nil:
+			row.Status = statusWarn
+			row.Detail = "git cannot read HEAD: " + gitErrReason(err) + "; scribe cannot commit until git works here"
+			row.Fix = "run git status in the KB as the user cron runs as (dubious ownership: git config --global --add safe.directory <path>)"
+		case detached:
+			row.Detail = "HEAD is detached (not on a branch, e.g. a submodule checkout): sync still runs, but scribe commits nothing until it is back on one"
+			row.Fix = "git switch <branch> (git switch - returns to the last one)"
+		default:
+			return check{}, false
+		}
 	default:
 		return check{}, false
 	}
@@ -622,10 +686,14 @@ func rebaseInProgressCheck(root string) (check, bool) {
 			"as it was (--abort also discards any commits made since the rebase started)",
 	}
 	switch {
-	case scribePullInterrupted(root):
+	case scribePullInterrupted(root) && pullBeforeSyncEnabled(loadConfig(root)):
 		row.Status = statusWarn
 		row.Detail = "a rebase is in progress, left by an interrupted scribe pull: the next sync aborts it and pulls again"
 		row.Fix = "nothing to do: the next sync aborts it (or git rebase --abort now)"
+	case scribePullInterrupted(root):
+		row.Status = statusWarn
+		row.Detail = "a rebase is in progress, left by an interrupted scribe pull; sync does not pull here (sync.always_pull_before_sync: false), so nothing aborts it"
+		row.Fix = "git rebase --abort"
 	case !headReflogAvailable(root):
 		row.Detail = "a rebase is in progress (HEAD is detached) and " + rebaseOwnerUnknown + ", so it is treated as yours: scribe neither pulls nor commits until it ends"
 	}
@@ -1161,12 +1229,12 @@ func gitCommit(root, message string) error {
 		if msg == "" {
 			return fmt.Errorf("git commit: %w", err)
 		}
-		// Collapse multi-line stderr to first non-empty line to keep sync log tidy.
-		first := msg
-		if idx := strings.Index(msg, "\n"); idx > 0 {
-			first = strings.TrimSpace(msg[:idx])
+		// One line, git's reason first, credentials masked.
+		line := meaningfulGitLine(msg)
+		if line == "" {
+			line = firstLine(msg)
 		}
-		return fmt.Errorf("git commit: %s", first)
+		return fmt.Errorf("git commit: %s", redactGitOutput(line))
 	}
 	return nil
 }

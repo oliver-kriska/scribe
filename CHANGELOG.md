@@ -8,7 +8,7 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 This release is largely the work of @louis-byers: 12 merged pull
 requests (#147, #148, #151, #152, #154, #162, #163, #164, #166, #168,
-#172, #174) and 11 carefully written issues, covering team KBs (the merge
+#172, #174) and a run of carefully written issues, covering team KBs (the merge
 driver, conflict resolution, contributor ownership of raw articles,
 unpushed-work alerts, version trailers), Claude token handling, session
 re-mining and the KB-first agent handshake. Thank you. The security
@@ -25,7 +25,10 @@ per-machine report. If it is already tracked, run
 to `.gitattributes`, which its next commit carries, so no `scribe init`
 is needed. While unmerged paths exist, a rebase or merge is in progress,
 or HEAD is detached, `scribe commit` stages and commits nothing and exits
-non-zero, and sync pauses. `git pull` and `git push` stop after 5 minutes; set
+non-zero. Sync pauses during the first three; on a detached HEAD it runs
+every phase but commits nothing, so a KB on a detached HEAD (checked out
+as a git submodule, say) no longer gets commits until it is on a branch.
+`git pull` and `git push` stop after 5 minutes; set
 `SCRIBE_GIT_TIMEOUT=15m` for a slow remote. Runs whose stdin is not a
 terminal set `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes`, so ssh
 passphrase prompts, `SSH_ASKPASS`, password logins and unknown host keys
@@ -91,7 +94,8 @@ after 7 to 14 days.
 
 - **`scribe merge-file`: a git merge driver for team KBs (#162).** `scribe
   init` adds `merge=scribe` lines to a team KB's `.gitattributes` (and a
-  team KB's sync adds any that are missing, then commits them), and init
+  team KB's sync adds any that are missing, then commits them; a pattern
+  that already sets its own merge attribute is left alone), and init
   and every sync with a remote set `merge.scribe.driver` in the clone, so pulls (scribe's
   and manual ones) merge KB files by class instead of stopping: article
   frontmatter key by key (list keys as a three-way union, so a removed link
@@ -211,10 +215,11 @@ half were false positives and are listed in the research note, not here.
 - **Credentials in git output are masked wherever scribe keeps it.** A
   failed push logged git's last lines unredacted, and the URL rule needed
   a `user:password` pair, so a remote like `https://<token>@host/kb.git`
-  could reach the `/tmp` logs, error messages and run records. Every git
-  message scribe logs or returns now has the userinfo of any
+  could reach the `/tmp` logs, error messages and run records. The git
+  messages scribe logs or returns from pull, push, commit, the conflict
+  resolver, the merge driver and `ls-files` now have the userinfo of any
   `scheme://…@host` URL masked (the host stays), along with the other
-  credential shapes, and is flattened to one line.
+  credential shapes, and are flattened to one line.
 - **`scribe sessions stats` strips terminal escapes.** `last_scan`, the
   extract times, project names and `remine_skip` reasons come from
   `wiki/_sessions_log.json`, which teammates push; they now get the same
@@ -259,13 +264,18 @@ half were false positives and are listed in the research note, not here.
 ### Fixed
 
 - **Sync no longer dirties the tree while you finish a rebase.** With a
-  rebase you started, a merge in progress, unmerged paths or a detached
-  HEAD, sync refused to pull and commit but still rewrote
-  `wiki/_digest.md` and other derived files, so `git rebase --continue`
-  failed until you discarded them, and cron dirtied the tree again every
-  run. Sync now logs one "sync paused" line, writes no KB file and records
-  the run as degraded until the repository is back on a branch. A rebase
-  an interrupted scribe pull left is still aborted by the next pull.
+  rebase you started, a merge in progress or unmerged paths, sync refused
+  to pull and commit but still rewrote `wiki/_digest.md` and other
+  derived files, so `git rebase --continue` failed until you discarded
+  them, and cron dirtied the tree again every run. Sync now logs one
+  "sync paused" line, writes no KB file and records the run as degraded
+  until the operation is finished. This also works for a KB that is a
+  linked worktree or a submodule. A rebase an interrupted scribe pull left
+  is still aborted by the next pull. On a plain detached HEAD sync runs
+  every phase and skips only its commits, with one log line. A git that
+  fails outright (dubious ownership under cron, a broken repository) no
+  longer reads as a detached HEAD: sync keeps running and the commit
+  reports git's own error.
 - **A failed pull or push says why.** A failed pull reported git's first
   line, usually `From /path/to/remote`; it now reports the `fatal:`,
   rejected or `error:` line. A failed push returns git's reason instead

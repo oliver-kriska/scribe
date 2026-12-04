@@ -23,9 +23,21 @@ func TestTruncateErrorKeepsTail(t *testing.T) {
 func TestTeamVersionsRowOnlyForTeamKBs(t *testing.T) {
 	repo := newUnpushedFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	for _, ck := range checkState(repo, &ScribeConfig{}) {
-		if ck.Name == "team-versions" {
-			t.Fatalf("solo KB shows a team-versions row: %+v", ck)
+	// A teammate's commit from another version: a team KB warns on it.
+	mustGit(t, repo, "-c", "user.name=Bob", "-c", "user.email=bob@test.local",
+		"commit", "-q", "--allow-empty", "-m", "bob's run", "-m", "Scribe-Version: 0.0.1")
+	hasRow := func(cfg *ScribeConfig) bool {
+		for _, ck := range checkState(repo, cfg) {
+			if ck.Name == "team-versions" {
+				return true
+			}
 		}
+		return false
+	}
+	if !hasRow(&ScribeConfig{Team: true}) {
+		t.Fatal("team KB shows no team-versions row; the fixture does not exercise the gate")
+	}
+	if hasRow(&ScribeConfig{}) {
+		t.Fatal("solo KB shows a team-versions row")
 	}
 }
