@@ -224,7 +224,7 @@ func commitDreamCycle(root, today, commitMsgPrefix string, preCount int) error {
 		logMsg("dream", "committed (%d files)", changedCount)
 
 		if err := gitPush(root); err != nil {
-			logMsg("dream", "push failed (offline?)")
+			logMsg("dream", "push failed: %v", err)
 		} else {
 			logMsg("dream", "pushed")
 		}

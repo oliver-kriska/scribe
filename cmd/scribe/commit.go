@@ -146,7 +146,7 @@ func commitRun(root string) error {
 	// Push if remote exists
 	if runCmd(root, "git", "remote", "get-url", "origin") != "" {
 		if err := gitPush(root); err != nil {
-			logMsg("commit", "push failed (offline?)")
+			logMsg("commit", "push failed: %v", err)
 		}
 	}
 
