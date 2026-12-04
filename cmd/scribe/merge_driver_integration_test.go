@@ -366,6 +366,97 @@ func stoppedRebase(t *testing.T) string {
 	return clone
 }
 
+// stoppedScribePull is a scribe pull killed mid-rebase: the sentinel of
+// a pull that started at start (by pid), then git pull --rebase stopped
+// on a conflict.
+// The pull is scribePullCommand, exactly what pullRebase runs.
+func stoppedScribePull(t *testing.T, pid int, start time.Time) string {
+	t.Helper()
+	return stopScribePullIn(t, setupCloneWithConflict(t, "wiki/_index.md"), pid, start)
+}
+
+func stopScribePullIn(t *testing.T, clone string, pid int, start time.Time) string {
+	t.Helper()
+	writeSentinel(t, clone, pid, start)
+	_ = scribePullCommand(clone).Run()
+	if !rebaseInProgress(clone) {
+		t.Fatal("fixture: expected a stopped rebase")
+	}
+	return clone
+}
+
+// TestScribePullCommand_ReflogNamesScribe: real git writes the reflog
+// entry scribePullInterrupted looks for, whatever GIT_REFLOG_ACTION the
+// caller inherited.
+func TestScribePullCommand_ReflogNamesScribe(t *testing.T) {
+	t.Setenv("GIT_REFLOG_ACTION", "something-else")
+	clone := stoppedScribePull(t, deadPID(t), time.Now())
+	start, ok := lastRebaseStartReflog(clone)
+	if !ok || !strings.HasPrefix(start, "scribe-pull (start): checkout ") {
+		t.Errorf("reflog start entry = %q (available=%v)", start, ok)
+	}
+	if !scribePullInterrupted(clone) {
+		t.Error("scribe does not recognize its own interrupted pull")
+	}
+}
+
+// TestPullRebase_ReflogUnavailable: with no HEAD reflog the rebase owner
+// cannot be confirmed; the error and the doctor row say so.
+func TestPullRebase_ReflogUnavailable(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	gitRun(t, clone, "config", "core.logAllRefUpdates", "false")
+	if err := os.RemoveAll(filepath.Join(clone, ".git", "logs")); err != nil {
+		t.Fatal(err)
+	}
+	stopScribePullIn(t, clone, deadPID(t), time.Now())
+	if _, ok := lastRebaseStartReflog(clone); ok {
+		t.Fatal("fixture: HEAD reflog still written")
+	}
+	if ok, _, err := pullRebase(clone); ok || err == nil || !strings.Contains(err.Error(), "reflog is unavailable") {
+		t.Errorf("pull: ok=%v err=%v", ok, err)
+	}
+	if !rebaseInProgress(clone) {
+		t.Error("rebase was aborted without confirming its owner")
+	}
+	if row, _ := rebaseInProgressCheck(clone); row.Status != statusFail || !strings.Contains(row.Detail, "reflog is unavailable") {
+		t.Errorf("doctor row: %+v", row)
+	}
+}
+
+// TestPullRebase_LockUnavailableStillPulls: a pull lock that cannot be
+// taken for a reason other than another pull (no flock on the
+// filesystem; here a directory in the way) must not stop every pull.
+func TestPullRebase_LockUnavailableStillPulls(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	gitRun(t, clone, "reset", "-q", "--hard", "origin/main")
+	if err := os.MkdirAll(filepath.Join(clone, ".git", "scribe-pull.lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := pullRebase(clone); !ok || err != nil {
+		t.Errorf("pull with an unusable lock: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestMergeFile_GitMergeFileFailureExitsTwo: when the text-merge fallback
+// itself fails (exit 255 here: the base is missing), %A holds no markers,
+// so the driver must not exit 1 ("conflict left").
+func TestMergeFile_GitMergeFileFailureExitsTwo(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeKBFile(t, dir, "a", "alice\n")
+	writeKBFile(t, dir, "b", "bob\n")
+	cmd := exec.Command(exe, "merge-file", "--", filepath.Join(dir, "missing"), filepath.Join(dir, "a"), filepath.Join(dir, "b"), "README.md") //nolint:noctx // test runs the CLI
+	cmd.Env = append(os.Environ(), "SCRIBE_TEST_RUN_CLI=1")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v\n%s", err, out)
+	}
+}
+
 func deadPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command("true") //nolint:noctx // test helper
@@ -387,8 +478,7 @@ func writeSentinel(t *testing.T, repo string, pid int, started time.Time) {
 // mid-rebase leaves rebase-merge/ and its sentinel; the next pull aborts
 // that rebase and pulls again instead of refusing forever.
 func TestPullRebase_AbortsRebaseOfInterruptedScribePull(t *testing.T) {
-	clone := stoppedRebase(t)
-	writeSentinel(t, clone, deadPID(t), time.Now())
+	clone := stoppedScribePull(t, deadPID(t), time.Now())
 	if ok, _, err := pullRebase(clone); !ok || err != nil {
 		t.Fatalf("pull after an interrupted scribe pull: ok=%v err=%v", ok, err)
 	}
@@ -400,9 +490,80 @@ func TestPullRebase_AbortsRebaseOfInterruptedScribePull(t *testing.T) {
 	}
 }
 
+// TestPullRebase_LeavesUserRebaseDespiteStaleSentinel: a pull killed
+// before its rebase began (Ctrl-C during the fetch) leaves a dead-pid
+// sentinel and no rebase. A rebase the user starts later is still theirs.
+func TestPullRebase_LeavesUserRebaseDespiteStaleSentinel(t *testing.T) {
+	for name, fixture := range map[string]func(t *testing.T) string{
+		// The user's own git rebase, right after the killed pull.
+		"user rebase": func(t *testing.T) string {
+			clone := setupCloneWithConflict(t, "wiki/_index.md")
+			writeSentinel(t, clone, deadPID(t), time.Now())
+			gitRun(t, clone, "fetch", "-q")
+			cmd := exec.Command("git", "-c", "commit.gpgsign=false", "rebase", "origin/main") //nolint:noctx // test fixture, expected to conflict
+			cmd.Dir = clone
+			_ = cmd.Run()
+			return clone
+		},
+		// The user's own git pull --rebase, an hour after the killed pull.
+		"user pull later": func(t *testing.T) string {
+			return stoppedScribePull(t, deadPID(t), time.Now().Add(-time.Hour))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone := fixture(t)
+			if !rebaseInProgress(clone) {
+				t.Fatal("fixture: expected a stopped rebase")
+			}
+			if ok, _, err := pullRebase(clone); ok || err == nil || !strings.Contains(err.Error(), "already in progress") {
+				t.Errorf("pull over the user's rebase: ok=%v err=%v", ok, err)
+			}
+			if !rebaseInProgress(clone) {
+				t.Error("the user's rebase was aborted")
+			}
+			if row, _ := rebaseInProgressCheck(clone); row.Status != statusFail {
+				t.Errorf("doctor calls the user's rebase scribe's: %+v", row)
+			}
+		})
+	}
+}
+
+// TestPullRebase_RemovesStaleSentinelWithoutRebase: a sentinel with no
+// rebase behind it is removed when the next pull starts.
+func TestPullRebase_RemovesStaleSentinelWithoutRebase(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	writeSentinel(t, clone, deadPID(t), time.Now())
+	if ok, _, err := pullRebase(clone); !ok || err != nil {
+		t.Fatalf("pull: ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(scribePullSentinel(clone)); !os.IsNotExist(err) {
+		t.Errorf("stale sentinel left behind: %v", err)
+	}
+}
+
+// TestPullRebase_OnePullPerRepo: a second pull (another process: the
+// dream lease while sync pulls) waits for the pull lock, then gives up
+// instead of racing on the same rebase.
+func TestPullRebase_OnePullPerRepo(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	release, err := lockScribePull(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	old := pullLockWait
+	pullLockWait = 300 * time.Millisecond
+	t.Cleanup(func() { pullLockWait = old })
+	if ok, _, err := pullRebase(clone); ok || err == nil || !strings.Contains(err.Error(), "another scribe pull") {
+		t.Errorf("pull while another holds the lock: ok=%v err=%v", ok, err)
+	}
+	if rebaseInProgress(clone) {
+		t.Error("the second pull started a rebase")
+	}
+}
+
 func TestPullRebase_LeavesRunningScribePullAlone(t *testing.T) {
-	clone := stoppedRebase(t)
-	writeSentinel(t, clone, os.Getpid(), time.Now())
+	clone := stoppedScribePull(t, os.Getpid(), time.Now())
 	if ok, _, _ := pullRebase(clone); ok {
 		t.Error("a rebase owned by a live scribe pull must not be touched")
 	}
@@ -442,7 +603,12 @@ func TestRebaseInProgressCheck(t *testing.T) {
 	if !ok || row.Status != statusFail || !strings.Contains(row.Fix, "--continue") || !strings.Contains(row.Fix, "discards") {
 		t.Errorf("user rebase row: ok=%v %+v", ok, row)
 	}
+	// A dead-pid sentinel does not make the user's rebase scribe's.
 	writeSentinel(t, clone, deadPID(t), time.Now())
+	if row, _ := rebaseInProgressCheck(clone); row.Status != statusFail {
+		t.Errorf("user rebase with a stale sentinel: %+v", row)
+	}
+	clone = stoppedScribePull(t, deadPID(t), time.Now())
 	if row, _ := rebaseInProgressCheck(clone); row.Status != statusWarn || !strings.Contains(row.Detail, "interrupted scribe pull") {
 		t.Errorf("interrupted scribe pull row: %+v", row)
 	}
@@ -649,5 +815,88 @@ func TestMergeDriver_OddBinaryPath(t *testing.T) {
 	got := readKB(t, repo, "decisions/x.md")
 	if !strings.Contains(got, "main line") || !strings.Contains(got, "side line") {
 		t.Errorf("driver did not merge:\n%s", got)
+	}
+}
+
+// TestMergeFile_FailureExitsTwo: a read failure is not "conflict left";
+// exit 1 would make the driver line keep %A untouched.
+func TestMergeFile_FailureExitsTwo(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeKBFile(t, dir, "o", "base\n")
+	writeKBFile(t, dir, "b", "bob\n")
+	cmd := exec.Command(exe, "merge-file", "--", filepath.Join(dir, "o"), filepath.Join(dir, "missing"), filepath.Join(dir, "b"), "README.md") //nolint:noctx // test runs the CLI
+	cmd.Env = append(os.Environ(), "SCRIBE_TEST_RUN_CLI=1")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v\n%s", err, out)
+	}
+}
+
+// makeUnmerged leaves rel unmerged in the index (stages 1, 2 and 3).
+func makeUnmerged(t *testing.T, repo, rel string) {
+	t.Helper()
+	var info strings.Builder
+	for stage, s := range []string{"base\n", "ours\n", "theirs\n"} {
+		cmd := exec.Command("git", "hash-object", "-w", "--stdin") //nolint:noctx // test fixture
+		cmd.Dir = repo
+		cmd.Stdin = strings.NewReader(s)
+		sha, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&info, "100644 %s %d\t%s\n", strings.TrimSpace(string(sha)), stage+1, rel)
+	}
+	cmd := exec.Command("git", "update-index", "--index-info") //nolint:noctx // test fixture
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(info.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("update-index: %v\n%s", err, out)
+	}
+	writeKBFile(t, repo, rel, "<<<<<<< ours\nmine\n=======\nyours\n>>>>>>> theirs\n")
+}
+
+func TestUnmergedPathsCheck(t *testing.T) {
+	repo := initTestGitRepo(t, "Tester")
+	writeKBFile(t, repo, "a.md", "a\n")
+	commitAll(t, repo, "a")
+	if _, ok := unmergedPathsCheck(repo); ok {
+		t.Error("row on a clean repo")
+	}
+	makeUnmerged(t, repo, "wiki/x y.md")
+	idx := filepath.Join(repo, ".git", "index")
+	before, _ := os.Stat(idx)
+	row, ok := unmergedPathsCheck(repo)
+	if !ok || row.Status != statusFail || row.Name != "unmerged-paths" || !strings.Contains(row.Detail, "wiki/x y.md") || !strings.Contains(row.Fix, "git add") {
+		t.Errorf("unmerged row: ok=%v %+v", ok, row)
+	}
+	if after, _ := os.Stat(idx); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("doctor row wrote the index")
+	}
+
+	detached := initTestGitRepo(t, "Tester")
+	writeKBFile(t, detached, "a.md", "a\n")
+	commitAll(t, detached, "a")
+	gitRun(t, detached, "checkout", "-q", "--detach")
+	if row, ok := unmergedPathsCheck(detached); !ok || !strings.Contains(row.Detail, "detached") {
+		t.Errorf("detached row: ok=%v %+v", ok, row)
+	}
+}
+
+// TestCommitRun_UnmergedPathsFail: scribe commit must exit non-zero when
+// unmerged paths keep it from staging, not report success.
+func TestCommitRun_UnmergedPathsFail(t *testing.T) {
+	root := commitTestKB(t)
+	makeUnmerged(t, root, "wiki/conflicted.md")
+	before := headSubject(t, root)
+	if err := commitRun(root); err == nil || !strings.Contains(err.Error(), "unmerged") {
+		t.Errorf("commit with unmerged paths: err=%v", err)
+	}
+	if headSubject(t, root) != before {
+		t.Error("a commit was made")
 	}
 }

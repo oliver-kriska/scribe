@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +47,16 @@ func (c *MergeFileCmd) ReadOnly() bool { return true }
 // still conflicts.
 var errMergeUnresolved = errors.New("merge-file: conflict left for git")
 
+// mergeFileFailure is any other driver failure (a read or write error).
+// It exits 2: exit 1 tells the driver line that %A holds conflict
+// markers, and a failure that never wrote %A would then leave one side
+// silently; any other code makes the line run git merge-file instead.
+type mergeFileFailure struct{ err error }
+
+func (e mergeFileFailure) Error() string { return "merge-file: " + e.err.Error() }
+func (e mergeFileFailure) Unwrap() error { return e.err }
+func (e mergeFileFailure) ExitCode() int { return 2 }
+
 func (c *MergeFileCmd) Run() error {
 	base, err := os.ReadFile(c.Base)
 	if err != nil {
@@ -53,11 +64,11 @@ func (c *MergeFileCmd) Run() error {
 	}
 	current, err := os.ReadFile(c.Current)
 	if err != nil {
-		return err
+		return mergeFileFailure{err}
 	}
 	other, err := os.ReadFile(c.Other)
 	if err != nil {
-		return err
+		return mergeFileFailure{err}
 	}
 	rel := filepath.ToSlash(c.Path)
 	// %P comes from the tree a teammate pushed: one safe line in the log.
@@ -71,15 +82,25 @@ func (c *MergeFileCmd) Run() error {
 		// (exit 0); otherwise it leaves the usual conflict markers, so the
 		// pull fallback (or a person) sees what git alone would have left.
 		cmd := exec.Command("git", "merge-file", "-L", "current", "-L", "base", "-L", "other", c.Current, c.Base, c.Other) //nolint:noctx // local, bounded subprocess
-		if cmd.Run() == nil {
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
 			fmt.Fprintf(os.Stderr, "%s%s %s merged as text\n", mergeDriverLogPrefix, class, shown)
 			return nil
+		}
+		// git merge-file exits with the number of conflicts (1..127) after
+		// writing them with markers; anything else is a failure that left
+		// %A as it was, which exit 1 would pass off as a conflict.
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() < 1 || exitErr.ExitCode() > 127 {
+			return mergeFileFailure{fmt.Errorf("git merge-file: %w: %s", err, sanitizeLogLine(strings.TrimSpace(stderr.String())))}
 		}
 		fmt.Fprintf(os.Stderr, "%s%s %s unresolved\n", mergeDriverLogPrefix, class, shown)
 		return errMergeUnresolved
 	}
 	if err := os.WriteFile(c.Current, merged, 0o644); err != nil {
-		return err
+		return mergeFileFailure{err}
 	}
 	fmt.Fprintf(os.Stderr, "%s%s %s resolved\n", mergeDriverLogPrefix, class, shown)
 	return nil
@@ -129,11 +150,20 @@ func mergeKBFile(rel string, base, current, other []byte) ([]byte, specialFileCl
 		return merged, spec.Class, true
 	case classAppendOnly:
 		return mergeAppendOnly(base, current, other, spec.Merge), spec.Class, true
-	case classArticle:
-		merged, ok := mergeArticle(string(base), string(current), string(other))
-		return []byte(merged), spec.Class, ok
-	case classRawArticle:
-		merged, ok := mergeRawArticle(string(base), string(current), string(other))
+	case classArticle, classRawArticle:
+		var picked []string
+		merge := mergeArticle
+		if spec.Class == classRawArticle {
+			merge = mergeRawArticle
+		}
+		merged, ok := merge(string(base), string(current), string(other), &picked)
+		if ok {
+			for _, key := range picked {
+				// Read by relayMergeDriverLines into the sync log.
+				fmt.Fprintf(os.Stderr, "%swarning: %s: both machines changed %s; kept the value that sorts first\n",
+					mergeDriverLogPrefix, sanitizeLogLine(rel), sanitizeLogLine(key))
+			}
+		}
 		return []byte(merged), spec.Class, ok
 	default:
 		return nil, spec.Class, false
@@ -165,7 +195,10 @@ func pickThreeWay(base, a, b string) (string, bool) {
 // the body as a 3-way text merge. ok is false when a side's frontmatter
 // is broken or not valid YAML, when only one side has frontmatter, or
 // when the body merge cannot be parsed.
-func mergeArticle(base, a, b string) (string, bool) {
+//
+// picked collects the frontmatter keys where both sides set different
+// machine-maintained values and one was picked (nil to ignore).
+func mergeArticle(base, a, b string, picked *[]string) (string, bool) {
 	if merged, ok := pickThreeWay(base, a, b); ok {
 		return merged, true
 	}
@@ -177,9 +210,12 @@ func mergeArticle(base, a, b string) (string, bool) {
 	if errBase != nil || errA != nil || errB != nil || hasA != hasB {
 		return "", false
 	}
-	fm, ok := mergeFrontmatter(fmBase, fmA, fmB)
+	fm, keys, ok := mergeFrontmatter(fmBase, fmA, fmB)
 	if !ok {
 		return "", false
+	}
+	if picked != nil {
+		*picked = append(*picked, keys...)
 	}
 	body, ok := mergeBody(bodyBase, bodyA, bodyB)
 	if !ok {
@@ -210,15 +246,17 @@ var mergeListKeys = map[string]bool{"related": true, "sources": true, "tags": tr
 
 // mergeFrontmatter merges frontmatter YAML key by key. Keys keep base
 // order; keys new on either side follow, sorted.
-func mergeFrontmatter(base, a, b string) (string, bool) {
+// picked lists the keys settled by a deterministic pick
+// (mergeFrontmatterValue).
+func mergeFrontmatter(base, a, b string) (merged string, picked []string, ok bool) {
 	if merged, ok := pickThreeWay(base, a, b); ok {
-		return merged, true
+		return merged, nil, true
 	}
 	baseMap, okBase := parseYAMLMapping(base)
 	aMap, okA := parseYAMLMapping(a)
 	bMap, okB := parseYAMLMapping(b)
 	if !okBase || !okA || !okB {
-		return "", false
+		return "", nil, false
 	}
 	var keys []string
 	seen := map[string]bool{}
@@ -238,9 +276,12 @@ func mergeFrontmatter(base, a, b string) (string, bool) {
 
 	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for _, k := range keys {
-		value, ok := mergeFrontmatterValue(k, baseMap.values[k], aMap.values[k], bMap.values[k])
+		value, pick, ok := mergeFrontmatterValue(k, baseMap.values[k], aMap.values[k], bMap.values[k])
 		if !ok {
-			return "", false
+			return "", nil, false
+		}
+		if pick {
+			picked = append(picked, k)
 		}
 		if value == nil {
 			continue
@@ -251,9 +292,9 @@ func mergeFrontmatter(base, a, b string) (string, bool) {
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(out); err != nil {
-		return "", false
+		return "", nil, false
 	}
-	return buf.String(), true
+	return buf.String(), picked, true
 }
 
 // yamlMapping is a parsed frontmatter mapping that keeps key order.
@@ -294,37 +335,51 @@ func yamlText(n *yaml.Node) string {
 	return string(out)
 }
 
+// humanOwnedKeys are frontmatter keys people set by hand (the KB rules:
+// status: superseded with its superseded_by, a tool's verdict, a pinned index tier, the title).
+// Two different values there are a real disagreement.
+var humanOwnedKeys = map[string]bool{
+	"title": true, "status": true, "superseded_by": true, "verdict": true, "index_tier_override": true,
+}
+
 // mergeFrontmatterValue merges one key. nil means the key is dropped.
 //
-// ok is false when both sides set the key to different values and no
-// rule settles it (status, title, summary, confidence…): picking one
-// would silently drop the other machine's edit, so the file falls back to
-// a conflict for a person.
-func mergeFrontmatterValue(key string, base, a, b *yaml.Node) (*yaml.Node, bool) {
+// When both sides set the key to different values: a human-owned key
+// (humanOwnedKeys) gives ok=false, so the file falls back to a conflict
+// for a person; any other key is machine-maintained (confidence, summary,
+// domain, type, contributor, …) and the value that sorts first is kept
+// (picked=true, so the caller can log it) — a conflict there would stop
+// every scheduled sync of the team on a value no person chose.
+func mergeFrontmatterValue(key string, base, a, b *yaml.Node) (value *yaml.Node, picked, ok bool) {
 	textBase, textA, textB := yamlText(base), yamlText(a), yamlText(b)
 	switch {
 	case textA == textB, textB == textBase:
-		return a, true
+		return a, false, true
 	case textA == textBase:
-		return b, true
+		return b, false, true
 	}
 	// Both sides changed the key.
 	switch {
 	case a == nil:
-		return b, true
+		return b, false, true
 	case b == nil:
-		return a, true
+		return a, false, true
 	case key == "updated" && a.Kind == yaml.ScalarNode && b.Kind == yaml.ScalarNode:
 		// The later date wins; equal dates written differently ('…' vs
 		// "…") compare by their YAML text, so the pick is symmetric.
 		if a.Value > b.Value || (a.Value == b.Value && textA >= textB) {
-			return a, true
+			return a, false, true
 		}
-		return b, true
+		return b, false, true
 	case mergeListKeys[key] && a.Kind == yaml.SequenceNode && b.Kind == yaml.SequenceNode:
-		return unionSequence(base, a, b), true
+		return unionSequence(base, a, b), false, true
+	case humanOwnedKeys[key]:
+		return nil, false, false
 	}
-	return nil, false
+	if textA <= textB {
+		return a, true, true
+	}
+	return b, true, true
 }
 
 // unionSequence merges two YAML lists three-way: base items both sides
@@ -464,10 +519,11 @@ func gitMergeFileText(current, base, other string, flags ...string) (string, err
 func mergeAppendOnly(base, a, b []byte, fallback func(ours, theirs []byte) []byte) []byte {
 	first, second := lexOrder(a, b)
 	// add/add: with no base the union would concatenate both whole files
-	// (two frontmatter blocks, two headers); the line union keeps the
-	// shared lines once.
+	// (two frontmatter blocks, two headers). The lines both sides start
+	// with stand in as the base, so the shared head stays once and each
+	// side's entries stay whole after it.
 	if len(bytes.TrimSpace(base)) == 0 {
-		return fallback(first, second)
+		base = commonLeadingLines(first, second)
 	}
 	// --diff3 caps xdiff at its "eager" level: the default "zealous"
 	// level trims lines both inserted blocks share (the blank line and
@@ -478,6 +534,17 @@ func mergeAppendOnly(base, a, b []byte, fallback func(ours, theirs []byte) []byt
 		return fallback(first, second)
 	}
 	return []byte(out)
+}
+
+// commonLeadingLines returns the whole lines a and b both start with.
+func commonLeadingLines(a, b []byte) []byte {
+	n := 0
+	for i := 0; i < len(a) && i < len(b) && a[i] == b[i]; i++ {
+		if a[i] == '\n' {
+			n = i + 1
+		}
+	}
+	return a[:n:n]
 }
 
 // containsLineBlock reports whether block's lines appear, in order and
@@ -579,14 +646,14 @@ func splitRetrievalContext(content string) (paragraph, rest string) {
 // contextualize auto block taken out first and put back after: a
 // one-sided block wins, and when both sides wrote different blocks the
 // one that sorts first is kept, so both machines converge.
-func mergeRawArticle(base, a, b string) (string, bool) {
+func mergeRawArticle(base, a, b string, picked *[]string) (string, bool) {
 	if merged, ok := pickThreeWay(base, a, b); ok {
 		return merged, true
 	}
 	paraBase, restBase := splitRetrievalContext(base)
 	paraA, restA := splitRetrievalContext(a)
 	paraB, restB := splitRetrievalContext(b)
-	rest, ok := mergeArticle(restBase, restA, restB)
+	rest, ok := mergeArticle(restBase, restA, restB, picked)
 	if !ok {
 		return "", false
 	}
@@ -627,6 +694,10 @@ func defaultMergeDriverCommand() string {
 	return mergeDriverCommandFor(binary)
 }
 
+// mergeFileProbeTimeout bounds one binaryHasMergeFile probe. A var so a
+// test can shorten it.
+var mergeFileProbeTimeout = 5 * time.Second
+
 // mergeFileProbes caches binaryHasMergeFile per path: sync registers the
 // driver before every pull and doctor compares it, so probe once.
 var mergeFileProbes sync.Map
@@ -638,7 +709,10 @@ func binaryHasMergeFile(binary string) bool {
 		ok, _ := v.(bool)
 		return ok
 	}
-	cmd := exec.Command(binary, "merge-file", "--help") //nolint:noctx // local, bounded probe
+	// Bounded: sync runs this before every pull and doctor runs it too.
+	ctx, cancel := context.WithTimeout(context.Background(), mergeFileProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "merge-file", "--help")
 	cmd.Stdout, cmd.Stderr = nil, nil
 	ok := cmd.Run() == nil
 	mergeFileProbes.Store(binary, ok)
