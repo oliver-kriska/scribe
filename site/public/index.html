@@ -4141,10 +4141,27 @@ scribe doctor <span class="flag">--section</span> telemetry
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const staticTerminal = window.matchMedia('(max-width: 720px)').matches;
 
+  // Scene lines are plain text plus <span class="x">text</span> runs.
+  // They are built as DOM nodes, never assigned as innerHTML, so no
+  // string here is ever parsed as HTML.
+  const RUN_RE = /<span class="([\w-]+)">([^<]*)<\/span>/g;
+  function appendMarkup(parent, markup) {
+    let last = 0;
+    for (const m of markup.matchAll(RUN_RE)) {
+      if (m.index > last) parent.append(markup.slice(last, m.index));
+      const run = document.createElement('span');
+      run.className = m[1];
+      run.textContent = m[2];
+      parent.append(run);
+      last = m.index + m[0].length;
+    }
+    if (last < markup.length) parent.append(markup.slice(last));
+  }
+
   function el(html) {
     const span = document.createElement('span');
     span.className = 'term-line';
-    span.innerHTML = html;
+    appendMarkup(span, html);
     return span;
   }
 
@@ -4157,10 +4174,13 @@ scribe doctor <span class="flag">--section</span> telemetry
   async function typeCommand(cmd) {
     const promptLine = document.createElement('span');
     promptLine.className = 'term-line';
-    promptLine.innerHTML = PROMPT + '<span class="cmd-buf"></span><span class="caret"></span>';
+    appendMarkup(promptLine, PROMPT);
+    const buf = document.createElement('span');
+    buf.className = 'cmd-buf';
+    const caret = document.createElement('span');
+    caret.className = 'caret';
+    promptLine.append(buf, caret);
     term.appendChild(promptLine);
-    const buf = promptLine.querySelector('.cmd-buf');
-    const caret = promptLine.querySelector('.caret');
 
     for (let i = 0; i < cmd.length; i++) {
       buf.textContent = cmd.slice(0, i + 1);
@@ -4180,7 +4200,7 @@ scribe doctor <span class="flag">--section</span> telemetry
   }
 
   function reset() {
-    term.innerHTML = '';
+    term.replaceChildren();
   }
 
   if (!reducedMotion && !staticTerminal) {

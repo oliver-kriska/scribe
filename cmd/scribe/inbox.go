@@ -51,6 +51,13 @@ func pathWithinRoot(root, target string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+// maxInboxFileBytes caps one inbox file. Generous for real documents
+// (a long scanned PDF), small enough that reading it whole is safe.
+const maxInboxFileBytes = 256 << 20
+
+// maxInboxFilesPerRun bounds one drain; the rest wait for the next run.
+const maxInboxFilesPerRun = 200
+
 func drainFileInbox(root string) (int, error) {
 	cfg := loadConfig(root)
 	inboxRel := cfg.Ingest.InboxPath
@@ -98,7 +105,12 @@ func drainFileInbox(root string) (int, error) {
 	}
 
 	processed := 0
+	attempted := 0
 	for _, entry := range entries {
+		if attempted >= maxInboxFilesPerRun {
+			logMsg("inbox", "per-run cap of %d files reached — the rest wait for the next run", maxInboxFilesPerRun)
+			break
+		}
 		// Skip our own state dirs and any dotfiles (.DS_Store, partial
 		// downloads, etc.).
 		if entry.IsDir() {
@@ -125,6 +137,16 @@ func drainFileInbox(root string) (int, error) {
 		if info.Size() == 0 {
 			continue
 		}
+		// raw/inbox is tracked in a team KB: a pushed multi-GB file would
+		// otherwise be hashed and read whole into memory on every member's
+		// machine. Quarantine it instead.
+		if info.Size() > maxInboxFileBytes {
+			err := fmt.Errorf("file is %d MiB, over the %d MiB inbox limit", info.Size()>>20, maxInboxFileBytes>>20)
+			logMsg("inbox", "failed: %s: %v", name, err)
+			quarantineFailedFile(failedDir, full, err)
+			continue
+		}
+		attempted++
 
 		// Content hash skip-list: if we've already ingested a file
 		// with this exact content, archive the duplicate without
@@ -169,9 +191,12 @@ func drainFileInbox(root string) (int, error) {
 // on success so callers can record it in the idempotency state file.
 // Errors propagate so quarantine can run.
 func ingestInboxFile(root, full, processedDir string) (string, error) {
-	data, err := os.ReadFile(full)
+	data, err := readRegularFile(full)
 	if err != nil {
 		return "", fmt.Errorf("read: %w", err)
+	}
+	if int64(len(data)) > maxInboxFileBytes {
+		return "", fmt.Errorf("file grew past the %d MiB inbox limit", maxInboxFileBytes>>20)
 	}
 	ext := strings.ToLower(filepath.Ext(full))
 

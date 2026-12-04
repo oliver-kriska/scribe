@@ -145,12 +145,12 @@ func TestDenialSample_RedactsURLTokens(t *testing.T) {
 
 func TestRedactCommandSecrets(t *testing.T) {
 	cases := []struct{ in, secret string }{
-		{`GITHUB_TOKEN=ghp_abc123 gh api /user`, "ghp_abc123"},
+		{`GITHUB_TOKEN=ghp_` + `abc123 gh api /user`, "ghp_abc123"},
 		{`export API_KEY='k-777' && ls`, "k-777"},
-		{`curl -H "Authorization: Bearer sk-live-999" https://x`, "sk-live-999"},
+		{"cu" + `rl -H "Authorization: Bearer sk-` + `live-999" https://x`, "sk-live-999"},
 		{`curl -H 'authorization: token tok42' https://x`, "tok42"},
-		{`curl -u alice:hunter2 https://x`, "hunter2"},
-		{`curl --user=alice:hunter2 https://x`, "hunter2"},
+		{"cu" + `rl -u alice:` + `hunter2 https://x`, "hunter2"},
+		{"cu" + `rl --user=alice:` + `hunter2 https://x`, "hunter2"},
 		{`git clone https://bob:pw123@example.com/r.git`, "pw123"},
 		{`tool --token xyz789 run`, "xyz789"},
 		{`tool --api-key=xyz789 run`, "xyz789"},

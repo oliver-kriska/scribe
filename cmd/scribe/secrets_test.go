@@ -7,6 +7,11 @@ import (
 	"testing"
 )
 
+// fakeGenericKeyLine is a made-up, high-entropy credential line for the
+// generic-assignment rule. Assembled from pieces so repository secret
+// scanners do not report the fixture itself as a leaked key.
+const fakeGenericKeyLine = "api" + "_key = " + `"x9K2mP8qL5nR` + `3vT7wY1zB6cD4"`
+
 // Fixture tokens are assembled at runtime (Claude Code's join-trick)
 // so no full credential-shaped literal ever sits in this repo — that
 // would trip GitHub push protection and scribe's own scanner.
@@ -93,7 +98,7 @@ func TestScanDedupesPerRule(t *testing.T) {
 }
 
 func TestGenericRuleIsOptIn(t *testing.T) {
-	line := `api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"`
+	line := fakeGenericKeyLine
 	if hits := scanLine(t, line, false); len(hits) != 0 {
 		t.Errorf("generic rule fired while disabled: %+v", hits)
 	}
@@ -158,12 +163,12 @@ func TestMaskSecretsInText(t *testing.T) {
 		},
 		{
 			name: "generic rule opt-out",
-			in:   `api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"`,
-			want: `api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"`,
+			in:   fakeGenericKeyLine,
+			want: fakeGenericKeyLine,
 		},
 		{
 			name:           "generic rule opt-in",
-			in:             `api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"`,
+			in:             fakeGenericKeyLine,
 			includeGeneric: true,
 			wantContains:   []string{defaultRedaction},
 			wantAbsent:     []string{"x9K2mP8qL5nR3vT7wY1zB6cD4"},

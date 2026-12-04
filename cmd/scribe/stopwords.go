@@ -296,11 +296,15 @@ func holdStopWordFiles(root string, cfg *ScribeConfig) bool {
 // every run). Preserves the existing file mode. Reports success.
 func restageMasked(root, rel string, content []byte) bool {
 	abs := filepath.Join(root, rel)
-	perm := os.FileMode(0o644)
-	if fi, err := os.Stat(abs); err == nil {
-		perm = fi.Mode().Perm()
+	// Lstat, and only a regular file: a staged symlink (it can arrive by
+	// pull in a team KB) would make the write land on its target outside
+	// the KB. Holding the file is the safe outcome.
+	fi, err := os.Lstat(abs)
+	if err != nil || !fi.Mode().IsRegular() || symlinkEscapes(root, abs) {
+		logMsg("git", "STOPWORD GATE: %s — not a regular file inside the KB; holding instead", rel)
+		return false
 	}
-	if err := os.WriteFile(abs, content, perm); err != nil {
+	if err := writeFileAtomic(abs, content, fi.Mode().Perm()); err != nil {
 		logMsg("git", "STOPWORD GATE: %s — could not write masked content (%v); holding instead", rel, err)
 		return false
 	}

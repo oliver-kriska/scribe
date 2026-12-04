@@ -145,6 +145,7 @@ func TestBuildStalenessLedger_SupersededPatternNeverStale(t *testing.T) {
 // A superseded article's source_url is not probed: a dead source on a
 // replaced article is not actionable.
 func TestBuildStalenessLedger_SupersededSourceNotProbed(t *testing.T) {
+	allowPrivateFetches(t) // the probe client refuses loopback otherwise
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
