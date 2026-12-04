@@ -779,3 +779,97 @@ func TestMergeDriverCheck_DoesNotWriteIndex(t *testing.T) {
 		t.Error("mergeDriverCheck rewrote .git/index")
 	}
 }
+
+// TestMergeArticle_MachineKeysPickHumanKeysConflict: a both-changed
+// machine-maintained key (confidence, contributor, …) resolves to the
+// value that sorts first, the same either way round, and is reported; a
+// human-owned key (status, title) still conflicts.
+func TestMergeArticle_MachineKeysPickHumanKeysConflict(t *testing.T) {
+	base := "---\ntitle: X\nstatus: draft\nconfidence: low\n---\nbody\n"
+	a := strings.Replace(base, "confidence: low", "confidence: high", 1)
+	b := strings.Replace(base, "confidence: low", "confidence: medium", 1)
+	got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b)
+	if !ok || !strings.Contains(got, "confidence: high") {
+		t.Fatalf("both changed confidence: ok=%v\n%s", ok, got)
+	}
+	var picked []string
+	if _, ok := mergeArticle(base, a, b, &picked); !ok || strings.Join(picked, ",") != "confidence" {
+		t.Errorf("picked keys = %v, want [confidence]", picked)
+	}
+
+	// add/add: each machine stamped its own contributor.
+	fm := func(who string) string {
+		return "---\ntitle: Y\ncontributor: " + who + "\n---\nbody\n"
+	}
+	if got, _, ok := mergeBothWays(t, "wiki/y.md", "", fm("alice"), fm("bob")); !ok || !strings.Contains(got, "contributor: alice") {
+		t.Errorf("add/add contributor: ok=%v\n%s", ok, got)
+	}
+
+	for _, key := range []string{"status", "title"} {
+		a := strings.Replace(base, "status: draft", "status: active", 1)
+		b := strings.Replace(base, "status: draft", "status: superseded", 1)
+		if key == "title" {
+			a = strings.Replace(base, "title: X", "title: X1", 1)
+			b = strings.Replace(base, "title: X", "title: X2", 1)
+		}
+		if got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b); ok {
+			t.Errorf("both changed %s: must conflict, got:\n%s", key, got)
+		}
+	}
+}
+
+// TestMergeAppendOnly_AddAddMultiLineEntries: with no base, each side's
+// multi-line entries (blank lines, --- separators) must stay whole after
+// one copy of the shared head, not be merged line by line.
+func TestMergeAppendOnly_AddAddMultiLineEntries(t *testing.T) {
+	head := "---\ntitle: \"Alpha Learnings\"\nrolling: true\n---\n\n# Alpha learnings\n\n"
+	entry := func(date, title, line string) string {
+		return "## " + date + " | " + title + "\n\n" + line + "\n\n---\n\n"
+	}
+	ea1, ea2 := entry("2026-12-01", "Alice one", "- same bullet"), entry("2026-12-02", "Alice two", "alice body")
+	eb1, eb2 := entry("2026-12-01", "Bob one", "- same bullet"), entry("2026-12-03", "Bob two", "bob body")
+	got, _, ok := mergeBothWays(t, "projects/alpha/learnings.md", "", head+ea1+ea2, head+eb1+eb2)
+	if !ok {
+		t.Fatal("must resolve")
+	}
+	if strings.Count(got, "# Alpha learnings") != 1 || strings.Count(got, "title:") != 1 {
+		t.Errorf("shared head duplicated:\n%s", got)
+	}
+	for _, e := range []string{ea1, ea2, eb1, eb2} {
+		if !strings.Contains(got, e) {
+			t.Errorf("entry not kept whole: %q\n--- got ---\n%s", e, got)
+		}
+	}
+}
+
+func TestCommonLeadingLines(t *testing.T) {
+	for _, c := range []struct{ a, b, want string }{
+		{"x\ny\nz\n", "x\ny\nq\n", "x\ny\n"},
+		{"x\ny", "x\nyz", "x\n"},
+		{"a\n", "b\n", ""},
+		{"", "a\n", ""},
+	} {
+		if got := string(commonLeadingLines([]byte(c.a), []byte(c.b))); got != c.want {
+			t.Errorf("commonLeadingLines(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// TestBinaryHasMergeFile_ProbeTimesOut: a binary that hangs on
+// "merge-file --help" must not hang the pull or doctor.
+func TestBinaryHasMergeFile_ProbeTimesOut(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "scribe")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := mergeFileProbeTimeout
+	mergeFileProbeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { mergeFileProbeTimeout = old })
+	start := time.Now()
+	if binaryHasMergeFile(bin) {
+		t.Error("a hanging binary must not count as having merge-file")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("probe took %v", d)
+	}
+}

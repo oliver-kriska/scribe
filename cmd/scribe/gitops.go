@@ -143,20 +143,37 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	if gitRemoteURL(repoPath) == "" {
 		return false, false, nil
 	}
+	// One pull at a time per repo: sync, the dream lease and gitPush can
+	// all get here from different processes, and two pulls would race on
+	// one rebase and one sentinel. The flock dies with its process.
+	release, lErr := lockScribePull(repoPath)
+	if lErr != nil {
+		return false, false, lErr
+	}
+	defer release()
+	sentinel := scribePullSentinel(repoPath)
 	// A rebase the user started by hand is theirs to --continue or
 	// --abort: never resolve, finish or abort it from here. One that a
 	// scribe pull left behind when it was killed (Ctrl-C, power loss) is
 	// scribe's own: abort it, or every later pull would refuse forever.
-	if rebaseInProgress(repoPath) {
-		if !scribePullInterrupted(repoPath) {
-			return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
+	switch {
+	case !rebaseInProgress(repoPath):
+		// A sentinel with no rebase is left from a pull killed before its
+		// rebase began (during the fetch, say). It must not later vouch
+		// for a rebase the user starts.
+		if sentinel != "" {
+			_ = os.Remove(sentinel)
 		}
+	case !scribePullInterrupted(repoPath):
+		return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
+	default:
 		logMsg("git", "an interrupted scribe pull left a rebase in progress; aborting it")
 		if out, aErr := runCmdErr(repoPath, "git", "rebase", "--abort"); aErr != nil {
 			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", sanitizeLogLine(out))
 		}
 	}
-	sentinel := scribePullSentinel(repoPath)
+	// No signal handler removes the sentinel: Ctrl-C reaches git too and
+	// can stop it mid-rebase, which is exactly when the sentinel must stay.
 	if sentinel != "" {
 		_ = os.WriteFile(sentinel, fmt.Appendf(nil, "%d %d\n", os.Getpid(), time.Now().Unix()), 0o644)
 		defer os.Remove(sentinel)
@@ -260,12 +277,18 @@ func scribePullSentinel(repoPath string) string {
 	return p
 }
 
-// scribePullStaleAfter: a sentinel this old is stale even when its pid
-// is alive again (pid reuse); no pull runs for hours.
-const scribePullStaleAfter = 2 * time.Hour
+// scribeRebaseWindow is how long after a pull's start its rebase can
+// begin (the fetch comes first).
+const scribeRebaseWindow = 5 * time.Minute
 
-// scribePullInterrupted reports whether the pull sentinel names a scribe
-// pull that is no longer running.
+// scribePullInterrupted reports whether the rebase in progress was
+// started by a scribe pull that is no longer running. The caller holds
+// the pull lock (or, in doctor, reads only), so no scribe pull is live.
+// All of these must hold, or the rebase is the user's:
+//   - the sentinel exists and its pid is gone;
+//   - the rebase began (its "onto" file was written) at or after that
+//     start and within scribeRebaseWindow of it;
+//   - the latest "(start)" entry in the HEAD reflog is "pull --rebase".
 func scribePullInterrupted(repoPath string) bool {
 	p := scribePullSentinel(repoPath)
 	if p == "" {
@@ -275,14 +298,19 @@ func scribePullInterrupted(repoPath string) bool {
 	if err != nil {
 		return false
 	}
-	var pid, started int64
-	if _, err := fmt.Sscanf(string(data), "%d %d", &pid, &started); err != nil {
-		return true // a garbled sentinel is still scribe's
+	var pid, startUnix int64
+	if _, err := fmt.Sscanf(string(data), "%d %d", &pid, &startUnix); err != nil {
+		return false
 	}
-	if time.Since(time.Unix(started, 0)) > scribePullStaleAfter {
-		return true
+	if processAlive(int(pid)) {
+		return false
 	}
-	return !processAlive(int(pid))
+	started := time.Unix(startUnix, 0)
+	began, ok := rebaseStartTime(repoPath)
+	if !ok || began.Before(started.Add(-time.Second)) || began.After(started.Add(scribeRebaseWindow)) {
+		return false
+	}
+	return strings.HasPrefix(lastRebaseStartReflog(repoPath), "pull --rebase (start)")
 }
 
 // processAlive reports whether pid names a running process (EPERM: it
@@ -293,6 +321,66 @@ func processAlive(pid int) bool {
 	}
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// rebaseStartTime is when the rebase in progress began: the mtime of its
+// "onto" file, written once when the rebase starts.
+func rebaseStartTime(repoPath string) (time.Time, bool) {
+	for _, sub := range []string{"rebase-merge/onto", "rebase-apply/onto"} {
+		p := runCmd(repoPath, "git", "rev-parse", "--git-path", sub)
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(repoPath, p)
+		}
+		if fi, err := os.Lstat(p); err == nil {
+			return fi.ModTime(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// lastRebaseStartReflog returns the newest HEAD reflog subject that
+// marks a rebase start ("pull --rebase (start): …", "rebase (start): …").
+func lastRebaseStartReflog(repoPath string) string {
+	out := runCmd(repoPath, "git", "log", "-g", "--format=%gs", "-n", "200", "HEAD")
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.Contains(line, "(start)") {
+			return line
+		}
+	}
+	return ""
+}
+
+// pullLockWait is how long pullRebase waits for another scribe pull in
+// the same repo. A var so tests can shorten it.
+var pullLockWait = 30 * time.Second
+
+// lockScribePull takes the repo's pull lock (<git-dir>/scribe-pull.lock),
+// waiting up to pullLockWait for a pull another process is running.
+func lockScribePull(repoPath string) (func(), error) {
+	p := runCmd(repoPath, "git", "rev-parse", "--git-path", "scribe-pull.lock")
+	if p == "" {
+		return func() {}, nil
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repoPath, p)
+	}
+	deadline := time.Now().Add(pullLockWait)
+	for {
+		f, ok, err := acquireLock(p)
+		if err != nil {
+			return nil, fmt.Errorf("pull lock: %w", err)
+		}
+		if ok {
+			return func() { releaseLock(f) }, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("another scribe pull is running in this repo; not pulling")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // commitBlocked says why committing in root would be wrong right now, or
@@ -328,6 +416,41 @@ func stagingBlockedByConflicts(root string) bool {
 	}
 	logMsg("git", "not staging: unmerged paths need a person first: %s", sanitizeLogLine(strings.Join(files, ", ")))
 	return true
+}
+
+// unmergedPathsCheck is the doctor row for a repo state that stops every
+// scribe commit outside a rebase (rebaseInProgressCheck covers that):
+// unmerged paths (an autostash whose re-apply conflicted, say), a merge
+// left half-done (MERGE_HEAD), or a detached HEAD. Read-only: git is run
+// with --no-optional-locks, so it never refreshes the index.
+func unmergedPathsCheck(root string) (check, bool) {
+	if !hasGit(root) {
+		return check{}, false
+	}
+	row := check{Section: "state", Name: "unmerged-paths", Status: statusFail}
+	var files []string
+	for f := range strings.SplitSeq(runCmd(root, "git", "--no-optional-locks", "diff", "--name-only", "-z", "--diff-filter=U"), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	rebasing := rebaseInProgress(root)
+	switch {
+	case len(files) > 0:
+		row.Detail = fmt.Sprintf("%d unmerged path(s): %s; scribe stages and commits nothing until they are resolved",
+			len(files), sanitizeLogLine(strings.Join(files, ", ")))
+		row.Fix = "edit each file to the content you want, then git add it (git stash list shows a stash a pull could not re-apply; " +
+			"git stash drop it once its changes are back)"
+	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
+		row.Detail = "a merge is in progress (MERGE_HEAD exists): scribe commits nothing until it ends"
+		row.Fix = "finish it with git commit, or git merge --abort to drop it"
+	case !rebasing && runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
+		row.Detail = "HEAD is detached (not on a branch): scribe commits nothing until it is back on one"
+		row.Fix = "git switch <branch> (git switch - returns to the last one)"
+	default:
+		return check{}, false
+	}
+	return row, true
 }
 
 // rebaseInProgressCheck is the doctor row for a stopped rebase; read-only

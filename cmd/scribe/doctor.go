@@ -1144,6 +1144,21 @@ func foreignScribeAgents(agentsDir, binary, root string, own map[string]bool) []
 
 // ---- State files ----
 
+// gitStateChecks are the merge-driver, rebase and unmerged-path rows.
+func gitStateChecks(root string, team bool) []check {
+	var out []check
+	if ck, ok := mergeDriverCheck(root, team); ok {
+		out = append(out, ck)
+	}
+	if ck, ok := rebaseInProgressCheck(root); ok {
+		out = append(out, ck)
+	}
+	if ck, ok := unmergedPathsCheck(root); ok {
+		out = append(out, ck)
+	}
+	return out
+}
+
 func checkState(root string, cfg *ScribeConfig) []check {
 	var out []check
 
@@ -1281,12 +1296,7 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		})
 	}
 
-	if ck, ok := mergeDriverCheck(root, cfg != nil && cfg.Team); ok {
-		out = append(out, ck)
-	}
-	if ck, ok := rebaseInProgressCheck(root); ok {
-		out = append(out, ck)
-	}
+	out = append(out, gitStateChecks(root, cfg != nil && cfg.Team)...)
 
 	// scribe.yaml scaffolded before an option existed never mentions it —
 	// no migration needed (absent keys default safely), but the user

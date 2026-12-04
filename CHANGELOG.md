@@ -40,8 +40,10 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   and every sync set `merge.scribe.driver` in the clone, so pulls (scribe's
   and manual ones) merge KB files by class instead of stopping: article
   frontmatter key by key (list keys as a three-way union, so a removed link
-  stays removed; the later `updated` wins; two different values for any other
-  key stay a conflict for a person) and bodies as a three-way text merge; rolling memory files
+  stays removed; the later `updated` wins; two different values for `title`,
+  `status`, `verdict` or `index_tier_override` stay a conflict for a
+  person, and for any machine-maintained key the value that sorts first is
+  kept and logged) and bodies as a three-way text merge; rolling memory files
   and `log.md` as a three-way union that keeps entries whole and keeps
   archived entries out; derived files by picking a side. Any other file still
   gets git's text merge, so non-overlapping edits merge cleanly. When the
@@ -49,11 +51,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   back to `git merge-file`. The
   sync-side fallback keeps the modified side of a delete/modify only for KB
   files, leaves a rebase you started by hand alone (one left by a killed
-  scribe pull is aborted on the next sync), and drops the autostash entry
+  scribe pull is aborted on the next sync; one pull runs per repo at a
+  time), and drops the autostash entry
   once it has resolved its conflicts. scribe no longer stages or commits
   while a rebase or merge is in progress, on a detached HEAD, or with
-  unmerged paths. `scribe doctor` shows a `merge-driver` row that warns
-  when lines are missing or not committed, and a `rebase-in-progress` row.
+  unmerged paths (`scribe commit` then exits non-zero). `scribe doctor`
+  shows a `merge-driver` row that warns when lines are missing or not
+  committed, a `rebase-in-progress` row, and an `unmerged-paths` row.
 
 - **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
   `state/unpushed-work` row: it fails when the oldest local commit on the
