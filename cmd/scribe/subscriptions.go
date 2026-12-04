@@ -141,6 +141,11 @@ func notifySubscriptions(matches []subscribedArrival) {
 	if len(matches) > 1 {
 		body = fmt.Sprintf("%s + %d more", matches[0].Title, len(matches)-1)
 	}
-	script := fmt.Sprintf("display notification %q with title %q", body, "scribe — subscribed articles arrived")
-	_ = exec.Command("osascript", "-e", script).Run() //nolint:noctx // fire-and-forget local notification
+	// The title comes from KB frontmatter, so it travels as an argument,
+	// never as AppleScript source: Go's %q escaping is not AppleScript's.
+	_ = exec.Command("osascript", //nolint:noctx // fire-and-forget local notification
+		"-e", "on run argv",
+		"-e", "display notification (item 1 of argv) with title (item 2 of argv)",
+		"-e", "end run",
+		body, "scribe — subscribed articles arrived").Run()
 }

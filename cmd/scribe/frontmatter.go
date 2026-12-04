@@ -329,6 +329,21 @@ func readRegularFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// readWithinKB reads rel, a KB-relative path taken from KB content (a
+// tracked file a teammate can push), refusing anything that leaves the KB:
+// absolute paths, ".." traversal, a symlinked parent that resolves
+// outside root, and a symlink or special file at rel itself.
+func readWithinKB(root, rel string) ([]byte, error) {
+	if rel == "" || filepath.IsAbs(rel) {
+		return nil, fmt.Errorf("%q: not a KB-relative path", rel)
+	}
+	abs := filepath.Join(root, filepath.Clean(rel))
+	if !pathWithinRoot(root, abs) || symlinkEscapes(root, abs) {
+		return nil, fmt.Errorf("%q resolves outside the KB", rel)
+	}
+	return readRegularFile(abs)
+}
+
 func walkArticles(root string, fn func(path string, content []byte) error) error {
 	return walkMarkdown(root, true, fn)
 }
