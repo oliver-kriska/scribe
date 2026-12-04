@@ -1212,9 +1212,11 @@ and for `scribe digest`; dream does not read it.
   once concurrently, which only costs duplicate consolidation churn.
 - **The weekly dream runs once per team.** After its pull, a full `scribe dream`
   skips (run record `skipped`, exit 0) when the shared branch already has a
-  `dream: <date> (N files)` commit from any machine in the last 3 days;
-  `scribe dream --force` runs anyway. `scribe doctor` counts that commit as a
-  fresh dream on every machine. The nightly `dream --hot` stays per machine.
+  `dream: <date> (N files)` commit that changed KB content, from any machine,
+  in the last 2 days; `scribe dream --force` runs anyway. `scribe doctor`
+  counts that commit as a fresh dream on every machine. The nightly
+  `dream --hot` stays per machine, but counts the teammate's full dream as
+  the last one, so it does not re-consolidate that dream's churn.
 - **One machine-level schedule serves every registered KB.** The macOS
   LaunchAgents and generated Linux crontab lines run `scribe each` across
   `scribe kb list`. Register secondary KBs explicitly with `scribe kb add`; on
