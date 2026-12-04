@@ -127,9 +127,10 @@ changelog:
   sort: asc
   filters:
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
+      # Scoped forms too: chore(metrics):, chore(release):, test(dream):.
+      - '^docs(\(.*\))?!?:'
+      - '^test(\(.*\))?!?:'
+      - '^chore(\(.*\))?!?:'
 
 brews:
   - name: scribe
