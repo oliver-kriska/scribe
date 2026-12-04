@@ -4,6 +4,40 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-04
+
+This release is largely the work of @louis-byers: 12 merged pull
+requests (#147, #148, #151, #152, #154, #162, #163, #164, #166, #168,
+#172, #174) and 11 carefully written issues, covering team KBs (the merge
+driver, conflict resolution, contributor ownership of raw articles,
+unpushed-work alerts, version trailers), Claude token handling, session
+re-mining and the KB-first agent handshake. Thank you. The security
+hardening below was driven by an Aikido SAST triage. 0.6.3 was never
+tagged; its changes are part of this release.
+
+**Upgrade notes.** Every KB with a remote: add `NEEDS-ATTENTION.md` to
+`.gitignore` (`scribe init` adds it only in new KBs), because the hourly
+`scribe commit` stages everything outside `output/` and would commit the
+per-machine report. If it is already tracked, run
+`git rm --cached NEEDS-ATTENTION.md`, then commit and push (doctor's
+`attention-report` row says so). Team KBs: sync sets the merge driver in
+`.git/config` before every pull and adds any missing `merge=scribe` lines
+to `.gitattributes`, which its next commit carries, so no `scribe init`
+is needed. `scribe commit` exits non-zero, and sync pauses, while
+unmerged paths exist, a rebase or merge is in progress, or HEAD is
+detached. `git pull` and `git push` stop after 5 minutes; set
+`SCRIBE_GIT_TIMEOUT=15m` for a slow remote. Runs whose stdin is not a
+terminal set `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes`, so ssh
+passphrase prompts, `SSH_ASKPASS`, password logins and unknown host keys
+now fail there: load the key into ssh-agent (or the macOS Keychain), or
+set `core.sshCommand` or `GIT_SSH_COMMAND`, which scribe then leaves
+alone. HTTPS credential helpers still work. Sync now pushes commits that
+earlier runs left unpushed (a solo KB with
+`sync.always_pull_before_sync: false` keeps them local). Team
+`contextualize`: each machine contextualizes only the raw articles it
+committed; a teammate's articles that are still unmarked are taken over
+after 7 to 14 days.
+
 ### Added
 
 - **Scheduled runs can use a long-lived Claude token** (#149). Put a
@@ -33,7 +67,7 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   git version.
 
 - **`scribe doctor` shows each committer's scribe version.** A new
-  `team-versions` row in the state section reads the last 14 days of
+  `team-versions` row in the state section (team KBs only) reads the last 14 days of
   commits and keeps each author's newest version. It is `[ok]` when everyone
   matches this binary, and `[warn]` names each member on a newer release
   (this machine is behind), an older one, or a dev build, with a fix that
@@ -55,9 +89,10 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   the session, so a team KB reads correctly for every member. Existing
   installs pick it up on the next `scribe init --yes`.
 
-- **`scribe merge-file`: a git merge driver for team KBs (#161).** `scribe
-  init` adds `merge=scribe` lines to a team KB's `.gitattributes`, and init
-  and every sync set `merge.scribe.driver` in the clone, so pulls (scribe's
+- **`scribe merge-file`: a git merge driver for team KBs (#162).** `scribe
+  init` adds `merge=scribe` lines to a team KB's `.gitattributes` (and a
+  team KB's sync adds any that are missing, then commits them), and init
+  and every sync with a remote set `merge.scribe.driver` in the clone, so pulls (scribe's
   and manual ones) merge KB files by class instead of stopping: article
   frontmatter key by key (list keys as a three-way union, so a removed link
   stays removed; the later `updated` wins; two different values for `title`,
@@ -73,9 +108,10 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   files, leaves a rebase you started by hand alone (one left by a killed
   scribe pull is aborted on the next sync; one pull runs per repo at a
   time), and drops the autostash entry
-  once it has resolved its conflicts. scribe no longer stages or commits
-  while a rebase or merge is in progress, on a detached HEAD, or with
-  unmerged paths (`scribe commit` then exits non-zero). `scribe doctor`
+  once it has resolved its conflicts. scribe stages nothing while unmerged
+  paths exist, and commits nothing while a rebase or merge is in progress,
+  HEAD is detached, or unmerged paths exist (`scribe commit` then exits
+  non-zero). `scribe doctor`
   shows a `merge-driver` row that warns when lines are missing or not
   committed, a `rebase-in-progress` row, and an `unmerged-paths` row.
 
@@ -91,10 +127,46 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   row instead of a silent pass, and `log.showSignature` no longer skews
   the count.
 
+- **`scribe sessions backfill-watermarks [-n] [--cap N] [--mode
+  tools|envelope] [--mined-before YYYY-MM-DD]`** (#146) gives entries mined before watermarks existed the
+  watermark their mine most likely reached, so the remine pass can read
+  what those mines did not: messages stamped after the mine, and, in
+  envelope mode, the middle of a transcript over the cap (assumed
+  `min(transcript_max_chars, 24000)` unless `--cap` says otherwise; in
+  tools mode, everything after message 50 of a session over 300
+  messages). Messages stamped within `--margin` (default 2h) before
+  the processed time count as unread, since the mine and ccrider's
+  indexing both ran before that time was stamped. Opt-in; `-n` reports
+  the sessions the remine lane would actually pick (in scope, and partial
+  or past `remine_min_new_chars`) with an estimate of the LLM calls and
+  sync runs it takes to drain them. The write takes the sync lock. A KB
+  whose mode or cap changed over time can backfill in passes with
+  `--mode`, `--cap` and `--mined-before`.
+
+- **`scribe eval retrieval` measures whether KB search finds the right
+  article.** `--generate N` samples N articles across the KB's top-level
+  dirs and asks the configured contextualize model for two queries per
+  article:
+  - a *direct* one, in the article's own words
+  - an *indirect* one, which describes the situation without the title's
+    words. Questions that reuse a title word are dropped.
+
+  The set is written once to `eval/retrieval-fixture.json` in the KB, so
+  later runs measure the same questions. A plain run feeds it to
+  `qmd bench` and scores four backends (bm25, vector, hybrid, hybrid +
+  rerank) on hit@5, hit@10, MRR and p50 latency. It stores the result
+  under `output/eval/`, prints the change in MRR since the last run, and
+  lists questions the full pipeline missed with what it returned instead.
+  Questions whose article has since been removed are skipped and counted.
+  qmd before 2.5.0 ignores `bench --json` and prints a table, so scribe
+  also parses the table. In that mode the misses list can't name the wrong
+  top hit; upgrade qmd to get it.
+
 ### Security
 
-Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
-about half were false positives and are listed in the research note, not here.
+Most of these fixes come from a triage of an Aikido SAST scan; the last two
+came from a pre-release audit. Each Aikido finding was checked by hand; about
+half were false positives and are listed in the research note, not here.
 
 - **Discovered projects no longer commit git credentials.** `wiki/.repo.yaml`
   recorded the project's `origin` verbatim, so a remote like
@@ -136,6 +208,17 @@ about half were false positives and are listed in the research note, not here.
   one command); the release job uses no Go or Zig cache; the pandoc `.deb`
   is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
   read-only.
+- **Credentials in git output are masked wherever scribe keeps it.** A
+  failed push logged git's last lines unredacted, and the URL rule needed
+  a `user:password` pair, so a remote like `https://<token>@host/kb.git`
+  could reach the `/tmp` logs, error messages and run records. Every git
+  message scribe logs or returns now has the userinfo of any
+  `scheme://…@host` URL masked (the host stays), along with the other
+  credential shapes, and is flattened to one line.
+- **`scribe sessions stats` strips terminal escapes.** `last_scan`, the
+  extract times, project names and `remine_skip` reasons come from
+  `wiki/_sessions_log.json`, which teammates push; they now get the same
+  sanitizer as the session IDs.
 
 ### Changed
 
@@ -159,11 +242,12 @@ about half were false positives and are listed in the research note, not here.
   `SCRIBE_GIT_TIMEOUT` (a duration such as `15m`) changes the limit.
   Interactively (stdin is a terminal), git stays in scribe's process
   group, so Ctrl-C and ssh/HTTPS prompts work as before, and the timeout
-  kills git alone. Scheduled runs (launchd, cron) run git in its own
-  process group with prompts off (`GIT_TERMINAL_PROMPT=0`, and
+  kills git alone. Runs whose stdin is not a terminal (launchd, cron, CI,
+  pipes) run git in its own process group with prompts off (`GIT_TERMINAL_PROMPT=0`, and
   `ssh -o BatchMode=yes` unless you set your own ssh command). There, the
   timeout or a SIGINT/SIGTERM/SIGHUP kills the whole group and cleans up
-  before scribe exits from the signal. A pull killed mid-rebase aborts
+  before scribe exits from the signal. A signal the parent set to be
+  ignored (`nohup`) stays ignored. A pull killed mid-rebase aborts
   its rebase, removing the `index.lock` the killed git left if that is
   what blocks the abort; otherwise it leaves the rebase for the next sync
   to abort.
@@ -174,8 +258,29 @@ about half were false positives and are listed in the research note, not here.
 
 ### Fixed
 
+- **Sync no longer dirties the tree while you finish a rebase.** With a
+  rebase you started, a merge in progress, unmerged paths or a detached
+  HEAD, sync refused to pull and commit but still rewrote
+  `wiki/_digest.md` and other derived files, so `git rebase --continue`
+  failed until you discarded them, and cron dirtied the tree again every
+  run. Sync now logs one "sync paused" line, writes no KB file and records
+  the run as degraded until the repository is back on a branch. A rebase
+  an interrupted scribe pull left is still aborted by the next pull.
+- **A failed pull or push says why.** A failed pull reported git's first
+  line, usually `From /path/to/remote`; it now reports the `fatal:`,
+  rejected or `error:` line. A failed push returns git's reason instead
+  of `push error: exit status 128`, and `scribe commit` and dream log it
+  instead of "push failed (offline?)". When the pull that a rejected push
+  needs fails, the log says what to do by cause: only a conflict asks for
+  a manual resolve; a timeout or an unreachable remote waits for the next
+  sync. Sync no longer retries older unpushed commits after its own pull
+  failed, which repeated the same pull.
+- **`scribe doctor` error rows keep the cause.** A long error was cut at
+  140 bytes, which dropped its end ("… needs manual resolution"), and
+  could split a UTF-8 character. It is now trimmed from the middle.
+
 - **Team KBs: `contextualize` only adds the retrieval-context block to raw
-  articles this machine added (#161).** Two machines contextualizing the same
+  articles this machine added (#163).** Two machines contextualizing the same
   pulled article wrote two different LLM paragraphs, which always conflicted.
   In a team KB a raw article now belongs to the commit author email of the
   commit that added it (`author.email` / `GIT_AUTHOR_EMAIL` count), or to
@@ -188,11 +293,14 @@ about half were false positives and are listed in the research note, not here.
   as before. `--force` follows the same rule.
 
 - **`NEEDS-ATTENTION.md` no longer stops team KB pulls** (#173). The
-  report describes one machine. scribe never stages it, but a KB where
-  someone committed it (a `git add -A`, say) tracks it from then on, and
+  report describes one machine, but `scribe commit` stages everything
+  outside `output/`, so it committed the report in every KB whose
+  `.gitignore` does not list it (a `git add -A` does too). The KB then
+  tracks it, and
   two machines that rewrote it between pulls hit a rebase conflict that
   aborted every pull until someone merged by hand. `scribe init` now
-  gitignores it. For KBs that still track it, the pull resolver of the
+  gitignores it in new KBs; an existing KB needs the line added by hand
+  (see the upgrade notes). For KBs that still track it, the pull resolver of the
   merge-driver change (#162) treats it as a derived file: a content
   conflict takes either side. A delete/modify conflict on a derived file
   that the KB's `.gitignore` lists lets the delete win, during the rebase
@@ -274,47 +382,6 @@ about half were false positives and are listed in the research note, not here.
   only "semantic merge failed". Per-file "merged both sides" lines are now
   logged once the pull's outcome is known, and marked "(rolled back)" when
   a later conflict aborted the rebase.
-
-## [0.6.3] — 2026-11-13
-
-### Added
-
-- **`scribe sessions backfill-watermarks [-n] [--cap N] [--mode
-  tools|envelope] [--mined-before YYYY-MM-DD]`** (#146) gives entries mined before watermarks existed the
-  watermark their mine most likely reached, so the remine pass can read
-  what those mines did not: messages stamped after the mine, and, in
-  envelope mode, the middle of a transcript over the cap (assumed
-  `min(transcript_max_chars, 24000)` unless `--cap` says otherwise; in
-  tools mode, everything after message 50 of a session over 300
-  messages). Messages stamped within `--margin` (default 2h) before
-  the processed time count as unread, since the mine and ccrider's
-  indexing both ran before that time was stamped. Opt-in; `-n` reports
-  the sessions the remine lane would actually pick (in scope, and partial
-  or past `remine_min_new_chars`) with an estimate of the LLM calls and
-  sync runs it takes to drain them. The write takes the sync lock. A KB
-  whose mode or cap changed over time can backfill in passes with
-  `--mode`, `--cap` and `--mined-before`.
-
-- **`scribe eval retrieval` measures whether KB search finds the right
-  article.** `--generate N` samples N articles across the KB's top-level
-  dirs and asks the configured contextualize model for two queries per
-  article:
-  - a *direct* one, in the article's own words
-  - an *indirect* one, which describes the situation without the title's
-    words. Questions that reuse a title word are dropped.
-
-  The set is written once to `eval/retrieval-fixture.json` in the KB, so
-  later runs measure the same questions. A plain run feeds it to
-  `qmd bench` and scores four backends (bm25, vector, hybrid, hybrid +
-  rerank) on hit@5, hit@10, MRR and p50 latency. It stores the result
-  under `output/eval/`, prints the change in MRR since the last run, and
-  lists questions the full pipeline missed with what it returned instead.
-  Questions whose article has since been removed are skipped and counted.
-  qmd before 2.5.0 ignores `bench --json` and prints a table, so scribe
-  also parses the table. In that mode the misses list can't name the wrong
-  top hit; upgrade qmd to get it.
-
-### Fixed
 
 - **Project extraction on a hosted provider now sees the project.**
   In envelope mode, every provider except Ollama loaded
