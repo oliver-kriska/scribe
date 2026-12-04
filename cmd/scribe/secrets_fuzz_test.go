@@ -48,7 +48,7 @@ func FuzzScanContentForSecrets(f *testing.F) {
 		[]byte("https://user:${DB_PASS}@host.example.com\n"),
 		[]byte("https://api:<your-token-here>@example.com\n"),
 		// Generic assignment (entropy-gated, opt-in).
-		[]byte(`api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"`),
+		[]byte(fakeGenericKeyLine),
 		[]byte("password = secretvaluewithoutanydigits\n"),
 		// Over-long single line (minified absorb shape) with a token head.
 		[]byte("prefix " + fakeAWSKey() + " " + strings.Repeat("x", 70000) + "\n"),

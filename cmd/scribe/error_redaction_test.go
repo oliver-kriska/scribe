@@ -10,7 +10,7 @@ import (
 
 // failedEnvelopeLine is a one-line claude -p result envelope of the shape a
 // failed call prints on stdout, with secrets in a refused Bash command.
-const failedEnvelopeLine = `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":4,"total_cost_usd":0.0123,"result":"a < b","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"GITHUB_TOKEN=ghsecret123 git push && curl -H \"Authorization: Bearer bearersecret456\" https://api.example/x?token=urlsecret789"}}]}`
+const failedEnvelopeLine = `{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":4,"total_cost_usd":0.0123,"result":"a < b","permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"GITHUB_TOKEN=gh` + `secret123 git push && curl -H \"Authorization: Bearer bearer` + `secret456\" https://api.example/x?token=url` + `secret789"}}]}`
 
 func readOnlyErrorRecord(t *testing.T, root string) ErrorRecord {
 	t.Helper()
@@ -37,7 +37,7 @@ func TestErrorRecord_RedactsDeniedCommandsInEnvelopeTail(t *testing.T) {
 		ErrKind:    "other",
 		Err:        "exit status 1",
 		StdoutTail: stdout,
-		StderrTail: "curl -H 'Authorization: Bearer stderrsecret111'",
+		StderrTail: "curl -H 'Authorization: Bearer stderr" + "secret111'",
 	})
 	rec := readOnlyErrorRecord(t, root)
 

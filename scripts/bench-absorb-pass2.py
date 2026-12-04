@@ -38,6 +38,9 @@ import yaml
 
 KEY = (yaml.safe_load((pathlib.Path.home() / ".config/scribe/config.yaml").read_text()) or {})["llm_api_key"]
 URL = "https://api.together.xyz/v1/chat/completions"
+# Fixed HTTPS endpoint; the key is sent as a bearer token, so never let a
+# future edit point it anywhere else.
+assert URL.startswith("https://api.together.xyz/"), URL
 REPO = pathlib.Path(os.environ.get("SCRIBE_REPO", pathlib.Path(__file__).resolve().parent.parent))
 KB = pathlib.Path(os.environ["SCRIBE_KB"])
 

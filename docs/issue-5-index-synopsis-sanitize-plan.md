@@ -272,7 +272,7 @@ package, no redefinition needed).
 | multiple occurrences, same rule | `fakeAWSKey() + " and later " + fakeAWSKey()` (two distinct fake AWS-shaped keys) | false | zero raw key occurrences remain (not just the first, per D7) |
 | canonical AWS doc key stays visible | `"use AKIAIOSFODNN7EXAMPLE in docs"` | false | unchanged (stopword allowlist, `secrets.go:206`) |
 | placeholder URL password stays visible | `"postgres://user:xxxx@localhost/db"` | false | unchanged (placeholder regex, `secrets.go:197`) |
-| generic rule opt-out | `` `api_key = "x9K2mP8qL5nR3vT7wY1zB6cD4"` `` | false | unchanged |
+| generic rule opt-out | `` `api_key = "<26-char random value>"` `` | false | unchanged |
 | generic rule opt-in | same string | true | contains `"[redacted]"`, not the raw value |
 | **scribe:allow marker text present but NOT honored (pins D3)** | `"real-looking " + fakeAWSKey() + " <!-- scribe:allow -->"` | false | still masked — contains `"[redacted]"`, raw key absent |
 | PEM header masked | `"-----BEGIN RSA PRIVATE KEY-----"` | false | does not equal input (masked) |
