@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +49,7 @@ type ContextualizeCmd struct {
 	Limit  int    `help:"Process at most N articles (0 = no limit)." default:"0"`
 	Model  string `help:"Model to use for context generation." default:"haiku"`
 	DryRun bool   `help:"Show what would be processed without writing." short:"n"`
-	Force  bool   `help:"Re-contextualize even if already done (raw: only articles this machine added)." short:"f"`
+	Force  bool   `help:"Re-contextualize even if already done (raw, team KB: only articles this machine owns)." short:"f"`
 }
 
 const retrievalContextMarker = "<!-- scribe:retrieval-context -->"
@@ -93,7 +94,7 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 	}
 
 	// Built on first need: most runs find every article already marked.
-	ownsArticle := sync.OnceValue(func() func(string) bool { return rawArticleOwnership(rawDir) })
+	ownsArticle := sync.OnceValue(func() func(string) bool { return rawArticleOwnership(root, rawDir) })
 	processed, skippedNotOwned := 0, 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -171,55 +172,179 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 		logMsg("contextualize", "%s %d raw article(s)", verb, processed)
 	}
 	if skippedNotOwned > 0 {
-		logMsg("contextualize", "skipped %d raw article(s) added by another git user", skippedNotOwned)
+		logMsg("contextualize", "skipped %d raw article(s) a teammate added in the last 7 days", skippedNotOwned)
 	}
 	return nil
 }
 
+// rawArticleTakeoverAge is how long an article stays with the machine that
+// added it. After that any teammate may contextualize it, so an article whose
+// adder left the team, or changed their email, is not stranded unmarked. The
+// rare collision this allows is settled by the auto-block merge driver (#162).
+const rawArticleTakeoverAge = 7 * 24 * time.Hour
+
 // rawArticleOwnership returns a predicate that reports whether this machine
-// owns a raw/articles basename: it is not committed yet, or the commit that
-// added it has this repo's user.email as author. The answer comes from shared
-// history, so every machine agrees, also after a push. Without git or a
-// user.email, every article counts as owned (the pre-team behavior).
-func rawArticleOwnership(rawDir string) func(name string) bool {
+// owns a raw/articles basename. Only team KBs are gated: in a solo KB no
+// teammate can write a competing auto block. In a team KB an article is owned
+// when it is not in HEAD yet, or when the newest commit that added it has this
+// machine's commit author email (git var GIT_AUTHOR_IDENT, so author.email
+// and GIT_AUTHOR_EMAIL count). Anything else (a teammate's article, a tracked
+// file with no add record, any committed file in a shallow clone) is owned
+// only once its adding commit is older than rawArticleTakeoverAge. The answer
+// comes from shared history, so every machine agrees, also after a push.
+// Without git, a commit, or an author email, every article counts as owned.
+func rawArticleOwnership(root, rawDir string) func(name string) bool {
 	ownsAll := func(string) bool { return true }
-	email := runCmd(rawDir, "git", "config", "user.email")
+	if !teamKB(root, loadConfig(root)) {
+		return ownsAll
+	}
+	// Not a repo, or no commit yet: nothing is shared, so nothing can conflict.
+	if _, err := runCmdRaw(rawDir, "git", "rev-parse", "--verify", "-q", "HEAD"); err != nil {
+		return ownsAll
+	}
+	email := gitAuthorEmail(rawDir)
 	if email == "" {
 		return ownsAll
 	}
+	inHead, err := runCmdRaw(rawDir, "git", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", ".")
+	if err != nil {
+		logPhaseDegraded("contextualize", "ownership", "git ls-tree failed, contextualizing every raw article: %v", err)
+		return ownsAll
+	}
 	// --no-renames: a renamed file counts as added at its new path, whatever
-	// diff.renames each machine sets.
-	out, err := runCmdRaw(rawDir, "git", "-c", "core.quotePath=false", "log",
-		"--no-renames", "--diff-filter=A", "--format=%x00%ae", "--name-only", "--relative", "--", ".")
+	// diff.renames each machine sets. %ae, not %aE: .mailmap is a tracked file
+	// any teammate can edit.
+	adds, err := runCmdRaw(rawDir, "git", "log", "-z", "--no-renames", "--diff-filter=A",
+		"--format=%x01%ae%x01%ct", "--name-only", "--relative", "--", ".")
 	if err != nil {
 		logPhaseDegraded("contextualize", "ownership", "git log failed, contextualizing every raw article: %v", err)
 		return ownsAll
 	}
-	adders := parseRawArticleAdders(out)
-	return func(name string) bool {
-		adder, committed := adders[name]
-		return !committed || strings.EqualFold(adder, email)
+	o := &rawArticleOwners{
+		email:   email,
+		shallow: runCmd(rawDir, "git", "rev-parse", "--is-shallow-repository") == "true",
+		now:     time.Now(),
+		firstTouch: func(path string) time.Time {
+			return gitFirstTouch(rawDir, path)
+		},
+	}
+	o.setCommitted(splitNUL(inHead))
+	o.adds = parseRawArticleAdders(adds)
+	return o.owns
+}
+
+// gitAuthorEmail is the email git would author the next commit with:
+// author.email and GIT_AUTHOR_EMAIL take priority over user.email.
+func gitAuthorEmail(dir string) string {
+	ident := runCmd(dir, "git", "var", "GIT_AUTHOR_IDENT")
+	lt, gt := strings.LastIndex(ident, "<"), strings.LastIndex(ident, ">")
+	if lt < 0 || gt < lt {
+		return ""
+	}
+	return strings.TrimSpace(ident[lt+1 : gt])
+}
+
+// gitFirstTouch is the commit time of the oldest commit that touched path,
+// including a merge that introduced it, or the zero time when git has none.
+func gitFirstTouch(dir, path string) time.Time {
+	lines := strings.Fields(runCmd(dir, "git", "log", "--format=%ct", "--", ":(literal)"+path))
+	if len(lines) == 0 {
+		return time.Time{}
+	}
+	return unixString(lines[len(lines)-1])
+}
+
+func unixString(s string) time.Time {
+	sec, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+func splitNUL(out []byte) []string {
+	var names []string
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// rawArticleAdd is the newest commit that added a raw article.
+type rawArticleAdd struct {
+	author string
+	at     time.Time
+}
+
+type rawArticleOwners struct {
+	email      string
+	shallow    bool
+	now        time.Time
+	committed  map[string]string // HEAD path and its lowercase form -> HEAD path
+	adds       map[string]rawArticleAdd
+	firstTouch func(path string) time.Time
+}
+
+// setCommitted indexes the HEAD paths exactly and case-folded: on a
+// case-insensitive filesystem the name on disk can differ in case from HEAD.
+func (o *rawArticleOwners) setCommitted(paths []string) {
+	o.committed = make(map[string]string, 2*len(paths))
+	for _, p := range paths {
+		if _, taken := o.committed[strings.ToLower(p)]; !taken {
+			o.committed[strings.ToLower(p)] = p
+		}
+	}
+	for _, p := range paths {
+		o.committed[p] = p
 	}
 }
 
-// parseRawArticleAdders maps each path in `git log --format=%x00%ae
-// --name-only` output to the author of its newest adding commit (git log
-// lists newest first).
-func parseRawArticleAdders(out []byte) map[string]string {
-	adders := map[string]string{}
-	for _, commit := range strings.Split(string(out), "\x00") {
-		lines := strings.Split(commit, "\n")
-		author := strings.TrimSpace(lines[0])
-		for _, name := range lines[1:] {
-			if name == "" {
-				continue
-			}
-			if _, seen := adders[name]; !seen {
-				adders[name] = author
-			}
+func (o *rawArticleOwners) owns(name string) bool {
+	path, committed := o.committed[name]
+	if !committed {
+		path, committed = o.committed[strings.ToLower(name)]
+	}
+	if !committed {
+		return true // not in shared history yet: only this machine has it
+	}
+	add, recorded := o.adds[path]
+	if recorded && !o.shallow && strings.EqualFold(add.author, o.email) {
+		return true
+	}
+	// A shallow clone's boundary commit "adds" every file, so its author
+	// says nothing; its date is still a lower bound on the file's age.
+	at := add.at
+	if !recorded {
+		at = o.firstTouch(path) // added in a merge: no add record
+	}
+	return o.now.Sub(at) >= rawArticleTakeoverAge
+}
+
+// parseRawArticleAdders maps each path in `git log -z --format=%x01%ae%x01%ct
+// --name-only` output to the author and commit time of its newest adding
+// commit (git log lists newest first). Each commit is a \x01author\x01time
+// header followed by NUL-terminated names; git puts a newline before the
+// first name.
+func parseRawArticleAdders(out []byte) map[string]rawArticleAdd {
+	adds := map[string]rawArticleAdd{}
+	var cur rawArticleAdd
+	for _, tok := range strings.Split(string(out), "\x00") {
+		tok = strings.TrimPrefix(tok, "\n")
+		if tok == "" {
+			continue
+		}
+		if header, ok := strings.CutPrefix(tok, "\x01"); ok {
+			author, at, _ := strings.Cut(header, "\x01")
+			cur = rawArticleAdd{author: strings.TrimSpace(author), at: unixString(at)}
+			continue
+		}
+		if _, seen := adds[tok]; !seen {
+			adds[tok] = cur
 		}
 	}
-	return adders
+	return adds
 }
 
 // contextualizeWikiArticles walks curated wiki dirs (decisions/, solutions/,

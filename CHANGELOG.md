@@ -59,6 +59,17 @@ about half were false positives and are listed in the research note, not here.
 
 ### Fixed
 
+- **Team KBs: `contextualize` only adds the retrieval-context block to raw
+  articles this machine added (#161).** Two machines contextualizing the same
+  pulled article wrote two different LLM paragraphs, which always conflicted.
+  In a team KB a raw article now belongs to the commit author email of the
+  commit that added it (`author.email` / `GIT_AUTHOR_EMAIL` count), or to
+  this machine while it is not committed yet. A teammate's article that is
+  still unmarked a week after it was added is taken over by any machine, so
+  articles of someone who left are not stranded. Solo KBs, KBs without git or
+  a commit, and machines without an author email contextualize every article
+  as before. `--force` follows the same rule.
+
 - **`scribe drop --rolling-target` no longer needs `--action append`
   (#167).** The agent handshake blocks tell agents to add
   `--rolling-target learnings`, but `drop` rejected it unless `--action
