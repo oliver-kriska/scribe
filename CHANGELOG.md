@@ -146,6 +146,19 @@ about half were false positives and are listed in the research note, not here.
 
 ### Fixed
 
+- **Team KBs: `contextualize` only adds the retrieval-context block to raw
+  articles this machine added (#161).** Two machines contextualizing the same
+  pulled article wrote two different LLM paragraphs, which always conflicted.
+  In a team KB a raw article now belongs to the commit author email of the
+  commit that added it (`author.email` / `GIT_AUTHOR_EMAIL` count), or to
+  this machine while it is not committed yet. A teammate's article that is
+  still unmarked one to two weeks after it was added is taken over, so
+  articles of someone who left are not stranded; each machine waits a
+  different fixed extra delay, so they do not all take it over in the same
+  run. Solo KBs, KBs without git or
+  a commit, and machines without an author email contextualize every article
+  as before. `--force` follows the same rule.
+
 - **`NEEDS-ATTENTION.md` no longer stops team KB pulls** (#173). The
   report describes one machine. scribe never stages it, but a KB where
   someone committed it (a `git add -A`, say) tracks it from then on, and
@@ -194,6 +207,7 @@ about half were false positives and are listed in the research note, not here.
   kept. A semantically merged file is replaced atomically, and a path
   that is not a regular file inside the KB (a committed symlink) aborts
   the rebase instead of being written through.
+
 - **`scribe drop --rolling-target` no longer needs `--action append`
   (#167).** The agent handshake blocks tell agents to add
   `--rolling-target learnings`, but `drop` rejected it unless `--action
