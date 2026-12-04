@@ -359,7 +359,7 @@ Three consecutive error or degraded runs of the same command produce a **FAIL**,
 
 Plain `scribe doctor` remains read-only. `scribe doctor --write-attention` explicitly writes fail-level checks and remediation hints to `NEEDS-ATTENTION.md` in the KB root, removing the generated report when no FAIL checks remain. It refuses to replace a user-owned file and cannot be combined with `--section`. The report is a file-based signal, not a desktop notification; it does not detect successful runs that repeatedly make no progress.
 
-The report describes one machine, so `scribe init` gitignores it. A KB created before that still tracks it, and machines that share the KB conflict on it at every pull; `scribe doctor` warns (`attention-report`). Untrack it once: `git rm --cached NEEDS-ATTENTION.md`, add `NEEDS-ATTENTION.md` to `.gitignore`, commit and push.
+The report describes one machine, so `scribe init` gitignores it in new KBs. In a KB whose `.gitignore` does not list it, the hourly `scribe commit` commits it (it stages everything outside `output/`), and machines that share the KB then conflict on it; `scribe doctor` warns (`attention-report`). Add `NEEDS-ATTENTION.md` to `.gitignore`; if it is already tracked, also run `git rm --cached NEEDS-ATTENTION.md`, then commit and push.
 
 The default schedule includes this report at **07:30 local time** for every registered KB. On macOS an upgrade adds the job for you: the first scheduled job the new version runs installs the missing LaunchAgent (see [macOS — LaunchAgents](#macos--launchagents)). On Linux, rerun `scribe cron install` and add the new line to your crontab. Until the job is scheduled, invoke `scribe doctor --write-attention` manually.
 
@@ -423,6 +423,19 @@ triage:
     decision: 3
     code_pattern: 1
     # ... matching weights for each category
+
+# Re-mining: a session that kept growing after it was mined is read again
+# from where the last mine stopped (defaults shown).
+session_mine:
+  remine: true
+  remine_min_new_chars: 20000   # new transcript text needed before a remine
+  remine_quiet_hours: 6         # the session must be idle this long
+  remine_max_per_run: 2
+
+absorb:
+  # Re-absorb regenerates a page from its source. report (default) logs the
+  # `## ` sections the new page dropped; on re-adds them; off skips the check.
+  carry_sections: report
 ```
 
 ### Pull integrations (Pinboard)
@@ -768,12 +781,15 @@ Resolution order is **env var → this file**: the per-provider env var (or the 
 | `SCRIBE_PASS2_MODEL`       | Override `absorb.pass2_model` for one run                                                                                  |
 | `SCRIBE_BYPASS_BUDGET`     | Bypass `sync.daily_output_token_ceiling` for one invocation (cron-safe ceiling otherwise aborts and exits 0)              |
 | `SCRIBE_DOCTOR_SKIP_OLLAMA`| Skip the Ollama `/api/tags` probe in `scribe doctor --section localmode` (offline CI)                                     |
+| `SCRIBE_GIT_TIMEOUT`       | Limit for one `git pull` or `git push` (a duration such as `15m`; default `5m`)                                           |
 | `TOGETHER_API_KEY` etc.    | Hosted-provider API key, per provider (`TOGETHER_API_KEY`, `GROQ_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`)               |
 | `SCRIBE_LLM_API_KEY`       | Generic hosted-provider key fallback when the per-provider env var (or `llm.api_key_env`) is unset                        |
 | `SCRIBE_NO_CONFIG_BACKFILL`| Stop `sync` from appending newly added default keys to a hand-curated `scribe.yaml`                                      |
 | `SCRIBE_LOG_LEVEL`         | `debug`, `warn`, or `error` (default info)                                                                                |
 | `SCRIBE_LOG_FORMAT`        | `json` for structured log lines                                                                                           |
 | `XDG_CONFIG_HOME`          | Relocates the user config dir (`$XDG_CONFIG_HOME/scribe/` instead of `~/.config/scribe/`)                                 |
+
+**Git without a terminal.** When stdin is not a terminal (launchd, cron, CI, a pipe), scribe runs `git pull` and `git push` with `GIT_TERMINAL_PROMPT=0` and `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`, in their own process group, so a prompt cannot hang the run until the timeout. ssh passphrase and password prompts, `SSH_ASKPASS` and unknown host keys fail there: load the key into ssh-agent (or the macOS Keychain), or set `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`, which scribe then leaves alone. HTTPS credential helpers still work. In a terminal, git keeps its prompts and Ctrl-C reaches it.
 
 ---
 
@@ -907,6 +923,10 @@ scribe doctor --section <name>   # one section only; --json for structured outpu
 scribe doctor --write-attention  # write NEEDS-ATTENTION.md while something fails, remove it once clean (daily cron)
 scribe commit       # auto-commit + push pending KB changes (hourly cron); --check runs the secret + stop-word gate on the staged index (pre-commit hook)
 scribe digest       # regenerate wiki/_digest.md, a deterministic team dashboard (--days 7)
+scribe sessions stats [--json] [--ids]  # sessions-log counts; --ids lists the sessions behind each remine_skip reason (50 each)
+scribe sessions backfill-watermarks [-n] [--cap N] [--mode tools|envelope] [--mined-before YYYY-MM-DD]  # one-off: give mines from before watermarks one, so the remine pass reads what they missed
+scribe eval retrieval [--generate N]  # score qmd's backends (hit@5/10, MRR, p50) on a fixed question set in eval/
+scribe merge-file -- %O %A %B %P  # git merge driver for team KBs; git runs it (see Shared team KBs)
 scribe fda          # macOS Full Disk Access probe + interactive grant flow
 scribe promote --to <kb> <article>  # copy an article into another KB with provenance (personal → team)
 scribe kb {add,list,remove}  # machine-level KB registry the scheduler iterates
@@ -1140,8 +1160,32 @@ runs `init --bind --yes` inside it. Teammates do not each create a new team KB.
      whole team in the personal half, which never leaves your machine. Unlike
      `secret_scan` it is deliberately **not** trust-locked: the shared list
      evolves constantly and the personal half is the sovereign guarantee.
+   - **Merge driver** (`scribe merge-file`): `.gitattributes` maps `*.md` and
+     scribe's shared JSON and log files to `merge=scribe`, and sync sets
+     `merge.scribe.driver` in `.git/config` before every pull, so scribe's
+     pulls and your own `git pull` or `git merge` use it. A team KB's sync
+     adds the `.gitattributes` lines when they are missing and commits them.
+     It merges article frontmatter key by key (list keys as a three-way union,
+     the later `updated` wins), bodies as a three-way text merge, rolling
+     memory files and `log.md` as a union of whole entries, and derived files
+     by taking one side. Still for a person: overlapping edits to the same
+     body lines, two different values for `title`, `status`,
+     `superseded_by`, `verdict` or `index_tier_override`, and any file the
+     driver does not cover. Without a scribe binary that knows `merge-file`,
+     the driver falls back to `git merge-file`.
+   - **`Scribe-Version:` trailer** on every commit scribe makes names the
+     binary that wrote it. Doctor's `team-versions` row reads the last 14
+     days of commits and says which machines to upgrade.
+   - **Git state in `scribe doctor`** (state section): `merge-driver` (lines
+     missing or not committed, driver unset), `rebase-in-progress`,
+     `unmerged-paths`, `unpushed-work` (fails when the oldest local commit
+     has waited over 6 hours after a sync tried to push), `team-versions`,
+     and `attention-report` (`NEEDS-ATTENTION.md` tracked in a KB with a
+     remote). `merge-driver` shows for team KBs and any KB that names the
+     driver, `team-versions` for team KBs only, and the rest for any KB in git.
    - **Push conflicts** retry once through scribe's own `pull --rebase
      --autostash`; scribe never force-pushes. KB history is append-only.
+     Sync also pushes commits an earlier run left unpushed.
 
 ### Quality control
 
@@ -1188,7 +1232,10 @@ and for `scribe digest`; dream does not read it.
   `_backlinks.json`, `_digest.md`, `_hot.md`) are regenerated, and the
   extraction ledger, dream lease, `log.md`, and session logs merge
   semantically. Any other conflict aborts the rebase cleanly and logs "needs
-  manual resolution"; resolve it by hand and re-run sync.
+  manual resolution"; resolve it by hand and re-run sync. While a rebase or
+  merge is in progress, unmerged paths exist or HEAD is detached, sync writes
+  nothing and `scribe commit` exits non-zero, so your `git rebase --continue`
+  is not blocked by scribe's own changes.
 - **Session transcripts never leave the machine.** Only the distilled wiki
   articles are committed — but review what extraction writes before you wire a
   team remote, and keep anything sensitive behind `sources.exclude` (in your
