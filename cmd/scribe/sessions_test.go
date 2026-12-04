@@ -363,6 +363,47 @@ func TestSessionsStatsCmd_JSON(t *testing.T) {
 	}
 }
 
+// TestSessionsStatsCmd_RemineSkip: marked sessions are reported once when
+// marked, so stats is where their running count stays visible (#171).
+func TestSessionsStatsCmd_RemineSkip(t *testing.T) {
+	root := sessionsTestKB(t, "")
+	writeKBFile(t, root, "wiki/_sessions_log.json", `{
+  "processed": {
+    "a": {"extracted": "2026-06-01T10:00:00Z", "through_seq": 10, "remine_skip": "ccrider_no_messages"},
+    "b": {"extracted": "2026-06-01T10:00:00Z", "through_seq": 10, "remine_skip": "ccrider_no_messages"},
+    "c": {"extracted": "2026-06-01T10:00:00Z", "through_seq": 10, "remine_skip": "ccrider_seq_below_watermark"},
+    "d": {"extracted": "2026-06-01T10:00:00Z", "through_seq": 10}
+  }
+}`)
+
+	var err error
+	out := captureLintStdout(t, func() {
+		err = (&SessionsStatsCmd{JSON: true}).Run()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		RemineSkip map[string]int `json:"remine_skip"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("bad JSON output: %v\n%s", err, out)
+	}
+	if payload.RemineSkip[remineSkipNoMessages] != 2 || payload.RemineSkip[remineSkipRewritten] != 1 || len(payload.RemineSkip) != 2 {
+		t.Errorf("remine_skip = %v, want 2 no-messages + 1 rewritten", payload.RemineSkip)
+	}
+
+	out = captureLintStdout(t, func() {
+		err = (&SessionsStatsCmd{}).Run()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Not re-mineable") || !strings.Contains(out, remineSkipNoMessages) {
+		t.Errorf("table output missing remine skip section:\n%s", out)
+	}
+}
+
 func TestSessionsUnskipCmd(t *testing.T) {
 	db, dbPath := newCcriderDB(t)
 	// "wasrich" now passes the filter; "stillempty" doesn't.
