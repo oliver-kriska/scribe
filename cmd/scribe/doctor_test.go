@@ -698,3 +698,27 @@ func TestCheckAgentMDHandshake(t *testing.T) {
 		t.Errorf("foreign block fix should point at --bind, got %q", got.Fix)
 	}
 }
+
+func TestAttentionReportCheck(t *testing.T) {
+	cases := []struct {
+		name               string
+		tracked, hasRemote bool
+		want               checkStatus
+	}{
+		{"untracked, remote", false, true, statusOK},
+		{"untracked, no remote", false, false, statusOK},
+		{"tracked, no remote", true, false, statusOK},
+		{"tracked, remote", true, true, statusWarn},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := attentionReportCheck(tc.tracked, tc.hasRemote)
+			if got.Status != tc.want {
+				t.Errorf("status = %s, want %s (%s)", got.Status, tc.want, got.Detail)
+			}
+			if got.Name != "attention-report" || (tc.want == statusWarn) != (got.Fix != "") {
+				t.Errorf("unexpected row: %+v", got)
+			}
+		})
+	}
+}

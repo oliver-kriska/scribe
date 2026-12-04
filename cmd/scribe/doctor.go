@@ -1144,9 +1144,13 @@ func foreignScribeAgents(agentsDir, binary, root string, own map[string]bool) []
 
 // ---- State files ----
 
-// gitStateChecks are the merge-driver, rebase and unmerged-path rows.
+// gitStateChecks are the tracked-attention-report, merge-driver, rebase
+// and unmerged-path rows.
 func gitStateChecks(root string, team bool) []check {
 	var out []check
+	if hasGit(root) {
+		out = append(out, attentionReportCheck(repoFileTracked(root, attentionReportFile), gitRemoteURL(root) != ""))
+	}
 	if ck, ok := mergeDriverCheck(root, team); ok {
 		out = append(out, ck)
 	}
@@ -1714,12 +1718,15 @@ func checkRecentErrors(root string, now time.Time, window time.Duration) []check
 	return out
 }
 
+// attentionReportFile is the KB-root report `doctor --write-attention` writes.
+const attentionReportFile = "NEEDS-ATTENTION.md"
+
 const attentionMarker = "<!-- scribe:generated-attention -->\n"
 
 // writeAttentionReport owns only its generated file, never a user's document.
 // Stable content avoids hourly auto-commits when the diagnosis has not changed.
 func writeAttentionReport(root string, checks []check) error {
-	path := filepath.Join(root, "NEEDS-ATTENTION.md")
+	path := filepath.Join(root, attentionReportFile)
 	old, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -2281,4 +2288,21 @@ func humanBytes(n int64) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+// attentionReportCheck flags a tracked NEEDS-ATTENTION.md in a KB that
+// pulls from a remote: each machine rewrites the report, so two machines
+// conflict on it. Keyed on machines, not people: one person syncing from
+// two machines hits the same conflict.
+func attentionReportCheck(tracked, hasRemote bool) check {
+	c := check{Section: "state", Name: "attention-report", Status: statusOK, Detail: attentionReportFile + " is not tracked"}
+	switch {
+	case tracked && hasRemote:
+		c.Status = statusWarn
+		c.Detail = attentionReportFile + " is tracked; it is a per-machine report, so machines that share this KB conflict on it"
+		c.Fix = "git rm --cached " + attentionReportFile + ", add " + attentionReportFile + " to .gitignore, then commit and push"
+	case tracked:
+		c.Detail = attentionReportFile + " is tracked; no remote, so no pull conflicts"
+	}
+	return c
 }
