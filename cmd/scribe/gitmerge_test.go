@@ -58,6 +58,7 @@ func setupCloneWithConflict(t *testing.T, rels ...string) string {
 
 func TestPullRebaseAutoResolvesDerivedConflict(t *testing.T) {
 	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	logs := captureSlog(t)
 
 	ok, pulled, err := pullRebase(clone)
 	if err != nil {
@@ -78,6 +79,9 @@ func TestPullRebaseAutoResolvesDerivedConflict(t *testing.T) {
 	}
 	if got := conflictedFiles(clone); len(got) != 0 {
 		t.Errorf("unmerged files remain: %v", got)
+	}
+	if !strings.Contains(logs.String(), "pull conflict in wiki/_index.md: kept local side") {
+		t.Errorf("log does not name the resolved file and how:\n%s", logs.String())
 	}
 }
 
@@ -341,10 +345,14 @@ func TestPullRebaseMergesSessionsLogConflict(t *testing.T) {
 		`{"last_scan":"2026-06-10T09:00:00Z","processed":{}}`+"\n",
 		`{"last_scan":"2026-06-10T10:00:00Z","processed":{"sess-a":{"extracted":"2026-06-10T10:00:00Z","project":"alpha"}}}`+"\n",
 		`{"last_scan":"2026-06-10T11:00:00Z","processed":{"sess-b":{"extracted":"2026-06-10T11:00:00Z","project":"beta"}}}`+"\n")
+	logs := captureSlog(t)
 
 	ok, _, err := pullRebase(clone)
 	if err != nil {
 		t.Fatalf("sessions-log conflict must merge, got: %v", err)
+	}
+	if !strings.Contains(logs.String(), "pull conflict in wiki/_sessions_log.json: merged both sides") {
+		t.Errorf("log does not name the merged file:\n%s", logs.String())
 	}
 	if !ok || rebaseInProgress(clone) {
 		t.Fatalf("pull did not complete cleanly (ok=%v)", ok)
@@ -423,6 +431,30 @@ func TestMergeSessionsLogContent(t *testing.T) {
 		}
 	})
 
+	t.Run("remine skip mark survives a tie on either side", func(t *testing.T) {
+		plain := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10}}}`)
+		marked := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		for _, out := range [][]byte{mergeSessionsLogContent(plain, marked), mergeSessionsLogContent(marked, plain)} {
+			if !strings.Contains(string(out), `"remine_skip": "ccrider_no_messages"`) {
+				t.Errorf("mark dropped: %s", out)
+			}
+		}
+	})
+
+	t.Run("remine skip mark for an older watermark is not carried", func(t *testing.T) {
+		newer := []byte(`{"processed":{"x":{"extracted":"2026-02-01T00:00:00Z","through_seq":20}}}`)
+		older := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		if out := mergeSessionsLogContent(older, newer); strings.Contains(string(out), "remine_skip") {
+			t.Errorf("stale mark carried onto a newer mine: %s", out)
+		}
+		// Same, when the marked side wins on time but the other has the
+		// higher watermark: withHigherWatermark must drop the old mark.
+		laterMarked := []byte(`{"processed":{"x":{"extracted":"2026-03-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		if out := mergeSessionsLogContent(laterMarked, newer); strings.Contains(string(out), "remine_skip") {
+			t.Errorf("mark kept after the watermark was raised: %s", out)
+		}
+	})
+
 	t.Run("output is deterministic", func(t *testing.T) {
 		a := []byte(`{"last_scan":"2026-01-01T00:00:00Z","processed":{"a":{"extracted":"2026-01-01T00:00:00Z"}}}`)
 		b := []byte(`{"last_scan":"2026-02-01T00:00:00Z","processed":{"b":{"extracted":"2026-02-01T00:00:00Z"}}}`)
@@ -431,4 +463,196 @@ func TestMergeSessionsLogContent(t *testing.T) {
 			t.Errorf("merge is not deterministic:\n%s\n---\n%s", first, second)
 		}
 	})
+}
+
+func TestPullRebaseMergesTimestampMapConflict(t *testing.T) {
+	for _, rel := range []string{"wiki/_contextualized_log.json", "wiki/_contextualized_wiki_log.json", "wiki/_absorb_log.json"} {
+		t.Run(rel, func(t *testing.T) {
+			clone := setupCloneContentConflict(t, rel,
+				`{}`+"\n",
+				`{"a.md":{"sha":"aa","at":"2026-06-10T10:00:00Z"}}`+"\n",
+				`{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+
+			ok, _, err := pullRebase(clone)
+			if err != nil {
+				t.Fatalf("%s conflict must merge, got: %v", rel, err)
+			}
+			if !ok || rebaseInProgress(clone) {
+				t.Fatalf("pull did not complete cleanly (ok=%v)", ok)
+			}
+			merged := loadJSONMap(filepath.Join(clone, rel))
+			if merged["a.md"] == nil || merged["b.md"] == nil {
+				t.Errorf("merge lost an entry: %v", merged)
+			}
+		})
+	}
+}
+
+func TestMergeTimestampMapContent(t *testing.T) {
+	t.Run("same key keeps the newer string timestamp", func(t *testing.T) {
+		out := mergeTimestampMapContent(
+			[]byte(`{"x.md":"2026-01-01T00:00:00Z"}`),
+			[]byte(`{"x.md":"2026-03-01T00:00:00Z"}`))
+		if !strings.Contains(string(out), "2026-03-01") {
+			t.Errorf("newer timestamp did not win: %s", out)
+		}
+	})
+
+	// The newer entry is on theirs: with no `at` support both entries
+	// are unparseable, ours stands, and this fails.
+	t.Run("same key keeps the newer at field", func(t *testing.T) {
+		out := mergeTimestampMapContent(
+			[]byte(`{"x.md":{"sha":"old","at":"2026-01-01T00:00:00Z"}}`),
+			[]byte(`{"x.md":{"sha":"new","at":"2026-03-01T00:00:00Z"}}`))
+		if !strings.Contains(string(out), `"new"`) {
+			t.Errorf("newer absorb entry did not win: %s", out)
+		}
+	})
+
+	t.Run("trailing garbage after a valid object is recovered", func(t *testing.T) {
+		out := mergeTimestampMapContent(
+			[]byte(`{"ours.md":"2026-01-01T00:00:00Z"}`),
+			[]byte("{\"theirs.md\":\"2026-02-01T00:00:00Z\"}\n}garbage"))
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(out, &doc); err != nil || doc["ours.md"] == nil || doc["theirs.md"] == nil {
+			t.Errorf("an entry was lost: %s (err %v)", out, err)
+		}
+	})
+
+	t.Run("unparseable non-empty side refuses the merge", func(t *testing.T) {
+		for _, sides := range [][2]string{
+			{`{"keep.md":"2026-01-01T00:00:00Z"}`, `not json`},
+			{`not json`, `{"keep.md":"2026-01-01T00:00:00Z"}`},
+		} {
+			if out := mergeTimestampMapContent([]byte(sides[0]), []byte(sides[1])); out != nil {
+				t.Errorf("merge(%q, %q) = %s, want nil (refused)", sides[0], sides[1], out)
+			}
+		}
+	})
+
+	t.Run("empty side is an empty map", func(t *testing.T) {
+		out := mergeTimestampMapContent(nil, []byte(`{"keep.md":"2026-01-01T00:00:00Z"}`))
+		if !strings.Contains(string(out), "keep.md") {
+			t.Errorf("valid side lost next to a missing one: %s", out)
+		}
+	})
+}
+
+func TestMergeOutcomesContent(t *testing.T) {
+	shared := `{"timestamp":"2026-06-01T00:00:00Z","label":"session","commit_sha":"base"}`
+	remote := `{"timestamp":"2026-06-03T00:00:00Z","label":"session","commit_sha":"remote"}`
+	local := `{"timestamp":"2026-06-02T00:00:00Z","label":"session","commit_sha":"local"}`
+	out := mergeOutcomesContent(
+		[]byte(`{"entries":[`+shared+`,`+remote+`]}`),
+		[]byte(`{"entries":[`+shared+`,`+local+`]}`))
+
+	var doc struct {
+		Entries []struct {
+			CommitSHA string `json:"commit_sha"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("merged output is not valid JSON: %v", err)
+	}
+	shas := make([]string, 0, len(doc.Entries))
+	for _, e := range doc.Entries {
+		shas = append(shas, e.CommitSHA)
+	}
+	if got, want := strings.Join(shas, ","), "base,local,remote"; got != want {
+		t.Errorf("entries = %s, want %s (deduped, oldest first)", got, want)
+	}
+}
+
+func TestMergeOutcomesContentEdgeCases(t *testing.T) {
+	t.Run("shared entry indented differently is kept once", func(t *testing.T) {
+		out := mergeOutcomesContent(
+			[]byte(`{"entries":[{"timestamp":"2026-06-01T00:00:00Z","commit_sha":"base"}]}`),
+			[]byte("{\n  \"entries\": [\n    {\n      \"timestamp\": \"2026-06-01T00:00:00Z\",\n      \"commit_sha\": \"base\"\n    }\n  ]\n}\n"))
+		if n := strings.Count(string(out), `"base"`); n != 1 {
+			t.Errorf("shared entry appears %d times, want 1: %s", n, out)
+		}
+	})
+
+	t.Run("unknown top-level keys are preserved", func(t *testing.T) {
+		out := mergeOutcomesContent([]byte(`{"entries":[],"future_field":1}`), []byte(`{"entries":[]}`))
+		if !strings.Contains(string(out), "future_field") {
+			t.Errorf("unknown key dropped: %s", out)
+		}
+	})
+
+	t.Run("trailing garbage after a valid object is recovered", func(t *testing.T) {
+		out := mergeOutcomesContent(
+			[]byte(`{"entries":[{"commit_sha":"ours"}]}`),
+			[]byte("{\"entries\":[{\"commit_sha\":\"theirs\"}]}\n]}garbage"))
+		if !strings.Contains(string(out), `"ours"`) || !strings.Contains(string(out), `"theirs"`) {
+			t.Errorf("an entry was lost: %s", out)
+		}
+	})
+
+	t.Run("unparseable non-empty side refuses the merge", func(t *testing.T) {
+		for _, sides := range [][2]string{
+			{`not json`, `{"entries":[{"commit_sha":"keep"}]}`},
+			{`{"entries":[{"commit_sha":"keep"}]}`, `not json`},
+			{`{"entries":"not a list"}`, `{"entries":[{"commit_sha":"keep"}]}`},
+		} {
+			if out := mergeOutcomesContent([]byte(sides[0]), []byte(sides[1])); out != nil {
+				t.Errorf("merge(%q, %q) = %s, want nil (refused)", sides[0], sides[1], out)
+			}
+		}
+	})
+}
+
+// TestPullRebaseAbortsOnUnparseableLogSide: a side the merger can't
+// parse must abort the rebase for a human merge, not commit the other
+// side alone (which would drop every entry of the corrupt one).
+func TestPullRebaseAbortsOnUnparseableLogSide(t *testing.T) {
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel,
+		`{}`+"\n",
+		`{"a.md":{"sha":"aa","at":"2026-06-10T10:00:00Z"}}`+"\n",
+		"not json\n")
+
+	ok, _, err := pullRebase(clone)
+	if err == nil || ok {
+		t.Fatalf("pull must fail on an unmergeable %s, got ok=%v err=%v", rel, ok, err)
+	}
+	if rebaseInProgress(clone) {
+		t.Fatal("rebase left in progress; it must be aborted")
+	}
+	if got, _ := os.ReadFile(filepath.Join(clone, rel)); string(got) != "not json\n" {
+		t.Errorf("local file not restored after abort: %q", got)
+	}
+}
+
+// TestSemanticResolveRefusesSymlink: a conflicted path that is a
+// symlink (committable by any teammate) must not be written through.
+func TestSemanticResolveRefusesSymlink(t *testing.T) {
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel,
+		`{}`+"\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n",
+		`{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	if _, err := runCmdErr(clone, "git", "pull", "--rebase"); err == nil || !rebaseInProgress(clone) {
+		t.Fatalf("expected a conflicted rebase, got err=%v", err)
+	}
+	t.Cleanup(func() { _, _ = runCmdErr(clone, "git", "rebase", "--abort") })
+
+	outside := filepath.Join(t.TempDir(), "outside.json")
+	if err := os.WriteFile(outside, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(clone, rel)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+
+	if semanticResolve(clone, rel) {
+		t.Error("semanticResolve resolved through a symlink; want refusal")
+	}
+	if got, _ := os.ReadFile(outside); string(got) != "outside\n" {
+		t.Errorf("symlink target was written: %q", got)
+	}
 }

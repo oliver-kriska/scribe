@@ -687,3 +687,42 @@ func TestMergeDriverCheck_NeedsEveryLineAndTrackedFile(t *testing.T) {
 		t.Errorf("complete and committed: %+v", row)
 	}
 }
+
+// TestMergeKBFile_Files154 runs the files #154 registered through the
+// merge driver path: the per-file logs union, the outcomes union, the two
+// lint reports pick a side, and a side that will not parse is left to git
+// (the mergers return nil) instead of being dropped.
+func TestMergeKBFile_Files154(t *testing.T) {
+	a := `{"x.md": {"timestamp": "2026-12-01T10:00:00Z"}}`
+	b := `{"y.md": {"timestamp": "2026-12-02T10:00:00Z"}}`
+	for _, rel := range []string{"wiki/_contextualized_log.json", "wiki/_contextualized_wiki_log.json", "wiki/_absorb_log.json"} {
+		got, class, ok := mergeBothWays(t, rel, "{}", a, b)
+		if !ok || class != classSemanticMerge || !strings.Contains(got, "x.md") || !strings.Contains(got, "y.md") {
+			t.Errorf("%s: ok=%v class=%q\n%s", rel, ok, class, got)
+		}
+		if _, _, ok := mergeBothWays(t, rel, "{}", a, "not json"); ok {
+			t.Errorf("%s: an unparseable side must be left to git", rel)
+		}
+	}
+	got, _, ok := mergeBothWays(t, "wiki/_extraction_outcomes.json", `{"entries":[]}`,
+		`{"entries":[{"project":"a","outcome":"ok","timestamp":"2026-12-01T10:00:00Z"}]}`, `{"entries":[{"project":"b","outcome":"ok","timestamp":"2026-12-02T10:00:00Z"}]}`)
+	if !ok || !strings.Contains(got, `"a"`) || !strings.Contains(got, `"b"`) {
+		t.Errorf("outcomes: ok=%v\n%s", ok, got)
+	}
+	for _, rel := range []string{"wiki/_duplicates.md", "wiki/_identity-proposals.md"} {
+		if _, class, ok := mergeBothWays(t, rel, "base\n", "alice\n", "bob\n"); !ok || class != classDerivedRegenerable {
+			t.Errorf("%s: ok=%v class=%q", rel, ok, class)
+		}
+	}
+	attrs := strings.Join(gitattributesLines(), "\n")
+	for _, rel := range []string{"wiki/_contextualized_log.json", "wiki/_contextualized_wiki_log.json", "wiki/_absorb_log.json", "wiki/_extraction_outcomes.json"} {
+		if !strings.Contains(attrs, rel+" merge=scribe") {
+			t.Errorf(".gitattributes lines lack %s", rel)
+		}
+	}
+	dir := t.TempDir()
+	cmd := MergeFileCmd{Base: writeTemp(t, dir, "o", "{}\n"), Current: writeTemp(t, dir, "a", a+"\n"), Other: writeTemp(t, dir, "b", "garbage\n"), Path: "wiki/_absorb_log.json"}
+	if err := cmd.Run(); err == nil {
+		t.Error("driver must leave an unparseable side to git")
+	}
+}

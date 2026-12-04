@@ -320,6 +320,49 @@ func TestAgentHandshakeTemplates_QMDTransportContract(t *testing.T) {
 	}
 }
 
+// TestAgentHandshakeTemplates_KBFirstContract pins the pre-edit KB query
+// instruction in every generated agent block, and that a code-review finding
+// is never dropped for lack of (or because of) a KB decision: a team KB is
+// shared content, so it must not be able to suppress correctness or
+// security findings.
+func TestAgentHandshakeTemplates_KBFirstContract(t *testing.T) {
+	vars := minimalVars("/home/tester/my-kb")
+	for _, tmpl := range []string{
+		"templates/claude-md-kb.md",
+		"templates/codex-agents-md.md",
+		"templates/amp-agents-md.md",
+	} {
+		t.Run(tmpl, func(t *testing.T) {
+			out, err := renderTemplate(tmpl, vars)
+			if err != nil {
+				t.Fatalf("render %s: %v", tmpl, err)
+			}
+			for _, want := range []string{
+				"**Before your first file edit:** run one KB query",
+				"cite it next to the finding",
+				"Never drop a correctness or security finding",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s missing %q", tmpl, want)
+				}
+			}
+			if strings.Contains(out, "drop the finding") {
+				t.Errorf("%s tells agents to drop review findings without a KB decision", tmpl)
+			}
+			if strings.Contains(out, "{{") {
+				t.Errorf("%s left an unrendered template action", tmpl)
+			}
+		})
+	}
+	codex, err := renderTemplate("templates/codex-agents-md.md", vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(codex, "Inside the Codex sandbox, a shell `qmd search") {
+		t.Error("codex block must say an in-sandbox qmd search satisfies the pre-edit query")
+	}
+}
+
 // TestInstallCodexMD_Lifecycle exercises the four installAgentMD cases
 // against ~/.codex/AGENTS.md via the Codex wrapper: create-when-missing,
 // in-sync no-op, drift refresh, and user content outside the markers

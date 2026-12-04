@@ -195,7 +195,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 		return false, false, rErr
 	}
 	if resolved {
-		logMsg("git", "pull conflict auto-resolved (derived, coordination or delete/modify files)")
+		logMsg("git", "pull conflicts auto-resolved (per-file lines above)")
 		dropResolvedAutostash(repoPath, stashBefore)
 	}
 	afterSHA := gitSHA(repoPath)
@@ -435,8 +435,9 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 		logMsg("git", "delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
 	case resolveMerge:
 		if !semanticResolve(repoPath, rel) {
-			return fmt.Errorf("semantic merge of %s failed", rel)
+			return fmt.Errorf("semantic merge of %s failed", sanitizeLogLine(rel))
 		}
+		logMsg("git", "pull conflict in %s: merged both sides", sanitizeLogLine(rel))
 		return nil
 	case resolveEitherSide:
 		// Either side works — the file regenerates right after the pull.
@@ -446,7 +447,10 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 		}
 	}
 	if out, err := runCmdErr(repoPath, "git", "add", "--", rel); err != nil {
-		return fmt.Errorf("staging %s during auto-resolve failed: %s", rel, out)
+		return fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+	}
+	if rule.resolve == resolveEitherSide {
+		logMsg("git", "pull conflict in %s: kept local side (%s)", sanitizeLogLine(rel), derivedResolutionNote(rel))
 	}
 	return nil
 }

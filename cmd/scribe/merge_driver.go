@@ -119,8 +119,13 @@ func mergeKBFile(rel string, base, current, other []byte) ([]byte, specialFileCl
 		first, _ := lexOrder(current, other)
 		return first, spec.Class, true
 	case classSemanticMerge:
-		// Existing mergers keep their own side rules (ours = current).
-		return spec.Merge(current, other), spec.Class, true
+		// Existing mergers keep their own side rules (ours = current). A
+		// nil result means a side would not parse: leave it to git.
+		merged := spec.Merge(current, other)
+		if merged == nil && (len(current) > 0 || len(other) > 0) {
+			return nil, spec.Class, false
+		}
+		return merged, spec.Class, true
 	case classAppendOnly:
 		return mergeAppendOnly(base, current, other, spec.Merge), spec.Class, true
 	case classArticle:
