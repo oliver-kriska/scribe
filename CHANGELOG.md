@@ -6,6 +6,23 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Added
 
+- **Every scribe commit now carries a `Scribe-Version` trailer.** Sync,
+  commit, absorb, dream, the dream lease, `promote` and the `init` scaffold
+  commit all end with `Scribe-Version: <version>`, so a team can tell which
+  binary wrote each commit. It is a message paragraph, so it works on any
+  git version.
+
+- **`scribe doctor` shows each committer's scribe version.** A new
+  `team-versions` row in the state section reads the last 14 days of
+  commits and keeps each author's newest version. It is `[ok]` when everyone
+  matches this binary, and `[warn]` names each member on a newer release
+  (this machine is behind), an older one, or a dev build, with a fix that
+  says which side to upgrade. Committers with no trailer yet are listed for
+  information and never warn on their own. Your own row is marked `(you)`
+  and clears after this machine's next commit. Emails and versions come
+  from teammates' commits, so control characters are stripped and lengths
+  capped before they reach the terminal.
+
 - **Agent blocks and the scribe-kb skill ask for one KB query before
   the first file edit** (#150), including continuations, hand-backs,
   reviews and ship runs; a review finding cites a recorded decision when
@@ -78,6 +95,20 @@ about half were false positives and are listed in the research note, not here.
   one command); the release job uses no Go or Zig cache; the pandoc `.deb`
   is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
   read-only.
+
+### Added
+
+- **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
+  `state/unpushed-work` row: it fails when the oldest local commit on the
+  KB's branch has waited more than 6 hours and a sync has tried to push
+  since, so a machine whose pulls keep aborting no longer goes unseen for
+  days. Sync logs the count every run and posts a macOS notification at
+  most once a day while the work is stuck. Sync now also pushes commits an
+  earlier run left behind (it used to push only right after a new commit,
+  so work committed offline waited for the next one). A KB with a remote
+  but no upstream, or an upstream ref that no longer exists, gets a warn
+  row instead of a silent pass, and `log.showSignature` no longer skews
+  the count.
 
 ### Changed
 
