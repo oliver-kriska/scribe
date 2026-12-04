@@ -17,7 +17,7 @@ func testDriverCommand(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "SCRIBE_TEST_RUN_CLI=1 " + shellQuote(exe) + " merge-file %O %A %B %P"
+	return "SCRIBE_TEST_RUN_CLI=1 " + shellQuote(exe) + " merge-file -- %O %A %B %P"
 }
 
 // stubMergeDriverCommand swaps the driver command ensureMergeDriver writes
@@ -175,6 +175,9 @@ func TestPullRebase_AutostashConflictOnDerivedFile(t *testing.T) {
 	if gitSHA(bob) != gitSHA(alice) {
 		t.Errorf("bob did not move to the pulled commit")
 	}
+	if list := runCmd(bob, "git", "stash", "list"); list != "" {
+		t.Errorf("the autostash entry was left behind after its conflict was resolved:\n%s", list)
+	}
 }
 
 // TestPullRebase_AbortNamesEveryConflictedFile: when the fallback must
@@ -227,5 +230,118 @@ func TestPullRebase_LeavesManualMergeAlone(t *testing.T) {
 	}
 	if got := conflictedFiles(clone); len(got) != 1 {
 		t.Errorf("resolver touched the manual merge; unmerged = %v", got)
+	}
+}
+
+// --- review of #162 ---
+
+// newTeamOrigin seeds a bare origin with files and returns it.
+func newTeamOrigin(t *testing.T, files map[string]string) string {
+	t.Helper()
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	gitRun(t, t.TempDir(), "init", "-q", "--bare", origin)
+	seed := initTestGitRepo(t, "Seeder")
+	for rel, content := range files {
+		writeKBFile(t, seed, rel, content)
+	}
+	commitAll(t, seed, "base")
+	gitRun(t, seed, "remote", "add", "origin", origin)
+	gitRun(t, seed, "push", "-q", "-u", "origin", "HEAD:main")
+	return origin
+}
+
+// TestPullRebase_SigningOffForCleanReplay: a local commit that replays
+// without conflict is re-committed by the pull itself, so the pull (not
+// only rebase --continue) must turn signing off.
+func TestPullRebase_SigningOffForCleanReplay(t *testing.T) {
+	origin := newTeamOrigin(t, map[string]string{"wiki/a.md": "a\n"})
+	alice := cloneKB(t, origin, "alice")
+	bob := cloneKB(t, origin, "bob")
+	writeKBFile(t, alice, "wiki/alice.md", "alice\n")
+	commitAll(t, alice, "alice")
+	gitRun(t, alice, "push", "-q", "origin", "HEAD:main")
+	writeKBFile(t, bob, "wiki/bob.md", "bob\n")
+	commitAll(t, bob, "bob")
+	gitRun(t, bob, "config", "commit.gpgsign", "true")
+	gitRun(t, bob, "config", "gpg.program", "false")
+	if ok, _, err := pullRebase(bob); !ok || err != nil {
+		t.Fatalf("pullRebase with unusable signing: ok=%v err=%v", ok, err)
+	}
+	if rebaseInProgress(bob) {
+		t.Error("rebase left in progress")
+	}
+}
+
+// TestPullRebase_DeleteModifyOutsideKBClassesAborts: keep-modified is a
+// KB rule; a delete/modify on any other path needs a person.
+func TestPullRebase_DeleteModifyOutsideKBClassesAborts(t *testing.T) {
+	origin := newTeamOrigin(t, map[string]string{"README.md": "readme\n", "decisions/d.md": "keep\n"})
+	alice := cloneKB(t, origin, "alice")
+	bob := cloneKB(t, origin, "bob")
+	if err := os.Remove(filepath.Join(alice, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, alice, "alice deletes")
+	gitRun(t, alice, "push", "-q", "origin", "HEAD:main")
+	writeKBFile(t, bob, "README.md", "readme, edited\n")
+	commitAll(t, bob, "bob edits")
+	_, _, err := pullRebase(bob)
+	if err == nil || !strings.Contains(err.Error(), "README.md") {
+		t.Fatalf("delete/modify on an unclassified path must abort and name it, got %v", err)
+	}
+	if rebaseInProgress(bob) {
+		t.Error("rebase left in progress")
+	}
+}
+
+// TestPullRebase_LeavesUserRebaseAlone: a rebase the user started by hand
+// is theirs to --continue or --abort; the resolver must not touch it.
+func TestPullRebase_LeavesUserRebaseAlone(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	gitRun(t, clone, "fetch", "-q")
+	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "rebase", "origin/main") //nolint:noctx // test fixture, expected to conflict
+	cmd.Dir = clone
+	_ = cmd.Run()
+	if !rebaseInProgress(clone) {
+		t.Fatal("fixture: expected a stopped manual rebase")
+	}
+	if ok, _, _ := pullRebase(clone); ok {
+		t.Error("pull during the user's rebase must fail")
+	}
+	if !rebaseInProgress(clone) {
+		t.Error("resolver finished or aborted the user's rebase")
+	}
+	if got := conflictedFiles(clone); len(got) != 1 {
+		t.Errorf("resolver touched the user's rebase; unmerged = %v", got)
+	}
+}
+
+func TestConflictedFiles_NonASCIIPath(t *testing.T) {
+	clone := setupCloneWithConflict(t, "notes/café.txt")
+	gitRun(t, clone, "fetch", "-q")
+	cmd := exec.Command("git", "merge", "origin/main") //nolint:noctx // test fixture, expected to conflict
+	cmd.Dir = clone
+	_ = cmd.Run()
+	if got := conflictedFiles(clone); len(got) != 1 || got[0] != "notes/café.txt" {
+		t.Errorf("conflictedFiles = %q, want [notes/café.txt]", got)
+	}
+}
+
+// TestPullRebaseRollingEntriesUnion: the pull fallback merges a rolling
+// file three-way too, so both prepended entries survive whole.
+func TestPullRebaseRollingEntriesUnion(t *testing.T) {
+	fm := "---\ntitle: \"Alpha Learnings\"\nrolling: true\n---\n\n"
+	old := "## 2026-01-01 | Old\n\nold body\n\n---\n\n"
+	alice := "## 2026-02-01 | Alice\n\nalice body\n\n---\n\n"
+	bob := "## 2026-02-02 | Bob\n\nbob body\n\n---\n\n"
+	clone := setupCloneContentConflict(t, "projects/alpha/learnings.md", fm+old, fm+alice+old, fm+bob+old)
+	if _, _, err := pullRebase(clone); err != nil {
+		t.Fatalf("rolling conflict must merge, got: %v", err)
+	}
+	got := readKB(t, clone, "projects/alpha/learnings.md")
+	for _, w := range []string{alice, bob, old} {
+		if !strings.Contains(got, w) {
+			t.Errorf("entry not kept whole: %q\nin:\n%s", w, got)
+		}
 	}
 }

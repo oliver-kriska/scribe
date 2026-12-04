@@ -50,6 +50,23 @@ about half were false positives and are listed in the research note, not here.
   is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
   read-only.
 
+### Added
+
+- **`scribe merge-file`: a git merge driver for team KBs (#161).** `scribe
+  init` adds `merge=scribe` lines to a team KB's `.gitattributes`, and init
+  and every sync set `merge.scribe.driver` in the clone, so pulls (scribe's
+  and manual ones) merge KB files by class instead of stopping: article
+  frontmatter key by key (list keys as a three-way union, so a removed link
+  stays removed) and bodies as a three-way text merge; rolling memory files
+  and `log.md` as a three-way union that keeps entries whole and keeps
+  archived entries out; derived files by picking a side. Any other file still
+  gets git's text merge, so non-overlapping edits merge cleanly. When the
+  binary is missing the driver line falls back to `git merge-file`. The
+  sync-side fallback keeps the modified side of a delete/modify only for KB
+  files, leaves a rebase you started by hand alone, and drops the autostash
+  entry once it has resolved its conflicts. `scribe doctor` shows a
+  `merge-driver` row that warns when lines are missing or not committed.
+
 ### Changed
 
 - Dependencies: Go 1.26.11, go-sqlite3 1.14.53 (SQLite 3.54.1),

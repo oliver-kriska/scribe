@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ import (
 // with no LLM or network call, and is symmetric: two machines merging
 // the same conflict from opposite sides write the same bytes.
 
-// MergeFileCmd is the merge driver: `scribe merge-file %O %A %B %P`.
+// MergeFileCmd is the merge driver: `scribe merge-file -- %O %A %B %P`.
 type MergeFileCmd struct {
 	Base    string `arg:"" help:"Common ancestor version (git's %O)."`
 	Current string `arg:"" help:"Current version (git's %A); the result is written here."`
@@ -58,21 +59,28 @@ func (c *MergeFileCmd) Run() error {
 		return err
 	}
 	rel := filepath.ToSlash(c.Path)
+	// %P comes from the tree a teammate pushed: one safe line in the log.
+	shown := sanitizeLogLine(rel)
 	merged, class, ok := mergeKBFile(rel, base, current, other)
 	if !ok {
 		if class == "" {
 			class = "unclassified"
 		}
-		// Leave git's usual conflict result so the pull fallback (or a
-		// person) sees exactly what the built-in merge would have left.
-		_, _ = runCmdErr("", "git", "merge-file", "-L", "current", "-L", "base", "-L", "other", c.Current, c.Base, c.Other)
-		fmt.Fprintf(os.Stderr, "%s%s %s unresolved\n", mergeDriverLogPrefix, class, rel)
+		// git's built-in text merge: clean when the edits do not overlap
+		// (exit 0); otherwise it leaves the usual conflict markers, so the
+		// pull fallback (or a person) sees what git alone would have left.
+		cmd := exec.Command("git", "merge-file", "-L", "current", "-L", "base", "-L", "other", c.Current, c.Base, c.Other) //nolint:noctx // local, bounded subprocess
+		if cmd.Run() == nil {
+			fmt.Fprintf(os.Stderr, "%s%s %s merged as text\n", mergeDriverLogPrefix, class, shown)
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "%s%s %s unresolved\n", mergeDriverLogPrefix, class, shown)
 		return errMergeUnresolved
 	}
 	if err := os.WriteFile(c.Current, merged, 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%s%s %s resolved\n", mergeDriverLogPrefix, class, rel)
+	fmt.Fprintf(os.Stderr, "%s%s %s resolved\n", mergeDriverLogPrefix, class, shown)
 	return nil
 }
 
@@ -90,7 +98,7 @@ func relayMergeDriverLines(gitOutput string) string {
 	for line := range strings.SplitSeq(strings.ReplaceAll(gitOutput, "\r", "\n"), "\n") {
 		switch {
 		case strings.HasPrefix(line, mergeDriverLogPrefix):
-			logMsg("git", "%s", strings.TrimSpace(line))
+			logMsg("git", "%s", sanitizeLogLine(line))
 		case strings.TrimSpace(line) != "":
 			rest = append(rest, line)
 		}
@@ -114,8 +122,7 @@ func mergeKBFile(rel string, base, current, other []byte) ([]byte, specialFileCl
 		// Existing mergers keep their own side rules (ours = current).
 		return spec.Merge(current, other), spec.Class, true
 	case classAppendOnly:
-		first, second := lexOrder(current, other)
-		return spec.Merge(first, second), spec.Class, true
+		return mergeAppendOnly(base, current, other, spec.Merge), spec.Class, true
 	case classArticle:
 		merged, ok := mergeArticle(string(base), string(current), string(other))
 		return []byte(merged), spec.Class, ok
@@ -149,15 +156,21 @@ func pickThreeWay(base, a, b string) (string, bool) {
 }
 
 // mergeArticle merges a markdown article: frontmatter field by field,
-// the body as a 3-way text merge. ok is false only when a side's
-// frontmatter is not valid YAML.
+// the body as a 3-way text merge. ok is false when a side's frontmatter
+// is broken or not valid YAML, when only one side has frontmatter, or
+// when the body merge cannot be parsed.
 func mergeArticle(base, a, b string) (string, bool) {
 	if merged, ok := pickThreeWay(base, a, b); ok {
 		return merged, true
 	}
-	fmBase, bodyBase := splitArticle(base)
-	fmA, bodyA := splitArticle(a)
-	fmB, bodyB := splitArticle(b)
+	fmBase, bodyBase, _, errBase := splitArticle(base)
+	fmA, bodyA, hasA, errA := splitArticle(a)
+	fmB, bodyB, hasB, errB := splitArticle(b)
+	// A broken fence is not "no frontmatter": read that way, the merge
+	// would delete every key. Same when one side dropped the block.
+	if errBase != nil || errA != nil || errB != nil || hasA != hasB {
+		return "", false
+	}
 	fm, ok := mergeFrontmatter(fmBase, fmA, fmB)
 	if !ok {
 		return "", false
@@ -173,13 +186,17 @@ func mergeArticle(base, a, b string) (string, bool) {
 }
 
 // splitArticle returns the frontmatter YAML (without fences) and the body.
-// A file without valid fences is all body.
-func splitArticle(s string) (fm, body string) {
+// A file that does not open with a fence is all body (has is false); a
+// fence that opens but is broken (no or a loose closing fence) is an error.
+func splitArticle(s string) (fm, body string, has bool, err error) {
 	span, err := frontmatterSpan(s)
-	if err != nil {
-		return "", s
+	if errors.Is(err, errNoFrontmatter) {
+		return "", s, false, nil
 	}
-	return s[span.YAMLStart:span.YAMLEnd], s[span.BodyStart:]
+	if err != nil {
+		return "", "", false, err
+	}
+	return s[span.YAMLStart:span.YAMLEnd], s[span.BodyStart:], true, nil
 }
 
 // mergeListKeys are frontmatter lists merged as an ordered union.
@@ -297,25 +314,30 @@ func mergeFrontmatterValue(key string, base, a, b *yaml.Node) *yaml.Node {
 	return b
 }
 
-// unionSequence merges two YAML lists: base items still on either side
-// first (base order), then the new items of the side that sorts first,
-// then the other side's. Items are deduped after normalizing wikilinks.
+// unionSequence merges two YAML lists three-way: base items both sides
+// still have first (base order), then the new items of the side that
+// sorts first, then the other side's. A base item either side removed
+// stays removed. Items are compared after normalizing wikilinks.
 func unionSequence(base, a, b *yaml.Node) *yaml.Node {
 	first, second := a, b
 	if yamlText(b) < yamlText(a) {
 		first, second = b, a
 	}
-	present := map[string]bool{}
-	for _, side := range []*yaml.Node{a, b} {
-		for _, item := range side.Content {
-			present[normalizeListItem(item)] = true
+	keys := func(n *yaml.Node) map[string]bool {
+		out := map[string]bool{}
+		if n != nil && n.Kind == yaml.SequenceNode {
+			for _, item := range n.Content {
+				out[normalizeListItem(item)] = true
+			}
 		}
+		return out
 	}
+	inBase, inA, inB := keys(base), keys(a), keys(b)
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: first.Style}
 	seen := map[string]bool{}
 	add := func(item *yaml.Node) {
 		key := normalizeListItem(item)
-		if seen[key] || !present[key] {
+		if seen[key] {
 			return
 		}
 		seen[key] = true
@@ -323,12 +345,16 @@ func unionSequence(base, a, b *yaml.Node) *yaml.Node {
 	}
 	if base != nil && base.Kind == yaml.SequenceNode {
 		for _, item := range base.Content {
-			add(item)
+			if key := normalizeListItem(item); inA[key] && inB[key] {
+				add(item)
+			}
 		}
 	}
 	for _, side := range []*yaml.Node{first, second} {
 		for _, item := range side.Content {
-			add(item)
+			if !inBase[normalizeListItem(item)] {
+				add(item)
+			}
 		}
 	}
 	return out
@@ -362,33 +388,18 @@ func mergeBody(base, a, b string) (string, bool) {
 		return merged, true
 	}
 	primary, secondary := lexOrder(a, b)
-	dir, err := os.MkdirTemp("", "scribe-merge-")
+	out, err := gitMergeFileText(primary, base, secondary, fmt.Sprintf("--marker-size=%d", conflictMarkerSize))
 	if err != nil {
 		return "", false
 	}
-	defer os.RemoveAll(dir)
-	paths := map[string]string{"primary": primary, "base": base, "secondary": secondary}
-	for name, content := range paths {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			return "", false
-		}
+	kept, otherHunks, ok := splitConflictHunks(out)
+	if !ok {
+		return "", false
 	}
-	cmd := exec.Command("git", "merge-file", "-p", fmt.Sprintf("--marker-size=%d", conflictMarkerSize), //nolint:noctx // local, bounded subprocess
-		filepath.Join(dir, "primary"), filepath.Join(dir, "base"), filepath.Join(dir, "secondary"))
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		// Exit code = number of conflicts (1..127); anything else is a failure.
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 || exitErr.ExitCode() > 127 {
-			return "", false
-		}
-	}
-	kept, otherHunks := splitConflictHunks(stdout.String())
 	var extra []string
 	for _, hunk := range otherHunks {
 		text := strings.TrimSpace(hunk)
-		if text != "" && !strings.Contains(kept, text) && !strings.Contains(strings.Join(extra, "\n"), text) {
+		if text != "" && !containsLineBlock(kept, text) && !containsLineBlock(strings.Join(extra, "\n"), text) {
 			extra = append(extra, text)
 		}
 	}
@@ -399,10 +410,92 @@ func mergeBody(base, a, b string) (string, bool) {
 	return strings.TrimRight(kept, "\n") + "\n\n" + mergedSectionHeading + " (" + date + ")\n\n" + strings.Join(extra, "\n\n") + "\n", true
 }
 
+// gitMergeFileText runs `git merge-file -p` on three texts and returns
+// the merged text; conflicts (exit 1..127) are not an error. The conflict
+// style is pinned to plain "merge": git runs the driver from the repo
+// root, where merge.conflictStyle=diff3/zdiff3 would change the markers.
+func gitMergeFileText(current, base, other string, flags ...string) (string, error) {
+	dir, err := os.MkdirTemp("", "scribe-merge-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	files := []struct{ name, content string }{{"current", current}, {"base", base}, {"other", other}}
+	args := append([]string{"-c", "merge.conflictStyle=merge", "merge-file", "-p"}, flags...)
+	for _, f := range files {
+		p := filepath.Join(dir, f.name)
+		if err := os.WriteFile(p, []byte(f.content), 0o600); err != nil {
+			return "", err
+		}
+		args = append(args, p)
+	}
+	cmd := exec.Command("git", args...) //nolint:noctx // local, bounded subprocess
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		// Exit code = number of conflicts (1..127); anything else is a failure.
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 || exitErr.ExitCode() > 127 {
+			return "", fmt.Errorf("git merge-file: %w", err)
+		}
+	}
+	return stdout.String(), nil
+}
+
+// mergeAppendOnly merges a log or rolling file three-way with git's union
+// merge: hunks both machines added at the same place (log lines at the
+// end, rolling entries right after the frontmatter) are kept whole, the
+// side that sorts first ahead; blank lines and --- separators survive,
+// and a deletion one side made (an archived entry) sticks. Falls back to
+// the base-less line union when git cannot run.
+func mergeAppendOnly(base, a, b []byte, fallback func(ours, theirs []byte) []byte) []byte {
+	first, second := lexOrder(a, b)
+	// --diff3 caps xdiff at its "eager" level: the default "zealous"
+	// level trims lines both inserted blocks share (the blank line and
+	// --- that end every rolling entry) out of the conflict, and the
+	// union then runs two entries together.
+	out, err := gitMergeFileText(string(first), string(base), string(second), "--diff3", "--union")
+	if err != nil {
+		return fallback(first, second)
+	}
+	return []byte(out)
+}
+
+// containsLineBlock reports whether block's lines appear, in order and
+// as whole lines, somewhere in text (line ends and trailing blanks
+// ignored), so a hunk is not taken as present just because its text is a
+// substring of a longer line.
+func containsLineBlock(text, block string) bool {
+	split := func(s string) []string {
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimRight(l, " \t\r")
+		}
+		return lines
+	}
+	hay, needle := split(text), split(block)
+	for i := 0; i+len(needle) <= len(hay); i++ {
+		match := true
+		for j := range needle {
+			if hay[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // splitConflictHunks walks merge-file output: lines outside conflicts and
 // the primary side of each conflict go to kept; the secondary side of
 // each conflict is returned on its own. A diff3 base section is dropped.
-func splitConflictHunks(merged string) (kept string, otherHunks []string) {
+// ok is false when the markers do not parse (a stray marker line, or a
+// conflict that never closes): the caller then leaves the conflict to git
+// rather than commit markers.
+func splitConflictHunks(merged string) (kept string, otherHunks []string, ok bool) {
 	open := strings.Repeat("<", conflictMarkerSize) + " "
 	baseSep := strings.Repeat("|", conflictMarkerSize)
 	mid := strings.Repeat("=", conflictMarkerSize)
@@ -413,10 +506,15 @@ func splitConflictHunks(merged string) (kept string, otherHunks []string) {
 		inBase
 		inSecondary
 	)
+	isMarker := func(s string) bool {
+		return strings.HasPrefix(s, strings.TrimSpace(open)) || strings.HasPrefix(s, baseSep) ||
+			s == mid || strings.HasPrefix(s, strings.TrimSpace(closing))
+	}
 	state := outside
 	var out, hunk strings.Builder
 	for _, line := range strings.SplitAfter(merged, "\n") {
-		trimmed := strings.TrimRight(line, "\n")
+		// CRLF files get CRLF markers.
+		trimmed := strings.TrimRight(line, "\r\n")
 		switch {
 		case state == outside && strings.HasPrefix(trimmed, open):
 			state = inPrimary
@@ -428,6 +526,8 @@ func splitConflictHunks(merged string) (kept string, otherHunks []string) {
 		case state == inSecondary && strings.HasPrefix(trimmed, closing):
 			state = outside
 			otherHunks = append(otherHunks, hunk.String())
+		case isMarker(trimmed):
+			return "", nil, false
 		case state == inSecondary:
 			hunk.WriteString(line)
 		case state == inBase:
@@ -435,7 +535,10 @@ func splitConflictHunks(merged string) (kept string, otherHunks []string) {
 			out.WriteString(line)
 		}
 	}
-	return out.String(), otherHunks
+	if state != outside {
+		return "", nil, false
+	}
+	return out.String(), otherHunks, true
 }
 
 // retrievalContextRE matches the block contextualize inserts
@@ -498,7 +601,19 @@ var mergeDriverCommand = func() string {
 			binary = self
 		}
 	}
-	return shellQuote(binary) + " merge-file %O %A %B %P"
+	return mergeDriverCommandFor(binary)
+}
+
+// mergeDriverCommandFor builds the driver line for binary. Git runs it
+// through the shell. When the binary is gone (uninstalled, moved), git's
+// own text merge runs instead: a driver that cannot start leaves %A
+// untouched and marks the file conflicted with no markers, which a
+// manual pull would then commit as one side silently. "--" keeps a %P
+// that starts with "-" from parsing as a flag.
+func mergeDriverCommandFor(binary string) string {
+	q := shellQuote(binary)
+	return "if [ -x " + q + " ]; then exec " + q + " merge-file -- %O %A %B %P; " +
+		"else git merge-file -L ours -L base -L theirs %A %O %B; fi"
 }
 
 // ensureMergeDriver writes merge.scribe.driver into the KB's .git/config
@@ -546,10 +661,16 @@ const gitattributesHeader = "# scribe merge driver (scribe merge-file); see `scr
 
 // ensureGitattributes appends the missing merge=scribe lines to the KB's
 // .gitattributes. Returns true when it wrote the file.
+//
+// .gitattributes is tracked, so a teammate can push it as a symlink: it
+// is read with readWithinKB, and a non-regular file is never written.
 func ensureGitattributes(root string) (bool, error) {
 	path := filepath.Join(root, ".gitattributes")
-	existing, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is not a regular file (symlink or special): not touching it", path)
+	}
+	existing, err := readWithinKB(root, ".gitattributes")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
 	have := map[string]bool{}
@@ -573,7 +694,7 @@ func ensureGitattributes(root string) (bool, error) {
 		content += gitattributesHeader + "\n"
 	}
 	content += strings.Join(missing, "\n") + "\n"
-	return true, os.WriteFile(path, []byte(content), 0o644)
+	return true, writeFileAtomic(path, []byte(content), 0o644)
 }
 
 // mergeDriverCheck is the doctor `merge-driver` row. It shows for team
@@ -583,17 +704,39 @@ func mergeDriverCheck(root string, team bool) (check, bool) {
 	if !hasGit(root) {
 		return check{}, false
 	}
-	attrs, _ := os.ReadFile(filepath.Join(root, ".gitattributes"))
-	mapped := strings.Contains(string(attrs), "merge=scribe")
-	if !team && !mapped {
+	// readWithinKB: a pushed symlink (to /dev/zero, say) must not hang
+	// or leak into doctor.
+	attrs, readErr := readWithinKB(root, ".gitattributes")
+	have := map[string]bool{}
+	mentioned := false
+	for line := range strings.SplitSeq(string(attrs), "\n") {
+		line = strings.TrimSpace(line)
+		have[line] = true
+		if !strings.HasPrefix(line, "#") && strings.Contains(line, "merge=scribe") {
+			mentioned = true
+		}
+	}
+	var missing []string
+	for _, line := range gitattributesLines() {
+		if !have[line] {
+			missing = append(missing, line)
+		}
+	}
+	if !team && !mentioned {
 		return check{}, false
 	}
 	row := check{Section: "state", Name: "merge-driver", Status: statusOK, Detail: "merge.scribe.driver set; .gitattributes maps KB files to merge=scribe"}
 	driver := runCmd(root, "git", "config", "--get", "merge.scribe.driver")
 	switch {
-	case !mapped:
-		row.Status, row.Detail = statusWarn, "team KB without merge=scribe lines in .gitattributes: content conflicts stop the pull"
+	case readErr != nil && !errors.Is(readErr, fs.ErrNotExist):
+		row.Status, row.Detail = statusWarn, "cannot read .gitattributes: "+sanitizeLogLine(readErr.Error())
+		row.Fix = "replace .gitattributes with a regular file, then run `scribe init`"
+	case len(missing) > 0:
+		row.Status, row.Detail = statusWarn, fmt.Sprintf(".gitattributes lacks %d merge=scribe line(s) (e.g. %q): content conflicts stop the pull", len(missing), missing[0])
 		row.Fix = "run `scribe init`, then commit and push .gitattributes"
+	case runCmd(root, "git", "status", "--porcelain", "--", ".gitattributes") != "":
+		row.Status, row.Detail = statusWarn, ".gitattributes has merge=scribe lines that are not committed: other members do not get them"
+		row.Fix = "commit and push .gitattributes"
 	case driver == "":
 		row.Status, row.Detail = statusWarn, "merge.scribe.driver is not set: git uses its built-in merge"
 		row.Fix = "run `scribe init` (sync also sets it before each pull)"

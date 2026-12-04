@@ -142,9 +142,17 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	if gitRemoteURL(repoPath) == "" {
 		return false, false, nil
 	}
+	// A rebase the user started by hand is theirs to --continue or
+	// --abort: never resolve, finish or abort it from here.
+	if rebaseInProgress(repoPath) {
+		return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
+	}
 	if dErr := ensureMergeDriver(repoPath); dErr != nil {
 		logMsg("git", "merge driver not configured (git falls back to its built-in merge): %v", dErr)
 	}
+	// The stash top before the pull: an autostash whose re-apply
+	// conflicts stays in the stash, and is dropped once resolved.
+	stashBefore := runCmd(repoPath, "git", "rev-parse", "-q", "--verify", "refs/stash")
 	// One resolver round per replayed commit: count local commits before
 	// the pull rewrites HEAD.
 	maxRounds := max(minRebaseRounds, localAheadCount(repoPath)+1)
@@ -174,7 +182,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	}
 	invalidateRepoTrackedCache()
 	if runErr != nil && !resolved {
-		msg := firstLine(gitMessage)
+		msg := redactSubprocessOutput(firstLine(gitMessage))
 		if msg == "" {
 			msg = runErr.Error()
 		}
@@ -188,9 +196,27 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	}
 	if resolved {
 		logMsg("git", "pull conflict auto-resolved (derived, coordination or delete/modify files)")
+		dropResolvedAutostash(repoPath, stashBefore)
 	}
 	afterSHA := gitSHA(repoPath)
 	return true, beforeSHA != "" && afterSHA != "" && beforeSHA != afterSHA, nil
+}
+
+// dropResolvedAutostash drops the autostash entry git kept because
+// re-applying it conflicted, once scribe has resolved those conflicts:
+// the edits are in the working tree, and each sync would otherwise leave
+// one more entry behind. Only a new top entry named "autostash" goes.
+func dropResolvedAutostash(repoPath, stashBefore string) {
+	top := runCmd(repoPath, "git", "rev-parse", "-q", "--verify", "refs/stash")
+	if top == "" || top == stashBefore {
+		return
+	}
+	if runCmd(repoPath, "git", "log", "-g", "-1", "--format=%gs", "refs/stash") != "autostash" {
+		return
+	}
+	if out, err := runCmdErr(repoPath, "git", "stash", "drop", "-q", "stash@{0}"); err != nil {
+		logMsg("git", "could not drop the resolved autostash entry: %s", sanitizeLogLine(out))
+	}
 }
 
 // minRebaseRounds is the resolver's round cap when few commits replay.
@@ -224,15 +250,16 @@ func rebaseInProgress(repoPath string) bool {
 }
 
 // conflictedFiles returns the repo-relative paths currently unmerged.
+// -z: without it git quotes non-ASCII paths ("caf\303\251.md"), and the
+// quoted name matches no file.
 func conflictedFiles(repoPath string) []string {
-	out := runCmd(repoPath, "git", "diff", "--name-only", "--diff-filter=U")
-	if out == "" {
-		return nil
-	}
+	out, _ := runCmdRaw(repoPath, "git", "diff", "--name-only", "-z", "--diff-filter=U")
 	var files []string
-	for line := range strings.SplitSeq(out, "\n") {
-		if l := strings.TrimSpace(line); l != "" {
-			files = append(files, l)
+	seen := map[string]bool{}
+	for rel := range strings.SplitSeq(string(out), "\x00") {
+		if rel != "" && !seen[rel] {
+			seen[rel] = true
+			files = append(files, rel)
 		}
 	}
 	return files
@@ -250,14 +277,7 @@ func conflictedFiles(repoPath string) []string {
 // when it re-applied local edits after the pull.
 func autoResolveDerivedConflicts(repoPath string, maxRounds int) (bool, error) {
 	if !rebaseInProgress(repoPath) {
-		conflicted := conflictedFiles(repoPath)
-		if len(conflicted) == 0 {
-			return false, nil
-		}
-		if err := resolveConflictedFiles(repoPath, conflicted); err != nil {
-			return false, fmt.Errorf("autostash: %w (local edits are kept in the stash: git stash list)", err)
-		}
-		return true, nil
+		return resolveAutostashConflicts(repoPath)
 	}
 	for round := 0; round < maxRounds && rebaseInProgress(repoPath); round++ {
 		if err := resolveConflictedFiles(repoPath, conflictedFiles(repoPath)); err != nil {
@@ -291,6 +311,24 @@ func autoResolveDerivedConflicts(repoPath string, maxRounds int) (bool, error) {
 		_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
 		return false, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (aborted)", maxRounds)
 	}
+	// The finished rebase re-applies the autostash, which can conflict too.
+	if _, err := resolveAutostashConflicts(repoPath); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// resolveAutostashConflicts resolves the conflicts --autostash leaves
+// when it re-applies local edits after the rebase (no rebase is running
+// then). It returns true when there were conflicts and they are gone.
+func resolveAutostashConflicts(repoPath string) (bool, error) {
+	conflicted := conflictedFiles(repoPath)
+	if len(conflicted) == 0 {
+		return false, nil
+	}
+	if err := resolveConflictedFiles(repoPath, conflicted); err != nil {
+		return false, fmt.Errorf("autostash: %w (local edits are kept in the stash: git stash list)", err)
+	}
 	return true, nil
 }
 
@@ -307,7 +345,7 @@ func resolveConflictedFiles(repoPath string, files []string) error {
 		rules = append(rules, rule)
 	}
 	if len(manual) > 0 {
-		return fmt.Errorf("conflict in %s needs manual resolution", strings.Join(manual, ", "))
+		return fmt.Errorf("conflict in %s needs manual resolution", sanitizeLogLine(strings.Join(manual, ", ")))
 	}
 	for i, f := range files {
 		if err := resolveConflictedFile(repoPath, f, rules[i]); err != nil {
@@ -349,6 +387,11 @@ func conflictResolution(repoPath, rel string) (conflictRule, bool) {
 	}
 	switch {
 	case rule.ours != rule.theirs:
+		// Keeping the edit over a deletion is a KB rule; anything else
+		// (README, scripts, config) needs a person.
+		if !keepModifiedClasses[specClassFor(rel)] {
+			return rule, false
+		}
 		rule.resolve = resolveKeepModified
 	case mergeFuncFor(rel) != nil:
 		rule.resolve = resolveMerge
@@ -358,6 +401,22 @@ func conflictResolution(repoPath, rel string) (conflictRule, bool) {
 		return rule, false
 	}
 	return rule, true
+}
+
+// keepModifiedClasses are the path classes where a delete/modify
+// conflict keeps the modified side.
+var keepModifiedClasses = map[specialFileClass]bool{
+	classArticle:            true,
+	classRawArticle:         true,
+	classDerivedRegenerable: true,
+	classAppendOnly:         true,
+	classSemanticMerge:      true,
+}
+
+// specClassFor is the class of the spec governing rel ("" for none).
+func specClassFor(rel string) specialFileClass {
+	spec, _ := specialFileFor(rel)
+	return spec.Class
 }
 
 // resolveConflictedFile settles and stages one file by its rule.
@@ -371,8 +430,9 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 			side = "--ours"
 		}
 		if out, err := runCmdErr(repoPath, "git", "checkout", side, "--", rel); err != nil {
-			return fmt.Errorf("keeping the modified side of %s failed: %s", rel, out)
+			return fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
 		}
+		logMsg("git", "delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
 	case resolveMerge:
 		if !semanticResolve(repoPath, rel) {
 			return fmt.Errorf("semantic merge of %s failed", rel)

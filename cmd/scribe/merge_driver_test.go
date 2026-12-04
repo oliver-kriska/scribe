@@ -3,9 +3,13 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/alecthomas/kong"
 )
 
 // mergeBothWays runs mergeKBFile in both argument orders and fails the
@@ -347,6 +351,7 @@ func TestMergeDriverCheck(t *testing.T) {
 	if _, err := ensureGitattributes(repo); err != nil {
 		t.Fatal(err)
 	}
+	commitAll(t, repo, "attrs")
 	if row, _ := mergeDriverCheck(repo, true); row.Status != statusWarn || !strings.Contains(row.Detail, "not set") {
 		t.Errorf("driver not configured: %+v", row)
 	}
@@ -362,5 +367,323 @@ func TestRelayMergeDriverLines_ReturnsGitLines(t *testing.T) {
 	in := "Rebasing (1/1)\rmerge-file: article x.md resolved\nerror: could not apply abc\n"
 	if got := relayMergeDriverLines(in); got != "Rebasing (1/1)\nerror: could not apply abc" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// --- review of #162 ---
+
+func writeTemp(t *testing.T, dir, name, s string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestMergeFileCmd_CleanTextMergeSucceeds: a path no merger handles (or
+// one whose merger gives up) still merges cleanly when the edits are in
+// different places. Exit 1 there would abort every sync on, say, the
+// KB-root CLAUDE.md.
+func TestMergeFileCmd_CleanTextMergeSucceeds(t *testing.T) {
+	cases := []struct{ name, path, base, a, b string }{
+		{"unclassified", "CLAUDE.md", "l1\nl2\nl3\nl4\nl5\n", "l1 alice\nl2\nl3\nl4\nl5\n", "l1\nl2\nl3\nl4\nl5 bob\n"},
+		{
+			"merger gives up", "decisions/x.md",
+			"---\nk: [\na: 1\nm1: x\nm2: y\nm3: z\nc: 1\n---\nl1\nl2\nl3\nl4\n",
+			"---\nk: [\na: 2\nm1: x\nm2: y\nm3: z\nc: 1\n---\nl1\nl2\nl3\nl4\n",
+			"---\nk: [\na: 1\nm1: x\nm2: y\nm3: z\nc: 2\n---\nl1\nl2\nl3\nl4 bob\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cmd := MergeFileCmd{Base: writeTemp(t, dir, "o", c.base), Current: writeTemp(t, dir, "a", c.a), Other: writeTemp(t, dir, "b", c.b), Path: c.path}
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("clean text merge must succeed: %v", err)
+			}
+			got, _ := os.ReadFile(cmd.Current)
+			if firstConflictMarkerLine(got) != 0 {
+				t.Errorf("markers in a clean merge:\n%s", got)
+			}
+			if !strings.Contains(string(got), "alice") && !strings.Contains(string(got), "a: 2") {
+				t.Errorf("current side lost:\n%s", got)
+			}
+			if !strings.Contains(string(got), "bob") {
+				t.Errorf("other side lost:\n%s", got)
+			}
+		})
+	}
+}
+
+func hasMergeMarker(s string) bool {
+	for _, m := range []string{"<<<<<<<", ">>>>>>>", "|||||||", strings.Repeat("=", conflictMarkerSize)} {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestMergeArticle_CRLFConflict: git merge-file writes CRLF markers for
+// CRLF files; the parser must still see them.
+func TestMergeArticle_CRLFConflict(t *testing.T) {
+	base := "# T\r\n\r\nline\r\n\r\ntail\r\n"
+	a := "# T\r\n\r\nalice\r\n\r\ntail\r\n"
+	b := "# T\r\n\r\nbob\r\n\r\ntail\r\n"
+	got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b)
+	if !ok {
+		t.Fatal("CRLF conflict must resolve")
+	}
+	if hasMergeMarker(got) || !strings.Contains(got, "alice") || !strings.Contains(got, "bob") || !strings.Contains(got, "tail") {
+		t.Errorf("bad CRLF merge:\n%q", got)
+	}
+}
+
+// TestMergeArticle_IgnoresDiff3ConflictStyle: merge.conflictStyle=diff3
+// in the repo (git runs the driver from the repo root) must not change
+// what mergeBody parses.
+func TestMergeArticle_IgnoresDiff3ConflictStyle(t *testing.T) {
+	for _, style := range []string{"diff3", "zdiff3"} {
+		t.Run(style, func(t *testing.T) {
+			repo := initTestGitRepo(t, "Tester")
+			gitRun(t, repo, "config", "merge.conflictStyle", style)
+			t.Chdir(repo)
+			base := "# T\n\nline\n\nmiddle\n\ntail\n"
+			a := "# T\n\nalice\n\nmiddle\n\ntail\n"
+			b := "# T\n\nbob\n\nmiddle\n\ntail\n"
+			got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b)
+			if !ok {
+				t.Fatal("conflict must resolve")
+			}
+			for _, w := range []string{"alice", "bob", "middle", "tail"} {
+				if !strings.Contains(got, w) {
+					t.Errorf("lost %q:\n%s", w, got)
+				}
+			}
+			if hasMergeMarker(got) {
+				t.Errorf("markers left:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestSplitConflictHunks_RefusesUnbalancedMarkers(t *testing.T) {
+	open := strings.Repeat("<", conflictMarkerSize) + " primary\n"
+	if _, _, ok := splitConflictHunks("a\n" + open + "x\n"); ok {
+		t.Error("an unterminated conflict must be refused")
+	}
+	mid := strings.Repeat("=", conflictMarkerSize) + "\n"
+	if _, _, ok := splitConflictHunks("a\n" + mid + "b\n"); ok {
+		t.Error("a stray marker line must be refused")
+	}
+}
+
+// TestMergeArticle_ListRemovalSticks: a base item one side removed stays
+// removed; the union only adds what is new.
+func TestMergeArticle_ListRemovalSticks(t *testing.T) {
+	base := "---\nrelated:\n  - \"[[A]]\"\n  - \"[[B]]\"\n---\nbody\n"
+	a := "---\nrelated:\n  - \"[[A]]\"\n---\nbody\n"
+	b := "---\nrelated:\n  - \"[[A]]\"\n  - \"[[B]]\"\n  - \"[[C]]\"\n---\nbody\n"
+	got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b)
+	if !ok {
+		t.Fatal("must resolve")
+	}
+	if strings.Contains(got, "[[B]]") {
+		t.Errorf("removed item came back:\n%s", got)
+	}
+	if !strings.Contains(got, "[[A]]") || !strings.Contains(got, "[[C]]") {
+		t.Errorf("union lost an item:\n%s", got)
+	}
+}
+
+// TestMergeArticle_BrokenFrontmatterFallsBack: a broken fence on one
+// side must not read as "no frontmatter" and delete every key.
+func TestMergeArticle_BrokenFrontmatterFallsBack(t *testing.T) {
+	base := "---\ntitle: X\ntags: [a]\n---\nbody\n"
+	b := "---\ntitle: X\ntags: [a, b]\n---\nbody\n"
+	for name, a := range map[string]string{
+		"no closing fence": "---\ntitle: X\ntags: [a]\nbody edited\n",
+		"loose fence":      "---\ntitle: X\ntags: [a]\n----\nbody edited\n",
+		"frontmatter gone": "body edited\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b); ok {
+				t.Errorf("must fall back to a conflict, got:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestMergeBody_SubstringIsNotAlreadyPresent: the other side's hunk is
+// dropped only when it is already in the body as whole lines.
+func TestMergeBody_SubstringIsNotAlreadyPresent(t *testing.T) {
+	got, _, ok := mergeBothWays(t, "decisions/x.md", "x\n", "alpha bob\n", "bob\n")
+	if !ok {
+		t.Fatal("must resolve")
+	}
+	if !strings.Contains(got, "alpha bob") || !strings.Contains(got, "\nbob\n") {
+		t.Errorf("an edit matching text elsewhere was dropped:\n%s", got)
+	}
+}
+
+// TestMergeAppendOnly_RollingEntries: write --rolling prepends entries
+// after the frontmatter on both machines; both entries survive whole
+// (blank lines and --- separators included) and an archived entry
+// stays gone.
+func TestMergeAppendOnly_RollingEntries(t *testing.T) {
+	fm := "---\ntitle: \"Alpha Learnings\"\nrolling: true\n---\n\n"
+	entry := func(date, title, body string) string {
+		return "## " + date + " | " + title + "\n\n" + body + "\n\n---\n\n"
+	}
+	old := entry("2026-01-01", "Old", "old body")
+	archived := entry("2025-12-01", "Archived", "archived body")
+	base := fm + old + archived
+	alice := entry("2026-02-01", "Alice", "alice body\n\nsecond para")
+	bob := entry("2026-02-02", "Bob", "bob body\n\nsecond para")
+	a := fm + alice + old + archived
+	b := fm + bob + old // bob's side archived the oldest entry
+	got, class, ok := mergeBothWays(t, "projects/alpha/learnings.md", base, a, b)
+	if !ok || class != classAppendOnly {
+		t.Fatalf("ok=%v class=%q", ok, class)
+	}
+	for _, w := range []string{alice, bob, old} {
+		if !strings.Contains(got, w) {
+			t.Errorf("entry not kept whole:\n%q\nin:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "Archived") {
+		t.Errorf("archived entry came back:\n%s", got)
+	}
+	if strings.Count(got, "title:") != 1 || !strings.HasPrefix(got, fm) {
+		t.Errorf("frontmatter mangled:\n%s", got)
+	}
+}
+
+func TestMergeAppendOnly_LogKeepsRepeatedLines(t *testing.T) {
+	base := "# log\n\nsync ok\n"
+	a := base + "sync ok\n"
+	b := base + "dream ok\n"
+	got, _, ok := mergeBothWays(t, "log.md", base, a, b)
+	if !ok {
+		t.Fatal("must resolve")
+	}
+	if strings.Count(got, "sync ok") != 2 || !strings.Contains(got, "dream ok") || !strings.Contains(got, "# log\n\n") {
+		t.Errorf("log merge lost lines:\n%q", got)
+	}
+}
+
+func TestMergeDriverCommand_ShellFallback(t *testing.T) {
+	cmd := mergeDriverCommandFor("/opt/my scribe/scribe")
+	for _, w := range []string{"[ -x '/opt/my scribe/scribe' ]", "exec '/opt/my scribe/scribe' merge-file -- %O %A %B %P", "git merge-file"} {
+		if !strings.Contains(cmd, w) {
+			t.Errorf("driver %q lacks %q", cmd, w)
+		}
+	}
+}
+
+// TestMergeDriverCommand_MissingBinaryFallsBackToGit: with the binary
+// gone, git still gets a real merge (clean, or with markers), never a
+// silently untouched %A.
+func TestMergeDriverCommand_MissingBinaryFallsBackToGit(t *testing.T) {
+	repo := initTestGitRepo(t, "Tester")
+	defer stubMergeDriverCommand(mergeDriverCommandFor(filepath.Join(t.TempDir(), "gone", "scribe")))()
+	if err := ensureMergeDriver(repo); err != nil {
+		t.Fatal(err)
+	}
+	writeKBFile(t, repo, ".gitattributes", "*.txt merge=scribe\n")
+	writeKBFile(t, repo, "clean.txt", "l1\nl2\nl3\nl4\nl5\n")
+	writeKBFile(t, repo, "clash.txt", "base\n")
+	commitAll(t, repo, "base")
+	gitRun(t, repo, "checkout", "-q", "-b", "side")
+	writeKBFile(t, repo, "clean.txt", "l1\nl2\nl3\nl4\nl5 side\n")
+	writeKBFile(t, repo, "clash.txt", "side\n")
+	commitAll(t, repo, "side")
+	gitRun(t, repo, "checkout", "-q", "-")
+	writeKBFile(t, repo, "clean.txt", "l1 main\nl2\nl3\nl4\nl5\n")
+	writeKBFile(t, repo, "clash.txt", "main\n")
+	commitAll(t, repo, "main")
+	cmd := exec.Command("git", "merge", "side") //nolint:noctx // test fixture, expected to conflict
+	cmd.Dir = repo
+	_ = cmd.Run()
+	if got := readKB(t, repo, "clean.txt"); got != "l1 main\nl2\nl3\nl4\nl5 side\n" {
+		t.Errorf("clean merge through the fallback = %q", got)
+	}
+	if got := conflictedFiles(repo); len(got) != 1 || got[0] != "clash.txt" {
+		t.Errorf("unmerged = %v, want [clash.txt]", got)
+	}
+	if firstConflictMarkerLine([]byte(readKB(t, repo, "clash.txt"))) == 0 {
+		t.Errorf("fallback left no markers in clash.txt")
+	}
+}
+
+func TestMergeFileCmd_ParsesDashPath(t *testing.T) {
+	var cli CLI
+	parser, err := kong.New(&cli, kongOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.Parse([]string{"merge-file", "--", "o", "a", "b", "-odd.md"}); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if cli.MergeFile.Path != "-odd.md" || cli.MergeFile.Base != "o" {
+		t.Errorf("parsed %+v", cli.MergeFile)
+	}
+}
+
+func TestEnsureGitattributes_RefusesSymlink(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "host-file")
+	if err := os.WriteFile(outside, []byte("host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureGitattributes(root); err == nil {
+		t.Error("a symlinked .gitattributes must be refused")
+	}
+	if data, _ := os.ReadFile(outside); string(data) != "host\n" {
+		t.Errorf("wrote through the symlink: %q", data)
+	}
+}
+
+func TestMergeDriverCheck_SymlinkedGitattributesDoesNotHang(t *testing.T) {
+	repo := initTestGitRepo(t, "Tester")
+	if err := os.Symlink("/dev/zero", filepath.Join(repo, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan check, 1)
+	go func() { row, _ := mergeDriverCheck(repo, true); done <- row }()
+	select {
+	case row := <-done:
+		if row.Status != statusWarn {
+			t.Errorf("row = %+v", row)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("mergeDriverCheck hung reading a symlinked .gitattributes")
+	}
+}
+
+func TestMergeDriverCheck_NeedsEveryLineAndTrackedFile(t *testing.T) {
+	defer stubMergeDriverCommand("/opt/scribe merge-file -- %O %A %B %P")()
+	repo := initTestGitRepo(t, "Tester")
+	if err := ensureMergeDriver(repo); err != nil {
+		t.Fatal(err)
+	}
+	writeKBFile(t, repo, ".gitattributes", "# was merge=scribe once\n")
+	commitAll(t, repo, "attrs")
+	if row, _ := mergeDriverCheck(repo, true); row.Status != statusWarn {
+		t.Errorf("a comment mentioning merge=scribe is not a mapping: %+v", row)
+	}
+	if _, err := ensureGitattributes(repo); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := mergeDriverCheck(repo, true); row.Status != statusWarn || !strings.Contains(row.Detail, "commit") {
+		t.Errorf("uncommitted .gitattributes lines: %+v", row)
+	}
+	commitAll(t, repo, "attrs")
+	if row, _ := mergeDriverCheck(repo, true); row.Status != statusOK {
+		t.Errorf("complete and committed: %+v", row)
 	}
 }

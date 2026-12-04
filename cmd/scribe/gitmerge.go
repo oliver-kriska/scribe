@@ -47,7 +47,15 @@ func semanticResolve(repoPath, rel string) bool {
 	if theirsErr != nil {
 		theirs = nil
 	}
-	merged := merge(ours, theirs)
+	var merged []byte
+	if spec, _ := specialFileFor(rel); spec.Class == classAppendOnly && ours != nil && theirs != nil {
+		// Logs and rolling files merge three-way, like the merge driver
+		// does: the base (stage 1) tells a deletion from an insert.
+		base, _ := gitShowBytes(repoPath, ":1:"+rel)
+		merged = mergeAppendOnly(base, ours, theirs, merge)
+	} else {
+		merged = merge(ours, theirs)
+	}
 	if err := os.WriteFile(filepath.Join(repoPath, rel), merged, 0o644); err != nil {
 		return false
 	}
