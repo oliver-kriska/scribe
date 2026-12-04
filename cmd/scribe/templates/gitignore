@@ -5,6 +5,10 @@ output/
 # Per-user local overrides — values here win over scribe.yaml and are
 # never shared (capture handles, personal source filters, ...).
 scribe.local.yaml
+
+# Per-machine health report from `scribe doctor --write-attention`. Each
+# machine writes its own, so tracking it only makes pulls conflict.
+NEEDS-ATTENTION.md
 {{if .TeamMode}}
 # Shared team KB: the manifest holds machine-local paths, SHAs, and
 # approval state — each member keeps their own (see README → Shared team KBs).

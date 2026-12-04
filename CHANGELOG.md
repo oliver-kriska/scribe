@@ -159,6 +159,22 @@ about half were false positives and are listed in the research note, not here.
   a commit, and machines without an author email contextualize every article
   as before. `--force` follows the same rule.
 
+- **`NEEDS-ATTENTION.md` no longer stops team KB pulls** (#173). The
+  report describes one machine. scribe never stages it, but a KB where
+  someone committed it (a `git add -A`, say) tracks it from then on, and
+  two machines that rewrote it between pulls hit a rebase conflict that
+  aborted every pull until someone merged by hand. `scribe init` now
+  gitignores it. For KBs that still track it, the pull resolver of the
+  merge-driver change (#162) treats it as a derived file: a content
+  conflict takes either side. A delete/modify conflict on a derived file
+  that the KB's `.gitignore` lists lets the delete win, during the rebase
+  and when `--autostash` re-applies local edits, so a pull never re-tracks
+  a file a teammate untracked; the machine's own copy stays on disk,
+  untracked. Only the KB's `.gitignore` files count, not the per-machine
+  `.git/info/exclude` or `core.excludesFile`, so every machine resolves
+  the conflict the same way. `scribe doctor` warns (`attention-report`)
+  when the file is tracked in a KB with a remote, and prints the
+  `git rm --cached` fix.
 - **One session ccrider lost the messages for no longer keeps
   `sync --sessions` degraded on every run (#171).** The remine pass
   reported "max sequence below the mined watermark" each run, so doctor

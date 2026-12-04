@@ -71,6 +71,10 @@ var specialKBFiles = withArticleDirs(map[string]specialFileSpec{
 	// Regenerated wholesale by `scribe hot` on every sync, so a
 	// conflict here carries no information either.
 	"wiki/_hot.md": {Class: classDerivedRegenerable},
+	// Per-machine doctor report: either side is fine, every machine
+	// rewrites it daily. Gitignored by the template; covers KBs that
+	// still track it.
+	attentionReportFile: {Class: classDerivedRegenerable},
 	// Weekly lint reports, rewritten wholesale on each scan.
 	"wiki/_duplicates.md":         {Class: classDerivedRegenerable, Report: true},
 	"wiki/_identity-proposals.md": {Class: classDerivedRegenerable, Report: true},
