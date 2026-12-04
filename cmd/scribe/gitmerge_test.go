@@ -656,3 +656,75 @@ func TestSemanticResolveRefusesSymlink(t *testing.T) {
 		t.Errorf("symlink target was written: %q", got)
 	}
 }
+
+// TestSemanticMergers_OrderIndependent: the merge driver hands a
+// semantic merger the sides in git's order (ours = current), which the
+// two machines see the other way round, so every merger the driver can
+// reach must write the same bytes for (A, B) and (B, A) — including
+// equal, missing and unparseable timestamps and colliding top-level keys.
+func TestSemanticMergers_OrderIndependent(t *testing.T) {
+	cases := []struct{ name, rel, a, b string }{
+		{
+			"outcomes equal timestamps", "wiki/_extraction_outcomes.json",
+			`{"entries":[{"project":"a","timestamp":"2026-12-01T10:00:00Z"}],"version":1}`,
+			`{"entries":[{"project":"b","timestamp":"2026-12-01T10:00:00Z"}],"version":2}`,
+		},
+		{
+			"outcomes missing timestamps", "wiki/_extraction_outcomes.json",
+			`{"entries":[{"project":"z"},{"project":"a","timestamp":"2026-12-01T10:00:00Z"}]}`,
+			`{"entries":[{"project":"b"}],"note":"x"}`,
+		},
+		{
+			"timestamp map tie", "wiki/_absorb_log.json",
+			`{"x.md":{"at":"2026-12-01T10:00:00Z","sha":"aaa"},"bad.md":"junk-a"}`,
+			`{"x.md":{"at":"2026-12-01T10:00:00Z","sha":"bbb"},"bad.md":"junk-b"}`,
+		},
+		{
+			"contextualized log unparseable", "wiki/_contextualized_log.json",
+			`{"r.md":"not a time"}`, `{"r.md":"also not"}`,
+		},
+		{
+			"contextualized wiki log tie", "wiki/_contextualized_wiki_log.json",
+			`{"w.md":"2026-12-01T10:00:00Z","only-a.md":"2026-11-01T10:00:00Z"}`,
+			`{"w.md":"2026-12-01T10:00:00+00:00"}`,
+		},
+		{
+			"sessions log tie and top-level", "wiki/_sessions_log.json",
+			`{"last_scan":"2026-12-01T10:00:00Z","owner":"alice","processed":{"s1":{"extracted":"2026-12-01T10:00:00Z","n":1}}}`,
+			`{"last_scan":"2026-12-01T10:00:00Z","owner":"bob","processed":{"s1":{"extracted":"2026-12-01T10:00:00Z","n":2}}}`,
+		},
+		{
+			"codex sessions log missing last_scan", "wiki/_codex_sessions_log.json",
+			`{"last_scan":"junk","processed":{"s1":"bad"}}`,
+			`{"processed":{"s1":"worse"}}`,
+		},
+		{
+			"ledger tie", "scripts/extraction-ledger.json",
+			`{"repos":{"r":{"extracted_at":"2026-12-01T10:00:00Z","sha":"aaa"}}}`,
+			`{"repos":{"r":{"extracted_at":"2026-12-01T10:00:00Z","sha":"bbb"}}}`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			merge := mergeFuncFor(c.rel)
+			if merge == nil {
+				t.Fatalf("%s has no merger", c.rel)
+			}
+			ab, ba := merge([]byte(c.a), []byte(c.b)), merge([]byte(c.b), []byte(c.a))
+			if ab == nil || !bytes.Equal(ab, ba) {
+				t.Errorf("order-dependent merge of %s\n--- a,b ---\n%s\n--- b,a ---\n%s", c.rel, ab, ba)
+			}
+		})
+	}
+	// Every semantic file in .gitattributes (the driver's reach) is covered.
+	covered := map[string]bool{}
+	for _, c := range cases {
+		covered[c.rel] = true
+	}
+	for _, line := range gitattributesLines() {
+		rel := strings.TrimSuffix(line, " merge=scribe")
+		if spec, ok := specialKBFiles[rel]; ok && spec.Class == classSemanticMerge && !covered[rel] {
+			t.Errorf("%s reaches the merge driver but has no order-independence case", rel)
+		}
+	}
+}
