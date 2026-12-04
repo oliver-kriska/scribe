@@ -398,7 +398,8 @@ func conflictedFiles(repoPath string) []string {
 // autoResolveDerivedConflicts finishes a conflicted rebase when every
 // conflicted file is derived/regenerable (either side wins), has a
 // merger in specialKBFiles (sides are merged — see gitmerge.go), or is a
-// delete/modify conflict (the modified side is kept). It returns true
+// delete/modify conflict (the modified side is kept, except on a derived
+// file the KB's .gitignore lists, where the delete wins). It returns true
 // once the conflicts are gone. Any other conflict — or failure to
 // converge within maxRounds — aborts the rebase so the working tree is
 // restored; the error then names every file a human must merge.
@@ -518,6 +519,7 @@ const (
 	resolveKeepModified conflictResolve = iota
 	resolveMerge
 	resolveEitherSide
+	resolveDelete
 )
 
 // conflictRule is the chosen resolution plus which index stages exist:
@@ -542,6 +544,12 @@ func conflictResolution(repoPath, rel string) (conflictRule, bool) {
 		}
 	}
 	switch {
+	case rule.ours != rule.theirs && derivedRegenerable[rel] && ignoredByKB(repoPath, rel):
+		// A teammate untracked a per-machine file (NEEDS-ATTENTION.md,
+		// #173). Keeping the edit would re-track it, and a tracked file
+		// ignores .gitignore from then on, so every later pull conflicts
+		// again. The delete wins; the local copy stays on disk untracked.
+		rule.resolve = resolveDelete
 	case rule.ours != rule.theirs:
 		// Keeping the edit over a deletion is a KB rule; anything else
 		// (README, scripts, config) needs a person.
@@ -569,6 +577,34 @@ var keepModifiedClasses = map[specialFileClass]bool{
 	classSemanticMerge:      true,
 }
 
+// ignoredByKB reports whether one of the KB's own .gitignore files
+// ignores rel. --no-index because the unmerged path is still in the
+// index. The answer must be the same on every machine of a team, so the
+// per-user excludes do not count: core.excludesFile is switched off, and
+// a match from .git/info/exclude (which no config can switch off) is
+// rejected by its source in the -v output. Per-directory .gitignore
+// files take precedence over info/exclude, so a .gitignore match is
+// still reported when info/exclude also matches.
+func ignoredByKB(repoPath, rel string) bool {
+	out, err := runCmdRaw(repoPath, "git", "-c", "core.excludesFile=/dev/null",
+		"check-ignore", "-v", "--no-index", "--", rel)
+	if err != nil {
+		return false // exit 1: not ignored
+	}
+	// -v: <source>:<linenum>:<pattern> TAB <pathname> (-z needs --stdin).
+	m := checkIgnoreSourceRe.FindStringSubmatch(string(out))
+	if m == nil {
+		return false
+	}
+	source, pattern := m[1], m[2]
+	return filepath.Base(source) == ".gitignore" && !filepath.IsAbs(source) &&
+		!strings.HasPrefix(pattern, "!")
+}
+
+// checkIgnoreSourceRe splits one check-ignore -v line into its source
+// file and pattern.
+var checkIgnoreSourceRe = regexp.MustCompile(`^(.*?):\d+:(.*)\t`)
+
 // specClassFor is the class of the spec governing rel ("" for none).
 func specClassFor(rel string) specialFileClass {
 	spec, _ := specialFileFor(rel)
@@ -594,6 +630,14 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) error {
 			return fmt.Errorf("semantic merge of %s failed", sanitizeLogLine(rel))
 		}
 		logMsg("git", "pull conflict in %s: merged both sides", sanitizeLogLine(rel))
+		return nil
+	case resolveDelete:
+		// --cached: the file is ignored, so it stays on disk untracked
+		// instead of vanishing until its producer rewrites it.
+		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "rm", "--cached", "-q", "--", rel); err != nil {
+			return fmt.Errorf("untracking %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+		}
+		logMsg("git", "delete/modify conflict on %s: kept the delete (ignored by .gitignore; the local copy stays untracked)", sanitizeLogLine(rel))
 		return nil
 	case resolveEitherSide:
 		// Either side works — the file regenerates right after the pull.

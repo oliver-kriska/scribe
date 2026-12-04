@@ -374,7 +374,8 @@ func TestTeamConflict_UntrackedReportStaysDeleted(t *testing.T) {
 		wantTracked   bool
 	}{
 		{"remote untracks, local modifies", attentionReportFile, true, true, false},
-		// Already handled before #173 (no local blob → git rm); kept as a guard.
+		// Without the delete rule, keep-modified would re-track the
+		// remote's edit here.
 		{"local untracks, remote modifies", attentionReportFile, false, true, false},
 		{"not ignored: local side kept", "wiki/_digest.md", true, false, true},
 	}
@@ -436,6 +437,73 @@ func TestTeamConflict_UntrackedReportManyLocalCommits(t *testing.T) {
 	}
 	if got := strings.TrimSpace(mustGit(t, bob, "rev-list", "--count", "origin/main..HEAD")); got != strconv.Itoa(localCommits) {
 		t.Errorf("replayed %s local commits, want %d", got, localCommits)
+	}
+	// The delete wins in the index only: the machine keeps its report on
+	// disk, untracked, instead of losing it until the next doctor run.
+	if data, err := os.ReadFile(filepath.Join(bob, attentionReportFile)); err != nil {
+		t.Errorf("%s gone from disk after the pull: %v", attentionReportFile, err)
+	} else if got := string(data); got != fmt.Sprintf("day %d\n", localCommits-1) {
+		t.Errorf("%s on disk = %q, want the last local version", attentionReportFile, got)
+	}
+}
+
+// TestTeamConflict_UntrackedReportAutostash: the remote untracks the
+// report while this machine has an uncommitted edit to it. --autostash
+// re-applies the edit after the pull and hits a delete/modify conflict
+// with no rebase running; the delete must win there too, with the edit
+// kept on disk untracked and the stash entry dropped.
+func TestTeamConflict_UntrackedReportAutostash(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	isolateEnv(t)
+	seed, bob := baseClones(t, attentionReportFile)
+	mustGit(t, seed, "rm", "-q", "--cached", "--", attentionReportFile)
+	writeKBFile(t, seed, ".gitignore", attentionReportFile+"\n")
+	mustGit(t, seed, "add", ".gitignore")
+	mustGit(t, seed, "commit", "-q", "-m", "untrack")
+	mustGit(t, seed, "push", "-q")
+	writeKBFile(t, bob, attentionReportFile, "uncommitted\n")
+
+	if ok, _, err := pullRebase(bob); !ok || err != nil {
+		t.Fatalf("bob pull: ok=%v err=%v", ok, err)
+	}
+	if tracked := strings.TrimSpace(mustGit(t, bob, "ls-files", "--", attentionReportFile)); tracked != "" {
+		t.Errorf("%s re-tracked by the autostash re-apply", attentionReportFile)
+	}
+	if u := conflictedFiles(bob); len(u) != 0 {
+		t.Errorf("unmerged paths left: %v", u)
+	}
+	if data, err := os.ReadFile(filepath.Join(bob, attentionReportFile)); err != nil || string(data) != "uncommitted\n" {
+		t.Errorf("%s on disk = %q, %v; want the uncommitted edit", attentionReportFile, data, err)
+	}
+	if s := strings.TrimSpace(mustGit(t, bob, "stash", "list")); s != "" {
+		t.Errorf("autostash entry left behind: %s", s)
+	}
+}
+
+// TestIgnoredByKB_PerUserExcludesDoNotCount: only the KB's .gitignore
+// decides, so every machine of a team resolves a conflict the same way.
+func TestIgnoredByKB_PerUserExcludesDoNotCount(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	isolateEnv(t)
+	repo := t.TempDir()
+	mustGit(t, repo, "init", "-q")
+	global := filepath.Join(t.TempDir(), "global-ignore")
+	if err := os.WriteFile(global, []byte("global.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "config", "core.excludesFile", global)
+	writeKBFile(t, repo, ".git/info/exclude", "local.md\nboth.md\n")
+	writeKBFile(t, repo, ".gitignore", "kb.md\nboth.md\n")
+	for rel, want := range map[string]bool{
+		"kb.md": true, "both.md": true, "global.md": false, "local.md": false, "other.md": false,
+	} {
+		if got := ignoredByKB(repo, rel); got != want {
+			t.Errorf("ignoredByKB(%s) = %v, want %v", rel, got, want)
+		}
 	}
 }
 
