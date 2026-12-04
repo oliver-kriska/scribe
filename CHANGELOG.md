@@ -50,6 +50,18 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   entry once it has resolved its conflicts. `scribe doctor` shows a
   `merge-driver` row that warns when lines are missing or not committed.
 
+- **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
+  `state/unpushed-work` row: it fails when the oldest local commit on the
+  KB's branch has waited more than 6 hours and a sync has tried to push
+  since, so a machine whose pulls keep aborting no longer goes unseen for
+  days. Sync logs the count every run and posts a macOS notification at
+  most once a day while the work is stuck. Sync now also pushes commits an
+  earlier run left behind (it used to push only right after a new commit,
+  so work committed offline waited for the next one). A KB with a remote
+  but no upstream, or an upstream ref that no longer exists, gets a warn
+  row instead of a silent pass, and `log.showSignature` no longer skews
+  the count.
+
 ### Security
 
 Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
@@ -95,20 +107,6 @@ about half were false positives and are listed in the research note, not here.
   one command); the release job uses no Go or Zig cache; the pandoc `.deb`
   is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
   read-only.
-
-### Added
-
-- **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
-  `state/unpushed-work` row: it fails when the oldest local commit on the
-  KB's branch has waited more than 6 hours and a sync has tried to push
-  since, so a machine whose pulls keep aborting no longer goes unseen for
-  days. Sync logs the count every run and posts a macOS notification at
-  most once a day while the work is stuck. Sync now also pushes commits an
-  earlier run left behind (it used to push only right after a new commit,
-  so work committed offline waited for the next one). A KB with a remote
-  but no upstream, or an upstream ref that no longer exists, gets a warn
-  row instead of a silent pass, and `log.showSignature` no longer skews
-  the count.
 
 ### Changed
 
