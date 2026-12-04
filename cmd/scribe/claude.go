@@ -250,7 +250,9 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 			StderrTail:  tailLines(stderrStr, 50),
 			StdoutTail:  tailLines(stdoutStr, 50),
 		})
-		return tailLines(combined, 15), fmt.Errorf("claude -p: %w\n%s", err, tailLines(combined, 15))
+		// The tail can echo a command line or env dump; mask credentials
+		// before it reaches cron logs and run records.
+		return tailLines(combined, 15), fmt.Errorf("claude -p: %w\n%s", err, redactSubprocessOutput(tailLines(combined, 15)))
 	}
 
 	// Try to parse the JSON envelope. claude -p --output-format json

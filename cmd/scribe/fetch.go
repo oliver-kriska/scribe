@@ -42,9 +42,9 @@ var fetchAllowPrivateHosts = false
 // refuseNonPublicURL rejects a queued URL before any fetcher sees it:
 // only http/https, and the host must not resolve to loopback, private,
 // link-local (cloud metadata lives at 169.254.169.254) or unspecified
-// addresses. The fetchers are external processes that resolve and follow
-// redirects on their own, so this is a pre-check, not a sandbox — it
-// stops the obvious case where a saved link points at a local service.
+// addresses. It is the up-front check; the connection-time check that
+// also covers redirects and DNS rebinding is publicOnlyDialControl
+// (netguard.go), used by every fetch of the URL itself.
 func refuseNonPublicURL(ctx context.Context, u *url.URL) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("unsupported URL scheme %q (only http/https are fetched)", u.Scheme)
@@ -67,7 +67,7 @@ func refuseNonPublicURL(ctx context.Context, u *url.URL) error {
 	}
 	for _, addr := range ips {
 		ip := addr.IP
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if isNonPublicIP(ip) {
 			return fmt.Errorf("refusing to fetch %s: resolves to a non-public address (%s)", host, ip)
 		}
 	}
@@ -269,23 +269,29 @@ func fetchTrafilatura(ctx context.Context, rawURL string) (fetchResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// Use JSON output + --with-metadata so we get the real <title> tag and
-	// author, not a guess pulled from the body text.
+	// scribe fetches the page itself (public addresses only, checked
+	// redirects) and trafilatura extracts from stdin. JSON output +
+	// --with-metadata gives the real <title> and author, not a guess
+	// pulled from the body text.
+	html, finalURL, err := fetchPageHTML(ctx, rawURL)
+	if err != nil {
+		return fetchResult{}, fmt.Errorf("trafilatura: fetch: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, "trafilatura",
-		"--URL", rawURL,
 		"--no-comments",
 		"--with-metadata",
 		"--json",
 	)
+	cmd.Stdin = bytes.NewReader(html)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return fetchResult{}, fmt.Errorf("trafilatura: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+		return fetchResult{}, fmt.Errorf("trafilatura: %w (stderr: %s)", err, stderrExcerpt(stderr.String()))
 	}
 	raw := strings.TrimSpace(string(out))
 	if raw == "" {
-		return fetchResult{}, fmt.Errorf("trafilatura: empty output (stderr: %s)", strings.TrimSpace(stderr.String()))
+		return fetchResult{}, fmt.Errorf("trafilatura: empty output (stderr: %s)", stderrExcerpt(stderr.String()))
 	}
 
 	var meta struct {
@@ -314,7 +320,7 @@ func fetchTrafilatura(ctx context.Context, rawURL string) (fetchResult, error) {
 		Title: title,
 		Body:  body,
 		Via:   "trafilatura",
-		URL:   rawURL,
+		URL:   finalURL,
 	}, nil
 }
 

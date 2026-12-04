@@ -50,10 +50,14 @@ func runResolveContradictions(outputMD string, dryRun bool) error {
 	var sb strings.Builder
 	included := 0
 	for _, p := range pairs {
-		aBytes, aErr := os.ReadFile(filepath.Join(root, p.A))
-		bBytes, bErr := os.ReadFile(filepath.Join(root, p.B))
+		// _contradictions.md is a tracked file a teammate can push, and the
+		// pair contents go into an LLM prompt: only KB-internal regular
+		// files are read, or a pushed "[../../.ssh/id_ed25519 | …]" line
+		// would send a local file to the provider.
+		aBytes, aErr := readWithinKB(root, p.A)
+		bBytes, bErr := readWithinKB(root, p.B)
 		if aErr != nil || bErr != nil {
-			logMsg("resolve", "skipped pair (%s | %s): unreadable", p.A, p.B)
+			logMsg("resolve", "skipped pair (%s | %s): %v", p.A, p.B, errors.Join(aErr, bErr))
 			continue
 		}
 		sb.WriteString("\n\n---\n\nPAIR: ")
