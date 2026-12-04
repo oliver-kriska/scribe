@@ -374,6 +374,11 @@ func enforceConfigTrust(root string, cfg *ScribeConfig) {
 		// machine anyway — a shared value cannot be right for every
 		// member. Set it in scribe.local.yaml.
 		cfg.QMDPath = ""
+		// lock_dir decides where the sync/dream/commit locks live. A
+		// pushed value could point every member's locks at a directory
+		// they cannot write (no run ever starts) or at one other users
+		// share. Per machine like qmd_path: set it in scribe.local.yaml.
+		cfg.LockDir = defaultLockDir
 	}
 }
 

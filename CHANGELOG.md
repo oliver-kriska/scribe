@@ -16,7 +16,70 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   the session, so a team KB reads correctly for every member. Existing
   installs pick it up on the next `scribe init --yes`.
 
+### Security
+
+Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
+about half were false positives and are listed in the research note, not here.
+
+- **Discovered projects no longer commit git credentials.** `wiki/.repo.yaml`
+  recorded the project's `origin` verbatim, so a remote like
+  `https://user:TOKEN@host/repo` was committed (and pushed, in a team KB).
+  The userinfo is now stripped, and the file is YAML-encoded so a path or
+  remote cannot inject keys.
+- **`scribe lint --resolve` reads only KB files.** It read the paths named in
+  `wiki/_contradictions.md`, a tracked file, without a containment check,
+  and sent their contents to the LLM. A pushed `[../../.ssh/id_ed25519 | …]`
+  line could exfiltrate a local file.
+- **Captured URLs are fetched through a public-only client.** trafilatura and
+  defuddle fetched pages themselves and followed redirects unchecked, so a
+  public link that redirected to a local service (or a rebinding DNS answer)
+  got that service's response stored in the KB. scribe now fetches the page,
+  refusing non-public addresses at connect time on every hop, and the
+  extractors read it on stdin. `stale --check-urls` uses the same client.
+  The up-front check also blocks CGNAT, `0.0.0.0/8`, multicast and reserved
+  ranges, and private IPv4 inside NAT64.
+- **Inbox limits.** A `raw/inbox` file over 256 MiB is quarantined instead of
+  being read whole, a drain handles at most 200 files, and EPUBs are capped
+  at 10,000 entries and 512 MiB of decompressed chapters.
+- **Symlink and path hardening.** `hot` refuses symlinked
+  `projects/*/{decisions-log,learnings}.md` and replaces `wiki/_hot.md`
+  atomically instead of writing through a symlink; the stop-word gate holds
+  a staged symlink instead of writing through it; drop parking never uses a
+  project name as a path.
+- **Team KBs ignore a pushed `lock_dir`.** Set it in `scribe.local.yaml`.
+- **Prompt and log hygiene.** `log.md` lines from the model lose every
+  control character (CR, ESC, U+2028/9) and are capped; contextualize's
+  source metadata is flattened to one line per field and its article cut
+  respects UTF-8; subscription notifications pass the title to `osascript`
+  as an argument, not as AppleScript source; `claude -p` and extractor
+  errors mask credentials before they reach logs.
+- **Installer verifies the release signature when cosign is installed.**
+  `install.sh` checks `checksums.txt` against its keyless signature from this
+  repo's release workflow for the requested tag. `SCRIBE_REQUIRE_SIGNATURE=1`
+  refuses to install without it.
+- **CI.** No checkout persists the token (the metrics push passes it for that
+  one command); the release job uses no Go or Zig cache; the pandoc `.deb`
+  is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
+  read-only.
+
+### Changed
+
+- Dependencies: Go 1.26.11, go-sqlite3 1.14.53 (SQLite 3.54.1),
+  golang.org/x/{net,sync,sys}, ledongthuc/pdf; GitHub Actions setup-go
+  7.1.0, codeql-action 4.39.5, scorecard-action 2.6.0, goreleaser-action
+  7.3.0, cosign-installer 4.1.4, sbom-action 0.24.4.
+
 ### Fixed
+
+- **`scribe drop --rolling-target` no longer needs `--action append`
+  (#167).** The agent handshake blocks tell agents to add
+  `--rolling-target learnings`, but `drop` rejected it unless `--action
+  append` was also given, so a drop that followed the instructions was lost.
+  `--rolling-target` now implies `--action append` when `--action` is
+  omitted, which fixes the handshake blocks users already have without a
+  re-init. An explicit `--action create` or `--action update` with a rolling
+  target is still an error. The templates and `DROP_FILES.md` now show the
+  full form.
 
 - **`scribe tier write` no longer bumps `updated:`.** Filling in or
   recomputing `index_tier` is derived metadata, not an edit, but every
