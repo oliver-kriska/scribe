@@ -233,19 +233,19 @@ func autoResolveDerivedConflicts(repoPath string) (bool, error) {
 				continue
 			}
 			// Either side works — the file regenerates right after the
-			// pull. --theirs picks the local-commit version during a
+			// pull (reports: on the next lint scan). --theirs picks the local-commit version during a
 			// rebase; a delete/modify conflict has no blob to check out,
 			// so fall back to removing (regeneration recreates it).
 			if _, err := runCmdErr(repoPath, "git", "checkout", "--theirs", "--", f); err != nil {
 				_, _ = runCmdErr(repoPath, "git", "rm", "-q", "--", f)
-				logMsg("git", "pull conflict in %s: removed (regenerates after pull)", f)
+				logMsg("git", "pull conflict in %s: removed (%s)", f, derivedResolutionNote(f))
 				continue
 			}
 			if _, err := runCmdErr(repoPath, "git", "add", "--", f); err != nil {
 				_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
 				return false, fmt.Errorf("staging %s during auto-resolve failed: %w (rebase aborted)", f, err)
 			}
-			logMsg("git", "pull conflict in %s: kept local side (regenerates after pull)", f)
+			logMsg("git", "pull conflict in %s: kept local side (%s)", f, derivedResolutionNote(f))
 		}
 		// A resolution identical to the upstream side empties the
 		// replayed commit; `rebase --continue` refuses an empty commit,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,18 +63,19 @@ func TestSpecialFileRegistryViews(t *testing.T) {
 	// Pin the historical contents so an accidental removal (which would
 	// silently change conflict/staging behavior) is loud.
 	want := map[string]specialFileClass{
-		"wiki/_index.md":                 classDerivedRegenerable,
-		"wiki/_backlinks.json":           classDerivedRegenerable,
-		"wiki/_digest.md":                classDerivedRegenerable,
-		"scripts/extraction-ledger.json": classSemanticMerge,
-		"scripts/dream-lease.json":       classSemanticMerge,
-		"log.md":                         classSemanticMerge,
-		"scripts/projects.json":          classMachineLocal,
-		"wiki/_duplicates.md":            classDerivedRegenerable,
-		"wiki/_identity-proposals.md":    classDerivedRegenerable,
-		"wiki/_contextualized_log.json":  classSemanticMerge,
-		"wiki/_absorb_log.json":          classSemanticMerge,
-		"wiki/_extraction_outcomes.json": classSemanticMerge,
+		"wiki/_index.md":                     classDerivedRegenerable,
+		"wiki/_backlinks.json":               classDerivedRegenerable,
+		"wiki/_digest.md":                    classDerivedRegenerable,
+		"scripts/extraction-ledger.json":     classSemanticMerge,
+		"scripts/dream-lease.json":           classSemanticMerge,
+		"log.md":                             classSemanticMerge,
+		"scripts/projects.json":              classMachineLocal,
+		"wiki/_duplicates.md":                classDerivedRegenerable,
+		"wiki/_identity-proposals.md":        classDerivedRegenerable,
+		"wiki/_contextualized_log.json":      classSemanticMerge,
+		"wiki/_contextualized_wiki_log.json": classSemanticMerge,
+		"wiki/_absorb_log.json":              classSemanticMerge,
+		"wiki/_extraction_outcomes.json":     classSemanticMerge,
 	}
 	for path, class := range want {
 		if spec, ok := specialKBFiles[path]; !ok || spec.Class != class {
@@ -83,5 +85,23 @@ func TestSpecialFileRegistryViews(t *testing.T) {
 	wantStaged := []string{"log.md", "scripts/extraction-ledger.json", "scripts/projects.json"}
 	if !slices.Equal(staged, wantStaged) {
 		t.Errorf("autoStagedSpecialFiles() = %v, want %v", staged, wantStaged)
+	}
+}
+
+// TestDerivedResolutionNote: lint reports are rebuilt by the weekly lint
+// jobs, not after a pull, and the conflict log line must say so.
+func TestDerivedResolutionNote(t *testing.T) {
+	for path, spec := range specialKBFiles {
+		if spec.Report && spec.Class != classDerivedRegenerable {
+			t.Errorf("%s: Report is only meaningful for derived-regenerable files", path)
+		}
+	}
+	for _, path := range []string{"wiki/_duplicates.md", "wiki/_identity-proposals.md"} {
+		if note := derivedResolutionNote(path); !strings.Contains(note, "lint") {
+			t.Errorf("derivedResolutionNote(%s) = %q, want it to name the lint run", path, note)
+		}
+	}
+	if note := derivedResolutionNote("wiki/_index.md"); note != "regenerates after pull" {
+		t.Errorf("derivedResolutionNote(wiki/_index.md) = %q", note)
 	}
 }

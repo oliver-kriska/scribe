@@ -59,16 +59,22 @@ about half were false positives and are listed in the research note, not here.
 
 ### Fixed
 
-- **Team KBs no longer stall on five shared `wiki/_` files** (#153).
-  `wiki/_contextualized_log.json` and `wiki/_absorb_log.json` union their
-  entries (newer wins per key), `wiki/_extraction_outcomes.json` unions
-  its entries oldest first, and `wiki/_duplicates.md` /
-  `wiki/_identity-proposals.md` resolve as regenerable reports. Before,
-  two members writing one of them between pulls aborted the rebase on
-  every later sync until someone merged by hand. Contextualize also stops
-  re-stamping already-logged raw articles, which changed the log (and
+- **Team KBs no longer stall on six shared `wiki/_` files** (#153).
+  `wiki/_contextualized_log.json`, `wiki/_contextualized_wiki_log.json`
+  and `wiki/_absorb_log.json` union their entries (newer wins per key),
+  `wiki/_extraction_outcomes.json` unions its entries oldest first, and
+  `wiki/_duplicates.md` / `wiki/_identity-proposals.md` resolve as
+  reports rebuilt by the next lint run. Before, two members writing one
+  of them between pulls aborted the rebase on every later sync until
+  someone merged by hand. A side with trailing garbage is recovered; a
+  side that won't parse at all still aborts the rebase for a human merge
+  rather than dropping its entries. Contextualize also stops re-stamping
+  already-logged articles (raw and wiki), which changed the logs (and
   conflicted) on every run. Each auto-resolved pull conflict now logs one
-  line naming the file and whether both sides were merged or one was kept.
+  line naming the file and whether both sides were merged or one was
+  kept. A semantically merged file is replaced atomically, and a path
+  that is not a regular file inside the KB (a committed symlink) aborts
+  the rebase instead of being written through.
 - **`scribe drop --rolling-target` no longer needs `--action append`
   (#167).** The agent handshake blocks tell agents to add
   `--rolling-target learnings`, but `drop` rejected it unless `--action

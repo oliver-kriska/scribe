@@ -31,8 +31,11 @@ import (
 // conflict.
 
 // semanticResolve merges one conflicted path during a rebase and stages
-// the result. Returns false when the blobs can't be read or written —
-// the caller aborts the rebase.
+// the result. Returns false when the blobs can't be read or written,
+// when the merger refuses (a nil result for non-empty sides: one side
+// would not parse, and writing the other alone would drop its entries),
+// or when the path is not a regular file inside the repo — the caller
+// aborts the rebase so a human merges it.
 func semanticResolve(repoPath, rel string) bool {
 	merge := semanticMergers[rel]
 	if merge == nil {
@@ -50,7 +53,24 @@ func semanticResolve(repoPath, rel string) bool {
 		theirs = nil
 	}
 	merged := merge(ours, theirs)
-	if err := os.WriteFile(filepath.Join(repoPath, rel), merged, 0o644); err != nil {
+	if merged == nil && (len(ours) > 0 || len(theirs) > 0) {
+		return false
+	}
+	// A teammate can commit the path (or a parent dir) as a symlink;
+	// writing through it would land outside the KB. Refuse anything that
+	// is not a regular file, and replace the file atomically.
+	abs := filepath.Join(repoPath, rel)
+	if fi, err := os.Lstat(abs); err == nil {
+		if !fi.Mode().IsRegular() {
+			return false
+		}
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	if symlinkEscapes(repoPath, abs) {
+		return false
+	}
+	if err := writeFileAtomic(abs, merged, 0o644); err != nil {
 		return false
 	}
 	_, err := runCmdErr(repoPath, "git", "add", "--", rel)
@@ -172,21 +192,42 @@ func mergeSessionsLogContent(ours, theirs []byte) []byte {
 	return append(data, '\n')
 }
 
+// decodeJSONObjectLenient parses one side of a conflict as a JSON
+// object. An empty side is an empty object, and a valid leading object
+// followed by trailing garbage is recovered (the same salvage as
+// loadAbsorbLog). ok is false only when a non-empty side yields no
+// object: the merger must then refuse rather than drop that side.
+func decodeJSONObjectLenient(b []byte) (map[string]json.RawMessage, bool) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return map[string]json.RawMessage{}, true
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		m = nil
+		if json.NewDecoder(bytes.NewReader(b)).Decode(&m) != nil {
+			return nil, false
+		}
+	}
+	if m == nil { // a literal null
+		m = map[string]json.RawMessage{}
+	}
+	return m, true
+}
+
 // mergeTimestampMapContent merges a flat {name: entry} log whose
 // entries are an RFC3339 string or an object with `at`/`extracted`
-// (_contextualized_log.json, _absorb_log.json). Keys union; on a shared
-// key the newer entry wins. Each machine processes its own files, so
-// the sides are mostly disjoint.
+// (_contextualized_log.json, _contextualized_wiki_log.json,
+// _absorb_log.json). Keys union; on a shared key the newer entry wins.
+// Each machine processes its own files, so the sides are mostly
+// disjoint. Returns nil (merge refused) when a non-empty side won't
+// parse.
 func mergeTimestampMapContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) map[string]json.RawMessage {
-		var m map[string]json.RawMessage
-		if len(b) == 0 || json.Unmarshal(b, &m) != nil || m == nil {
-			return map[string]json.RawMessage{}
-		}
-		return m
+	merged, okOurs := decodeJSONObjectLenient(ours)
+	theirMap, okTheirs := decodeJSONObjectLenient(theirs)
+	if !okOurs || !okTheirs {
+		return nil
 	}
-	merged := parse(ours)
-	for name, theirEntry := range parse(theirs) {
+	for name, theirEntry := range theirMap {
 		ourEntry, ok := merged[name]
 		if !ok || sessionEntryNewer(theirEntry, ourEntry) {
 			merged[name] = theirEntry
@@ -203,18 +244,25 @@ func mergeTimestampMapContent(ours, theirs []byte) []byte {
 // append-only {"entries": [...]} list. Entries dedupe on their compacted
 // JSON (the shared base appears on both sides, possibly indented
 // differently) and sort oldest first. Unknown top-level keys survive.
+// Returns nil (merge refused) when a non-empty side, or its entries
+// list, won't parse.
 func mergeOutcomesContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) (map[string]json.RawMessage, []json.RawMessage) {
-		var doc map[string]json.RawMessage
-		if len(b) == 0 || json.Unmarshal(b, &doc) != nil || doc == nil {
-			return map[string]json.RawMessage{}, nil
+	parse := func(b []byte) (map[string]json.RawMessage, []json.RawMessage, bool) {
+		doc, ok := decodeJSONObjectLenient(b)
+		if !ok {
+			return nil, nil, false
 		}
 		var entries []json.RawMessage
-		_ = json.Unmarshal(doc["entries"], &entries)
-		return doc, entries
+		if raw, present := doc["entries"]; present && json.Unmarshal(raw, &entries) != nil {
+			return nil, nil, false
+		}
+		return doc, entries, true
 	}
-	ourDoc, ourEntries := parse(ours)
-	theirDoc, theirEntries := parse(theirs)
+	ourDoc, ourEntries, okOurs := parse(ours)
+	theirDoc, theirEntries, okTheirs := parse(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
 
 	seen := map[string]bool{}
 	entries := []json.RawMessage{}

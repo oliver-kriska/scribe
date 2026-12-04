@@ -39,6 +39,9 @@ type specialFileSpec struct {
 	// and don't need this; scripts/dream-lease.json deliberately stays
 	// out so only commitDreamLease's pathspec commit ever touches it.
 	AutoStage bool
+	// Report marks a derived file rebuilt only by a scheduled lint scan,
+	// not after every pull, so the conflict log says when it comes back.
+	Report bool
 }
 
 // specialKBFiles maps repo-relative paths to their handling spec. This
@@ -51,8 +54,8 @@ var specialKBFiles = map[string]specialFileSpec{
 	// conflict here carries no information either.
 	"wiki/_hot.md": {Class: classDerivedRegenerable},
 	// Weekly lint reports, rewritten wholesale on each scan.
-	"wiki/_duplicates.md":         {Class: classDerivedRegenerable},
-	"wiki/_identity-proposals.md": {Class: classDerivedRegenerable},
+	"wiki/_duplicates.md":         {Class: classDerivedRegenerable, Report: true},
+	"wiki/_identity-proposals.md": {Class: classDerivedRegenerable, Report: true},
 
 	"scripts/extraction-ledger.json": {Class: classSemanticMerge, Merge: mergeLedgerContent, AutoStage: true},
 	"scripts/dream-lease.json":       {Class: classSemanticMerge, Merge: mergeLeaseContent},
@@ -63,9 +66,10 @@ var specialKBFiles = map[string]specialFileSpec{
 	"wiki/_sessions_log.json":       {Class: classSemanticMerge, Merge: mergeSessionsLogContent},
 	"wiki/_codex_sessions_log.json": {Class: classSemanticMerge, Merge: mergeSessionsLogContent},
 	// Per-file processing logs written by every machine's sync.
-	"wiki/_contextualized_log.json":  {Class: classSemanticMerge, Merge: mergeTimestampMapContent},
-	"wiki/_absorb_log.json":          {Class: classSemanticMerge, Merge: mergeTimestampMapContent},
-	"wiki/_extraction_outcomes.json": {Class: classSemanticMerge, Merge: mergeOutcomesContent},
+	"wiki/_contextualized_log.json":      {Class: classSemanticMerge, Merge: mergeTimestampMapContent},
+	"wiki/_contextualized_wiki_log.json": {Class: classSemanticMerge, Merge: mergeTimestampMapContent},
+	"wiki/_absorb_log.json":              {Class: classSemanticMerge, Merge: mergeTimestampMapContent},
+	"wiki/_extraction_outcomes.json":     {Class: classSemanticMerge, Merge: mergeOutcomesContent},
 
 	"scripts/projects.json": {Class: classMachineLocal, AutoStage: true},
 }
@@ -95,6 +99,15 @@ var semanticMergers = func() map[string]func(ours, theirs []byte) []byte {
 	}
 	return out
 }()
+
+// derivedResolutionNote says when a side-picked derived file is rebuilt,
+// for the per-file pull-conflict log line.
+func derivedResolutionNote(path string) string {
+	if specialKBFiles[path].Report {
+		return "report; rebuilt by the next lint run"
+	}
+	return "regenerates after pull"
+}
 
 // autoStagedSpecialFiles is the staging view: registered files gitAddWiki
 // adds explicitly because they live outside (or hidden from) the wikiDirs

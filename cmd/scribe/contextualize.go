@@ -192,7 +192,10 @@ func contextualizeWikiArticles(root string, limit int, model string, dryRun, for
 		if !force {
 			// Marker is the source of truth — see contextualizeRawArticles.
 			if fileHasMarker(path, retrievalContextMarker) {
-				logMap[relKey] = time.Now().UTC().Format(time.RFC3339)
+				// Stamp only first sightings, as for raw articles.
+				if _, logged := logMap[relKey]; !logged {
+					logMap[relKey] = time.Now().UTC().Format(time.RFC3339)
+				}
 				continue
 			}
 		}

@@ -261,3 +261,43 @@ func TestContextualizeRawArticles_MarkerIsSourceOfTruth(t *testing.T) {
 		t.Errorf("a.md log entry = %v, want the original timestamp kept", got)
 	}
 }
+
+// TestContextualizeWikiArticles_KeepsLoggedStamp: like the raw path, a
+// marker-bearing wiki page already in the log keeps its timestamp, so
+// the committed log does not change (and conflict) on every run.
+func TestContextualizeWikiArticles_KeepsLoggedStamp(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "decisions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	enriched := "---\ntitle: A\n---\n\n" + retrievalContextMarker + "\n> **Retrieval context (auto):** prior summary.\n\nAlpha body.\n"
+	for _, name := range []string{"a.md", "new.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(enriched), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logPath := filepath.Join(root, "wiki", "_contextualized_wiki_log.json")
+	if err := os.WriteFile(logPath, []byte(`{"decisions/a.md":"2026-06-01T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stub := &stubLLM{DefaultReply: "unused"}
+	installStubLLM(t, stub)
+
+	if err := contextualizeWikiArticles(root, 0, "gemma3:4b", false, false); err != nil {
+		t.Fatalf("contextualizeWikiArticles: %v", err)
+	}
+	if n := len(stub.Calls()); n != 0 {
+		t.Errorf("LLM called %d times, want 0 (both pages carry the marker)", n)
+	}
+	logMap := loadJSONMap(logPath)
+	if got := logMap["decisions/a.md"]; got != "2026-06-01T00:00:00Z" {
+		t.Errorf("decisions/a.md log entry = %v, want the original timestamp kept", got)
+	}
+	if logMap["decisions/new.md"] == nil {
+		t.Error("unlogged marker-bearing page decisions/new.md was not stamped")
+	}
+}
