@@ -431,6 +431,30 @@ func TestMergeSessionsLogContent(t *testing.T) {
 		}
 	})
 
+	t.Run("remine skip mark survives a tie on either side", func(t *testing.T) {
+		plain := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10}}}`)
+		marked := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		for _, out := range [][]byte{mergeSessionsLogContent(plain, marked), mergeSessionsLogContent(marked, plain)} {
+			if !strings.Contains(string(out), `"remine_skip": "ccrider_no_messages"`) {
+				t.Errorf("mark dropped: %s", out)
+			}
+		}
+	})
+
+	t.Run("remine skip mark for an older watermark is not carried", func(t *testing.T) {
+		newer := []byte(`{"processed":{"x":{"extracted":"2026-02-01T00:00:00Z","through_seq":20}}}`)
+		older := []byte(`{"processed":{"x":{"extracted":"2026-01-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		if out := mergeSessionsLogContent(older, newer); strings.Contains(string(out), "remine_skip") {
+			t.Errorf("stale mark carried onto a newer mine: %s", out)
+		}
+		// Same, when the marked side wins on time but the other has the
+		// higher watermark: withHigherWatermark must drop the old mark.
+		laterMarked := []byte(`{"processed":{"x":{"extracted":"2026-03-01T00:00:00Z","through_seq":10,"remine_skip":"ccrider_no_messages"}}}`)
+		if out := mergeSessionsLogContent(laterMarked, newer); strings.Contains(string(out), "remine_skip") {
+			t.Errorf("mark kept after the watermark was raised: %s", out)
+		}
+	})
+
 	t.Run("output is deterministic", func(t *testing.T) {
 		a := []byte(`{"last_scan":"2026-01-01T00:00:00Z","processed":{"a":{"extracted":"2026-01-01T00:00:00Z"}}}`)
 		b := []byte(`{"last_scan":"2026-02-01T00:00:00Z","processed":{"b":{"extracted":"2026-02-01T00:00:00Z"}}}`)

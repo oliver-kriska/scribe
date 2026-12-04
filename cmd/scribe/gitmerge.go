@@ -159,9 +159,9 @@ func mergeSessionsLogContent(ours, theirs []byte) []byte {
 		case !ok:
 			merged[id] = theirEntry
 		case sessionEntryNewer(theirEntry, ourEntry):
-			merged[id] = withHigherWatermark(theirEntry, ourEntry)
+			merged[id] = withRemineSkip(withHigherWatermark(theirEntry, ourEntry), ourEntry)
 		default:
-			merged[id] = withHigherWatermark(ourEntry, theirEntry)
+			merged[id] = withRemineSkip(withHigherWatermark(ourEntry, theirEntry), theirEntry)
 		}
 	}
 
@@ -424,6 +424,8 @@ func withHigherWatermark(winner, other json.RawMessage) json.RawMessage {
 		copied := maps.Clone(w)
 		copied[sessionsLogThroughSeqKey] = otherSeq
 		delete(copied, sessionsLogPartialKey)
+		// The winner's mark was decided against its older watermark.
+		delete(copied, sessionsLogRemineSkipKey)
 		if entryPartial(otherEntry) {
 			copied[sessionsLogPartialKey] = true
 		}
@@ -433,6 +435,35 @@ func withHigherWatermark(winner, other json.RawMessage) json.RawMessage {
 	default:
 		return winner
 	}
+	data, err := json.Marshal(carried)
+	if err != nil {
+		return winner
+	}
+	return data
+}
+
+// withRemineSkip carries other's remine skip mark onto winner when winner
+// has none and both sit at the same watermark. Setting the mark does not
+// change `extracted`, so on a tie the side without it could win and drop
+// it. A stale mark is harmless (each run re-checks ccrider and clears it);
+// a dropped one costs a repeat report, so the merge keeps it.
+func withRemineSkip(winner, other json.RawMessage) json.RawMessage {
+	var winnerEntry, otherEntry any
+	if json.Unmarshal(winner, &winnerEntry) != nil || json.Unmarshal(other, &otherEntry) != nil {
+		return winner
+	}
+	reason := entryRemineSkip(otherEntry)
+	winnerMap, ok := winnerEntry.(map[string]any)
+	if !ok || reason == "" || entryRemineSkip(winnerEntry) != "" {
+		return winner
+	}
+	winnerSeq, winnerOK := entryThroughSeq(winnerEntry)
+	otherSeq, otherOK := entryThroughSeq(otherEntry)
+	if !winnerOK || !otherOK || winnerSeq != otherSeq {
+		return winner
+	}
+	carried := maps.Clone(winnerMap)
+	carried[sessionsLogRemineSkipKey] = reason
 	data, err := json.Marshal(carried)
 	if err != nil {
 		return winner
