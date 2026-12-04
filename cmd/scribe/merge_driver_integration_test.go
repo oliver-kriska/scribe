@@ -369,17 +369,92 @@ func stoppedRebase(t *testing.T) string {
 // stoppedScribePull is a scribe pull killed mid-rebase: the sentinel of
 // a pull that started at start (by pid), then git pull --rebase stopped
 // on a conflict.
+// The pull is scribePullCommand, exactly what pullRebase runs.
 func stoppedScribePull(t *testing.T, pid int, start time.Time) string {
 	t.Helper()
-	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	return stopScribePullIn(t, setupCloneWithConflict(t, "wiki/_index.md"), pid, start)
+}
+
+func stopScribePullIn(t *testing.T, clone string, pid int, start time.Time) string {
+	t.Helper()
 	writeSentinel(t, clone, pid, start)
-	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "pull", "--rebase") //nolint:noctx // test fixture, expected to conflict
-	cmd.Dir = clone
-	_ = cmd.Run()
+	_ = scribePullCommand(clone).Run()
 	if !rebaseInProgress(clone) {
 		t.Fatal("fixture: expected a stopped rebase")
 	}
 	return clone
+}
+
+// TestScribePullCommand_ReflogNamesScribe: real git writes the reflog
+// entry scribePullInterrupted looks for, whatever GIT_REFLOG_ACTION the
+// caller inherited.
+func TestScribePullCommand_ReflogNamesScribe(t *testing.T) {
+	t.Setenv("GIT_REFLOG_ACTION", "something-else")
+	clone := stoppedScribePull(t, deadPID(t), time.Now())
+	start, ok := lastRebaseStartReflog(clone)
+	if !ok || !strings.HasPrefix(start, "scribe-pull (start): checkout ") {
+		t.Errorf("reflog start entry = %q (available=%v)", start, ok)
+	}
+	if !scribePullInterrupted(clone) {
+		t.Error("scribe does not recognize its own interrupted pull")
+	}
+}
+
+// TestPullRebase_ReflogUnavailable: with no HEAD reflog the rebase owner
+// cannot be confirmed; the error and the doctor row say so.
+func TestPullRebase_ReflogUnavailable(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	gitRun(t, clone, "config", "core.logAllRefUpdates", "false")
+	if err := os.RemoveAll(filepath.Join(clone, ".git", "logs")); err != nil {
+		t.Fatal(err)
+	}
+	stopScribePullIn(t, clone, deadPID(t), time.Now())
+	if _, ok := lastRebaseStartReflog(clone); ok {
+		t.Fatal("fixture: HEAD reflog still written")
+	}
+	if ok, _, err := pullRebase(clone); ok || err == nil || !strings.Contains(err.Error(), "reflog is unavailable") {
+		t.Errorf("pull: ok=%v err=%v", ok, err)
+	}
+	if !rebaseInProgress(clone) {
+		t.Error("rebase was aborted without confirming its owner")
+	}
+	if row, _ := rebaseInProgressCheck(clone); row.Status != statusFail || !strings.Contains(row.Detail, "reflog is unavailable") {
+		t.Errorf("doctor row: %+v", row)
+	}
+}
+
+// TestPullRebase_LockUnavailableStillPulls: a pull lock that cannot be
+// taken for a reason other than another pull (no flock on the
+// filesystem; here a directory in the way) must not stop every pull.
+func TestPullRebase_LockUnavailableStillPulls(t *testing.T) {
+	clone := setupCloneWithConflict(t, "wiki/_index.md")
+	gitRun(t, clone, "reset", "-q", "--hard", "origin/main")
+	if err := os.MkdirAll(filepath.Join(clone, ".git", "scribe-pull.lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := pullRebase(clone); !ok || err != nil {
+		t.Errorf("pull with an unusable lock: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestMergeFile_GitMergeFileFailureExitsTwo: when the text-merge fallback
+// itself fails (exit 255 here: the base is missing), %A holds no markers,
+// so the driver must not exit 1 ("conflict left").
+func TestMergeFile_GitMergeFileFailureExitsTwo(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeKBFile(t, dir, "a", "alice\n")
+	writeKBFile(t, dir, "b", "bob\n")
+	cmd := exec.Command(exe, "merge-file", "--", filepath.Join(dir, "missing"), filepath.Join(dir, "a"), filepath.Join(dir, "b"), "README.md") //nolint:noctx // test runs the CLI
+	cmd.Env = append(os.Environ(), "SCRIBE_TEST_RUN_CLI=1")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v\n%s", err, out)
+	}
 }
 
 func deadPID(t *testing.T) int {

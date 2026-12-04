@@ -41,7 +41,7 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   and manual ones) merge KB files by class instead of stopping: article
   frontmatter key by key (list keys as a three-way union, so a removed link
   stays removed; the later `updated` wins; two different values for `title`,
-  `status`, `verdict` or `index_tier_override` stay a conflict for a
+  `status`, `superseded_by`, `verdict` or `index_tier_override` stay a conflict for a
   person, and for any machine-maintained key the value that sorts first is
   kept and logged) and bodies as a three-way text merge; rolling memory files
   and `log.md` as a three-way union that keeps entries whole and keeps

@@ -805,12 +805,16 @@ func TestMergeArticle_MachineKeysPickHumanKeysConflict(t *testing.T) {
 		t.Errorf("add/add contributor: ok=%v\n%s", ok, got)
 	}
 
-	for _, key := range []string{"status", "title"} {
+	for _, key := range []string{"status", "title", "superseded_by"} {
 		a := strings.Replace(base, "status: draft", "status: active", 1)
 		b := strings.Replace(base, "status: draft", "status: superseded", 1)
-		if key == "title" {
+		switch key {
+		case "title":
 			a = strings.Replace(base, "title: X", "title: X1", 1)
 			b = strings.Replace(base, "title: X", "title: X2", 1)
+		case "superseded_by":
+			a = strings.Replace(base, "status: draft", "superseded_by: \"[[A]]\"", 1)
+			b = strings.Replace(base, "status: draft", "superseded_by: \"[[B]]\"", 1)
 		}
 		if got, _, ok := mergeBothWays(t, "decisions/x.md", base, a, b); ok {
 			t.Errorf("both changed %s: must conflict, got:\n%s", key, got)

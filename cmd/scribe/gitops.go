@@ -165,6 +165,9 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 			_ = os.Remove(sentinel)
 		}
 	case !scribePullInterrupted(repoPath):
+		if !headReflogAvailable(repoPath) {
+			return false, false, errors.New("a rebase is already in progress and " + rebaseOwnerUnknown + "; finish it with git rebase --continue or --abort; not pulling")
+		}
 		return false, false, errors.New("a rebase is already in progress (finish it with git rebase --continue or --abort); not pulling")
 	default:
 		logMsg("git", "an interrupted scribe pull left a rebase in progress; aborting it")
@@ -190,8 +193,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	beforeSHA := gitSHA(repoPath)
 	// commit.gpgsign=false: the rebase re-commits every replayed commit,
 	// and a scheduled job cannot reach a signing agent (2026-11-07).
-	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash") //nolint:noctx // git subprocess, network-bound
-	cmd.Dir = repoPath
+	cmd := scribePullCommand(repoPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
@@ -310,7 +312,28 @@ func scribePullInterrupted(repoPath string) bool {
 	if !ok || began.Before(started.Add(-time.Second)) || began.After(started.Add(scribeRebaseWindow)) {
 		return false
 	}
-	return strings.HasPrefix(lastRebaseStartReflog(repoPath), "pull --rebase (start)")
+	start, _ := lastRebaseStartReflog(repoPath)
+	return strings.HasPrefix(start, scribePullReflogAction+" (start)")
+}
+
+// rebaseOwnerUnknown: a rebase is in progress and the HEAD reflog,
+// which names who started it, is not there (core.logAllRefUpdates off).
+const rebaseOwnerUnknown = "scribe cannot tell whether a killed scribe pull started it: the HEAD reflog is unavailable (core.logAllRefUpdates=false?)"
+
+// scribePullReflogAction names scribe's pull in the reflog: git writes
+// "scribe-pull (start): checkout <sha>" when its rebase begins.
+// Without it git records the whole argv ("pull --rebase --autostash").
+const scribePullReflogAction = "scribe-pull"
+
+// scribePullCommand is the git pull pullRebase runs (tests run the same
+// command to stage an interrupted scribe pull).
+func scribePullCommand(repoPath string) *exec.Cmd {
+	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash") //nolint:noctx // git subprocess, network-bound
+	cmd.Dir = repoPath
+	// The last value of a key wins, so an inherited GIT_REFLOG_ACTION
+	// cannot rename the entry.
+	cmd.Env = append(os.Environ(), "GIT_REFLOG_ACTION="+scribePullReflogAction)
+	return cmd
 }
 
 // processAlive reports whether pid names a running process (EPERM: it
@@ -342,15 +365,22 @@ func rebaseStartTime(repoPath string) (time.Time, bool) {
 }
 
 // lastRebaseStartReflog returns the newest HEAD reflog subject that
-// marks a rebase start ("pull --rebase (start): …", "rebase (start): …").
-func lastRebaseStartReflog(repoPath string) string {
+// marks a rebase start ("scribe-pull (start): …", "rebase (start): …").
+// available is false when HEAD has no reflog at all.
+func lastRebaseStartReflog(repoPath string) (start string, available bool) {
 	out := runCmd(repoPath, "git", "log", "-g", "--format=%gs", "-n", "200", "HEAD")
 	for line := range strings.SplitSeq(out, "\n") {
 		if strings.Contains(line, "(start)") {
-			return line
+			return line, true
 		}
 	}
-	return ""
+	return "", out != ""
+}
+
+// headReflogAvailable reports whether HEAD has a reflog to read.
+func headReflogAvailable(repoPath string) bool {
+	_, ok := lastRebaseStartReflog(repoPath)
+	return ok
 }
 
 // pullLockWait is how long pullRebase waits for another scribe pull in
@@ -371,7 +401,10 @@ func lockScribePull(repoPath string) (func(), error) {
 	for {
 		f, ok, err := acquireLock(p)
 		if err != nil {
-			return nil, fmt.Errorf("pull lock: %w", err)
+			// The lock cannot work here (no flock on this filesystem, a
+			// directory in the way): pull without it rather than never.
+			logMsg("git", "pull lock unavailable (%s); pulling without it", sanitizeLogLine(err.Error()))
+			return func() {}, nil
 		}
 		if ok {
 			return func() { releaseLock(f) }, nil
@@ -465,9 +498,12 @@ func rebaseInProgressCheck(root string) (check, bool) {
 		Fix: "resolve the conflicted files, git add them, then git rebase --continue; or git rebase --abort to return to the branch " +
 			"as it was (--abort also discards any commits made since the rebase started)",
 	}
-	if scribePullInterrupted(root) {
+	switch {
+	case scribePullInterrupted(root):
 		row.Status = statusWarn
 		row.Detail = "a rebase is in progress, left by an interrupted scribe pull: the next sync aborts it and pulls again"
+	case !headReflogAvailable(root):
+		row.Detail = "a rebase is in progress (HEAD is detached) and " + rebaseOwnerUnknown + ", so it is treated as yours: scribe neither pulls nor commits until it ends"
 	}
 	return row, true
 }

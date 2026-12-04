@@ -82,9 +82,19 @@ func (c *MergeFileCmd) Run() error {
 		// (exit 0); otherwise it leaves the usual conflict markers, so the
 		// pull fallback (or a person) sees what git alone would have left.
 		cmd := exec.Command("git", "merge-file", "-L", "current", "-L", "base", "-L", "other", c.Current, c.Base, c.Other) //nolint:noctx // local, bounded subprocess
-		if cmd.Run() == nil {
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
 			fmt.Fprintf(os.Stderr, "%s%s %s merged as text\n", mergeDriverLogPrefix, class, shown)
 			return nil
+		}
+		// git merge-file exits with the number of conflicts (1..127) after
+		// writing them with markers; anything else is a failure that left
+		// %A as it was, which exit 1 would pass off as a conflict.
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() < 1 || exitErr.ExitCode() > 127 {
+			return mergeFileFailure{fmt.Errorf("git merge-file: %w: %s", err, sanitizeLogLine(strings.TrimSpace(stderr.String())))}
 		}
 		fmt.Fprintf(os.Stderr, "%s%s %s unresolved\n", mergeDriverLogPrefix, class, shown)
 		return errMergeUnresolved
@@ -326,9 +336,11 @@ func yamlText(n *yaml.Node) string {
 }
 
 // humanOwnedKeys are frontmatter keys people set by hand (the KB rules:
-// status: superseded, a tool's verdict, a pinned index tier, the title).
+// status: superseded with its superseded_by, a tool's verdict, a pinned index tier, the title).
 // Two different values there are a real disagreement.
-var humanOwnedKeys = map[string]bool{"title": true, "status": true, "verdict": true, "index_tier_override": true}
+var humanOwnedKeys = map[string]bool{
+	"title": true, "status": true, "superseded_by": true, "verdict": true, "index_tier_override": true,
+}
 
 // mergeFrontmatterValue merges one key. nil means the key is dropped.
 //
