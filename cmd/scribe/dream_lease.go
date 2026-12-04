@@ -179,6 +179,10 @@ func commitDreamLease(root string, msg string) {
 	if !hasGit(root) {
 		return
 	}
+	if err := commitBlocked(root); err != nil {
+		logMsg("dream", "lease commit skipped: %v", err)
+		return
+	}
 	if _, err := runCmdErr(root, "git", "add", "--", "scripts/dream-lease.json"); err != nil {
 		logMsg("dream", "lease stage failed: %v", err)
 		return

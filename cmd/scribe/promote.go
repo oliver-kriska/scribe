@@ -130,8 +130,14 @@ func (c *PromoteCmd) Run() error {
 		// dirty in the target (a sync mid-flight, hand edits) into the
 		// promote commit.
 		destRel := relPath(target, destAbs)
-		_, stageErr := runCmdErr(target, "git", "add", "--", destRel)
+		blocked := commitBlocked(target)
+		var stageErr error
+		if blocked == nil {
+			_, stageErr = runCmdErr(target, "git", "add", "--", destRel)
+		}
 		switch {
+		case blocked != nil:
+			fmt.Printf("warning: target commit skipped: %v — commit manually\n", blocked)
 		case stageErr != nil:
 			fmt.Printf("warning: target stage failed: %v — commit manually\n", stageErr)
 		case !commitGate(target, loadConfig(target)):
