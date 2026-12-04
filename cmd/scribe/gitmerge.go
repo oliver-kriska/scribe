@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -29,8 +31,11 @@ import (
 // conflict.
 
 // semanticResolve merges one conflicted path during a rebase and stages
-// the result. Returns false when the blobs can't be read or written —
-// the caller aborts the rebase.
+// the result. Returns false when the blobs can't be read or written,
+// when the merger refuses (a nil result for non-empty sides: one side
+// would not parse, and writing the other alone would drop its entries),
+// or when the path is not a regular file inside the repo — the caller
+// aborts the rebase so a human merges it.
 func semanticResolve(repoPath, rel string) bool {
 	merge := semanticMergers[rel]
 	if merge == nil {
@@ -48,7 +53,24 @@ func semanticResolve(repoPath, rel string) bool {
 		theirs = nil
 	}
 	merged := merge(ours, theirs)
-	if err := os.WriteFile(filepath.Join(repoPath, rel), merged, 0o644); err != nil {
+	if merged == nil && (len(ours) > 0 || len(theirs) > 0) {
+		return false
+	}
+	// A teammate can commit the path (or a parent dir) as a symlink;
+	// writing through it would land outside the KB. Refuse anything that
+	// is not a regular file, and replace the file atomically.
+	abs := filepath.Join(repoPath, rel)
+	if fi, err := os.Lstat(abs); err == nil {
+		if !fi.Mode().IsRegular() {
+			return false
+		}
+	} else if !os.IsNotExist(err) {
+		return false
+	}
+	if symlinkEscapes(repoPath, abs) {
+		return false
+	}
+	if err := writeFileAtomic(abs, merged, 0o644); err != nil {
 		return false
 	}
 	_, err := runCmdErr(repoPath, "git", "add", "--", rel)
@@ -170,6 +192,118 @@ func mergeSessionsLogContent(ours, theirs []byte) []byte {
 	return append(data, '\n')
 }
 
+// decodeJSONObjectLenient parses one side of a conflict as a JSON
+// object. An empty side is an empty object, and a valid leading object
+// followed by trailing garbage is recovered (the same salvage as
+// loadAbsorbLog). ok is false only when a non-empty side yields no
+// object: the merger must then refuse rather than drop that side.
+func decodeJSONObjectLenient(b []byte) (map[string]json.RawMessage, bool) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return map[string]json.RawMessage{}, true
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		m = nil
+		if json.NewDecoder(bytes.NewReader(b)).Decode(&m) != nil {
+			return nil, false
+		}
+	}
+	if m == nil { // a literal null
+		m = map[string]json.RawMessage{}
+	}
+	return m, true
+}
+
+// mergeTimestampMapContent merges a flat {name: entry} log whose
+// entries are an RFC3339 string or an object with `at`/`extracted`
+// (_contextualized_log.json, _contextualized_wiki_log.json,
+// _absorb_log.json). Keys union; on a shared key the newer entry wins.
+// Each machine processes its own files, so the sides are mostly
+// disjoint. Returns nil (merge refused) when a non-empty side won't
+// parse.
+func mergeTimestampMapContent(ours, theirs []byte) []byte {
+	merged, okOurs := decodeJSONObjectLenient(ours)
+	theirMap, okTheirs := decodeJSONObjectLenient(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	for name, theirEntry := range theirMap {
+		ourEntry, ok := merged[name]
+		if !ok || sessionEntryNewer(theirEntry, ourEntry) {
+			merged[name] = theirEntry
+		}
+	}
+	data, err := json.MarshalIndent(merged, "", "  ")
+	if err != nil {
+		return ours
+	}
+	return append(data, '\n')
+}
+
+// mergeOutcomesContent merges wiki/_extraction_outcomes.json, an
+// append-only {"entries": [...]} list. Entries dedupe on their compacted
+// JSON (the shared base appears on both sides, possibly indented
+// differently) and sort oldest first. Unknown top-level keys survive.
+// Returns nil (merge refused) when a non-empty side, or its entries
+// list, won't parse.
+func mergeOutcomesContent(ours, theirs []byte) []byte {
+	parse := func(b []byte) (map[string]json.RawMessage, []json.RawMessage, bool) {
+		doc, ok := decodeJSONObjectLenient(b)
+		if !ok {
+			return nil, nil, false
+		}
+		var entries []json.RawMessage
+		if raw, present := doc["entries"]; present && json.Unmarshal(raw, &entries) != nil {
+			return nil, nil, false
+		}
+		return doc, entries, true
+	}
+	ourDoc, ourEntries, okOurs := parse(ours)
+	theirDoc, theirEntries, okTheirs := parse(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+
+	seen := map[string]bool{}
+	entries := []json.RawMessage{}
+	for _, entry := range append(ourEntries, theirEntries...) {
+		var compacted bytes.Buffer
+		if json.Compact(&compacted, entry) != nil {
+			continue
+		}
+		if !seen[compacted.String()] {
+			seen[compacted.String()] = true
+			entries = append(entries, compacted.Bytes())
+		}
+	}
+	entryTime := func(raw json.RawMessage) string {
+		var e struct {
+			Timestamp string `json:"timestamp"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return e.Timestamp
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entryTime(entries[i]) < entryTime(entries[j]) })
+
+	out := map[string]json.RawMessage{}
+	for k, v := range theirDoc {
+		out[k] = v
+	}
+	for k, v := range ourDoc {
+		out[k] = v
+	}
+	entriesData, err := json.Marshal(entries)
+	if err != nil {
+		return ours
+	}
+	out["entries"] = entriesData
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return ours
+	}
+	return append(data, '\n')
+}
+
 // sessionEntryNewer reports whether processed entry a is newer than b.
 // Handles both shapes: a bare RFC3339 string, or an object carrying an
 // "extracted" timestamp. Unparseable entries never win, so `ours` stands.
@@ -196,9 +330,14 @@ func sessionEntryTime(raw json.RawMessage) (time.Time, bool) {
 	}
 	var obj struct {
 		Extracted string `json:"extracted"`
+		At        string `json:"at"` // absorb-log entries
 	}
-	if json.Unmarshal(raw, &obj) == nil && obj.Extracted != "" {
-		t, err := time.Parse(time.RFC3339, obj.Extracted)
+	if json.Unmarshal(raw, &obj) == nil && obj.Extracted+obj.At != "" {
+		stamp := obj.Extracted
+		if stamp == "" {
+			stamp = obj.At
+		}
+		t, err := time.Parse(time.RFC3339, stamp)
 		return t, err == nil
 	}
 	return time.Time{}, false
