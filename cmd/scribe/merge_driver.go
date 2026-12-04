@@ -851,19 +851,30 @@ func mergeDriverCheck(root string, team bool) (check, bool) {
 	switch {
 	case readErr != nil && !errors.Is(readErr, fs.ErrNotExist):
 		row.Status, row.Detail = statusWarn, "cannot read .gitattributes: "+sanitizeLogLine(readErr.Error())
-		row.Fix = "replace .gitattributes with a regular file, then run `scribe init`"
+		row.Fix = "replace .gitattributes with a regular file; " + gitattributesFix(team)
 	case len(missing) > 0:
 		row.Status, row.Detail = statusWarn, fmt.Sprintf(".gitattributes lacks %d merge=scribe line(s) (e.g. %q): content conflicts stop the pull", len(missing), missing[0])
-		row.Fix = "run `scribe init`, then commit and push .gitattributes"
+		row.Fix = gitattributesFix(team)
 	case runCmd(root, "git", "--no-optional-locks", "status", "--porcelain", "--", ".gitattributes") != "":
 		row.Status, row.Detail = statusWarn, ".gitattributes has merge=scribe lines that are not committed: other members do not get them"
 		row.Fix = "commit and push .gitattributes"
 	case driver == "":
 		row.Status, row.Detail = statusWarn, "merge.scribe.driver is not set: git uses its built-in merge"
-		row.Fix = "run `scribe init` (sync also sets it before each pull)"
+		row.Fix = "run `scribe sync`: it sets the driver in .git/config before each pull"
 	case driver != mergeDriverCommand():
 		row.Status, row.Detail = statusWarn, fmt.Sprintf("merge.scribe.driver is %q, expected %q", driver, mergeDriverCommand())
-		row.Fix = "run `scribe init` (sync also sets it before each pull)"
+		row.Fix = "run `scribe sync`: it sets the driver in .git/config before each pull"
 	}
 	return row, true
+}
+
+// gitattributesFix says how a KB gets the missing merge=scribe lines. A
+// team KB's sync adds and commits them; another KB that names the driver
+// adds them by hand. Neither needs scribe init, which also rewrites the
+// global agent handshake files.
+func gitattributesFix(team bool) string {
+	if team {
+		return "run `scribe sync`: a team KB's sync adds the missing lines and commits them"
+	}
+	return "add these lines to .gitattributes, then commit and push it: " + strings.Join(gitattributesLines(), "; ")
 }

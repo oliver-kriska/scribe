@@ -113,6 +113,14 @@ func (s *SyncCmd) Run() error {
 	// SCRIBE_NO_CONFIG_BACKFILL is set. Only a real sync run rewrites
 	// config — never --dry-run, and never a read-only command
 	// (loadConfig is pure as of 0.2.21).
+	// A rebase or merge the user is in the middle of, unmerged paths or a
+	// detached HEAD: every phase below writes tracked KB files (digest,
+	// hot.md, index, articles), and a dirty tree makes the user's
+	// git rebase --continue fail. A rebase an interrupted scribe pull left
+	// is the exception: pullPhase aborts it.
+	if !s.DryRun && s.pausedByGitState(root, true) {
+		return nil
+	}
 	if !s.DryRun {
 		maybeBackfillAbsorbBlock(root)
 		// TOFU for the team-KB config trust layer — deliberately BEFORE
@@ -125,6 +133,14 @@ func (s *SyncCmd) Run() error {
 	logMsg("sync", "starting")
 
 	pulledRemote, pulledReindexed := s.pullPhase(root, cfg)
+	// Checked again after the pull: an autostash it could not re-apply
+	// leaves unmerged paths behind.
+	if !s.DryRun && s.pausedByGitState(root, false) {
+		return nil
+	}
+	if !s.DryRun && cfg.Team {
+		ensureTeamGitattributes(root)
+	}
 
 	var counters syncCounters
 
@@ -213,6 +229,49 @@ func (s *SyncCmd) Run() error {
 	logMsg("sync", "done (discovered: %d, extracted: %d, sessions: %d, absorbed: %d)",
 		counters.discovered, counters.extracted, counters.sessionsScanned, counters.absorbed)
 	return nil
+}
+
+// pausedByGitState reports (and logs, once) that the repository is in a
+// state the user has to finish first, in which case sync runs none of
+// its phases. beforePull lets a rebase an interrupted scribe pull left
+// through: the pull aborts it. The run still records itself, degraded,
+// so doctor shows why nothing happened.
+func (s *SyncCmd) pausedByGitState(root string, beforePull bool) bool {
+	if !hasGit(root) {
+		return false
+	}
+	if beforePull && rebaseInProgress(root) && scribePullInterrupted(root) {
+		return false
+	}
+	reason := gitStateBlock(root)
+	if reason == "" {
+		return false
+	}
+	logPhaseDegraded("sync", "git state", "sync paused: %s; nothing that writes KB files runs until it is finished (see scribe doctor)", reason)
+	return true
+}
+
+// ensureTeamGitattributes adds the merge=scribe lines a team KB's
+// .gitattributes lacks, so a KB made before the merge driver existed is
+// covered without scribe init (which also rewrites global handshake
+// files). A clean .gitattributes is staged, so this run's commit carries
+// it; one with the user's own uncommitted edits is left for them.
+func ensureTeamGitattributes(root string) {
+	wasClean := runCmd(root, "git", "--no-optional-locks", "status", "--porcelain", "--", ".gitattributes") == ""
+	wrote, err := ensureGitattributes(root)
+	switch {
+	case err != nil:
+		logMsg("sync", "could not add the merge=scribe lines to .gitattributes: %s", sanitizeLogLine(err.Error()))
+	case !wrote:
+	case wasClean:
+		if _, aErr := runCmdErr(root, "git", "add", "--", ".gitattributes"); aErr != nil {
+			logMsg("sync", "added merge=scribe lines to .gitattributes but could not stage it; commit and push it by hand")
+			return
+		}
+		logMsg("sync", "added merge=scribe lines to .gitattributes (team merge driver); staged for this run's commit")
+	default:
+		logMsg("sync", "added merge=scribe lines to .gitattributes, which has other uncommitted edits; commit and push it by hand")
+	}
 }
 
 // pushPendingAndCatchUp retries the push of older commits. A rejected

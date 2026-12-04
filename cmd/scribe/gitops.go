@@ -541,6 +541,24 @@ func commitBlocked(root string) error {
 	return nil
 }
 
+// gitStateBlock names the state of the repository that the user has to
+// finish before scribe writes tracked files: a rebase or merge in
+// progress, a detached HEAD, unmerged paths. Empty when there is none.
+func gitStateBlock(root string) string {
+	switch {
+	case rebaseInProgress(root):
+		return "a rebase is in progress (finish it with git rebase --continue or --abort)"
+	case runCmd(root, "git", "rev-parse", "-q", "--verify", "MERGE_HEAD") != "":
+		return "a merge is in progress (finish it with git commit or git merge --abort)"
+	case runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "":
+		return "HEAD is not on a branch (git switch to one)"
+	}
+	if files := conflictedFiles(root); len(files) > 0 {
+		return fmt.Sprintf("unmerged paths need a person (%s)", sanitizeLogLine(strings.Join(files, ", ")))
+	}
+	return ""
+}
+
 // stagingBlockedByConflicts reports (and logs) unmerged paths, before
 // which nothing is staged: `git add` would mark them resolved, and a file
 // whose markers sit in a code fence or a scribe:allow line, or a
