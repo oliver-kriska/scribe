@@ -725,3 +725,33 @@ func TestSessionsRequeueCmd(t *testing.T) {
 		t.Errorf("already-queued appears %d times, want 1", n)
 	}
 }
+
+// TestSessionsStatsCmd_SanitizesTeammateFields: _sessions_log.json is
+// pushed by teammates, so every value stats prints from it (last_scan,
+// extract times, project names, remine_skip reasons) is stripped of
+// terminal escapes in the table output.
+func TestSessionsStatsCmd_SanitizesTeammateFields(t *testing.T) {
+	root := sessionsTestKB(t, "")
+	writeKBFile(t, root, "wiki/_sessions_log.json", `{
+  "last_scan": "2026-06-03\u001b[2J\u000dforged",
+  "processed": {
+    "a": {"extracted": "2026-06-01T10:00:00Z\u001b]0;x\u0007", "project": "alpha\u001b[31m", "through_seq": 10},
+    "b": {"extracted": "2026-06-01T10:00:00Z", "through_seq": 10, "remine_skip": "evil\u001b[2Jreason"}
+  }
+}`)
+	var err error
+	out := captureLintStdout(t, func() {
+		err = (&SessionsStatsCmd{IDs: true}).Run()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(out, "\x1b\r\x07") {
+		t.Fatalf("stats printed a control character from the sessions log:\n%q", out)
+	}
+	for _, want := range []string{"forged", "alpha", "reason"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lost %q:\n%s", want, out)
+		}
+	}
+}

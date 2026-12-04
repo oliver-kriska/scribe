@@ -1363,7 +1363,9 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		}
 	}
 
-	out = append(out, checkTeamVersions(root)...)
+	if teamKB(root, cfg) {
+		out = append(out, checkTeamVersions(root)...)
+	}
 	return out
 }
 
@@ -1780,12 +1782,15 @@ func fixHintForError(command, msg string) string {
 // 200 chars and break the aligned text layout in printChecksText.
 func truncateError(msg string) string {
 	msg = strings.ReplaceAll(msg, "\n", " ")
-	const limit = 140
-	if len(msg) > limit {
-		return msg[:limit] + "…"
-	}
 	if msg == "" {
 		return "(no message)"
+	}
+	// Cut from the middle: the head names the failing step and the tail
+	// usually says what to do ("… needs manual resolution").
+	const head, tail = 60, 75
+	r := []rune(msg)
+	if len(r) > head+tail+1 {
+		return string(r[:head]) + " … " + string(r[len(r)-tail:])
 	}
 	return msg
 }

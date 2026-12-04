@@ -625,6 +625,7 @@ func rebaseInProgressCheck(root string) (check, bool) {
 	case scribePullInterrupted(root):
 		row.Status = statusWarn
 		row.Detail = "a rebase is in progress, left by an interrupted scribe pull: the next sync aborts it and pulls again"
+		row.Fix = "nothing to do: the next sync aborts it (or git rebase --abort now)"
 	case !headReflogAvailable(root):
 		row.Detail = "a rebase is in progress (HEAD is detached) and " + rebaseOwnerUnknown + ", so it is treated as yours: scribe neither pulls nor commits until it ends"
 	}

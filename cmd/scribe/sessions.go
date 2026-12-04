@@ -167,24 +167,26 @@ func (c *SessionsStatsCmd) Run() error {
 	fmt.Printf("  total     : %d\n", total)
 	fmt.Printf("  extracted : %d\n", extracted)
 	fmt.Printf("  skipped   : %d\n", skipped)
-	fmt.Printf("  last scan : %s\n", lastScan)
+	// Everything below comes from _sessions_log.json, which a teammate
+	// can push: sanitized so it cannot carry terminal escapes.
+	fmt.Printf("  last scan : %s\n", sanitizeLogLine(lastScan))
 	if firstExtract != "" {
-		fmt.Printf("  first     : %s\n", firstExtract)
-		fmt.Printf("  last      : %s\n", lastExtract)
+		fmt.Printf("  first     : %s\n", sanitizeLogLine(firstExtract))
+		fmt.Printf("  last      : %s\n", sanitizeLogLine(lastExtract))
 	}
 
 	if len(byProject) > 0 {
 		fmt.Println("\nBy project:")
 		keys := sortedCountKeys(byProject)
 		for _, k := range keys {
-			fmt.Printf("  %-30s %4d\n", k, byProject[k])
+			fmt.Printf("  %-30s %4d\n", sanitizeLogLine(k), byProject[k])
 		}
 	}
 
 	if len(remineSkips) > 0 {
 		fmt.Println("\nNot re-mineable (remine_skip):")
 		for _, k := range sortedCountKeys(remineSkips) {
-			fmt.Printf("  %-30s %4d\n", k, remineSkips[k])
+			fmt.Printf("  %-30s %4d\n", sanitizeLogLine(k), remineSkips[k])
 			if !c.IDs {
 				continue
 			}
@@ -211,7 +213,7 @@ func (c *SessionsStatsCmd) Run() error {
 			dates = dates[:14]
 		}
 		for _, d := range dates {
-			fmt.Printf("  %s  %4d\n", d, byDate[d])
+			fmt.Printf("  %s  %4d\n", sanitizeLogLine(d), byDate[d])
 		}
 	}
 	return nil
