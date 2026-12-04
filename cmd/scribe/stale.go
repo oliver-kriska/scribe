@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -287,14 +288,19 @@ func probeStaleURLs(entries []StalenessEntry, maxProbes int, timeout time.Durati
 	if timeout == 0 {
 		timeout = 5 * time.Second
 	}
-	client := &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
+	// source_url comes from article frontmatter, which a teammate can
+	// push in a team KB: probe through the public-only client so a URL
+	// (or a redirect) cannot point the probe at a local service.
+	client := newPublicHTTPClient(timeout)
+	// A long redirect chain still counts as alive (3xx), as before.
+	checkHop := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkHop(req, via); errors.Is(err, errTooManyRedirects) {
+			return http.ErrUseLastResponse
+		} else if err != nil {
+			return err
+		}
+		return nil
 	}
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup

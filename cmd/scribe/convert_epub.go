@@ -24,12 +24,22 @@ import (
 // We emit chapters in spine order separated by a horizontal rule so
 // the absorb prompt can detect chapter boundaries. Skip: TOC nav,
 // images (Phase 2 sidecar), fonts/CSS, third-party reader metadata.
+// maxEPUBEntries and maxEPUBInflatedBytes bound one book: the zip's
+// entry count, and the summed uncompressed size of the chapters read.
+const (
+	maxEPUBEntries       = 10000
+	maxEPUBInflatedBytes = 512 << 20
+)
+
 func convertEPUBTier0(data []byte) (string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return "", fmt.Errorf("open epub: %w", err)
 	}
 
+	if len(zr.File) > maxEPUBEntries {
+		return "", fmt.Errorf("epub has %d entries, over the %d limit", len(zr.File), maxEPUBEntries)
+	}
 	files := map[string]*zip.File{}
 	for _, f := range zr.File {
 		files[f.Name] = f
@@ -55,6 +65,7 @@ func convertEPUBTier0(data []byte) (string, error) {
 
 	opfDir := path.Dir(opfPath)
 	var sb strings.Builder
+	var inflated uint64
 	seen := make(map[string]bool, len(spine))
 	for i, idref := range spine {
 		href, ok := manifest[idref]
@@ -71,6 +82,13 @@ func convertEPUBTier0(data []byte) (string, error) {
 		f, ok := files[fullPath]
 		if !ok {
 			continue
+		}
+		// Each chapter is capped by readZipEntry; this caps their sum, so
+		// a spine of many large chapters that convert to nothing cannot
+		// make one book decompress gigabytes.
+		inflated += f.UncompressedSize64
+		if inflated > maxEPUBInflatedBytes {
+			return "", fmt.Errorf("epub chapters exceed the %d MiB decompressed limit", maxEPUBInflatedBytes>>20)
 		}
 		md, err := chapterToMarkdown(f)
 		if err != nil {
