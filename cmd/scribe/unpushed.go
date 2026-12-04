@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -24,6 +25,11 @@ type unpushed struct {
 	Count  int
 	Oldest time.Time // author date of the oldest unpushed commit
 	Now    time.Time
+	// Problem is set when the work cannot be measured although there is a
+	// remote to push to: no upstream, a missing upstream ref, or a failed
+	// git log. Count is meaningless then; Fix says what to do.
+	Problem string
+	Fix     string
 }
 
 func (u unpushed) stuck() bool {
@@ -35,10 +41,12 @@ func (u unpushed) String() string {
 }
 
 // unpushedWork reads branch..upstream for the branch HEAD is on. ok is
-// false when that branch has no upstream (a solo KB, a detached HEAD, or
-// not a git repo): there is nothing to push to. Mid-rebase HEAD is
-// detached, so the branch comes from the rebase state — that is exactly
-// when a machine is stuck.
+// false when there is nothing to push to: no remote (a solo KB), a
+// detached HEAD, or not a git repo. A branch with a remote but no upstream,
+// or an upstream whose ref is gone, is ok with Problem set: every bare
+// `git push` fails there, so it must not read as "nothing waiting".
+// Mid-rebase HEAD is detached, so the branch comes from the rebase state —
+// that is exactly when a machine is stuck.
 // Author date, not committer date: a rebase rewrites the committer date on
 // every retry, which would keep a stuck commit looking young forever.
 func unpushedWork(root string, now time.Time) (unpushed, bool) {
@@ -46,13 +54,40 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 	if branch == "" {
 		return unpushed{}, false
 	}
+	res := unpushed{Now: now}
+	short := strings.TrimPrefix(branch, "refs/heads/")
 	upstream := runCmd(root, "git", "for-each-ref", "--format=%(upstream)", branch)
 	if upstream == "" {
-		return unpushed{}, false
+		if gitRemoteURL(root) == "" {
+			return unpushed{}, false
+		}
+		res.Problem = "branch " + short + " has no upstream, so sync's push has nowhere to go"
+		res.Fix = "git push -u origin " + short
+		return res, true
 	}
-	res := unpushed{Now: now}
-	for _, field := range strings.Fields(runCmd(root, "git", "log", "--format=%at", upstream+".."+branch)) {
-		secs, err := strconv.ParseInt(field, 10, 64)
+	upShort := strings.TrimPrefix(upstream, "refs/remotes/")
+	// A configured upstream whose ref is gone (pruned, renamed, or never
+	// fetched) makes git log fail; read as zero, that was a false [ok].
+	if runCmd(root, "git", "rev-parse", "--verify", "-q", upstream+"^{commit}") == "" {
+		res.Problem = "upstream " + upShort + " of " + short + " does not exist (pruned, renamed, or not fetched yet)"
+		res.Fix = "git fetch; if it is still missing, `git branch --set-upstream-to=<remote>/<branch>` or `git push -u origin " + short + "`"
+		return res, true
+	}
+	// --no-show-signature: log.showSignature=true would otherwise put gpg
+	// output ("Signature made Fri 04 Dec 2026 ...") among the timestamps.
+	// Stdout only, and an error is not zero commits.
+	out, err := runCmdRaw(root, "git", "log", "--no-show-signature", "--format=%at", upstream+".."+branch)
+	if err != nil {
+		res.Problem = "cannot read commits ahead of " + upShort + ": " + sanitizeLogLine(truncateBytes(gitErrText(err), 200))
+		res.Fix = "run `git log " + upShort + ".." + short + "` in the KB to see the error"
+		return res, true
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.Trim(line, "0123456789") != "" {
+			continue
+		}
+		secs, err := strconv.ParseInt(line, 10, 64)
 		if err != nil {
 			continue
 		}
@@ -63,6 +98,18 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 		res.Count++
 	}
 	return res, true
+}
+
+// gitErrText is the first line of git's stderr for a failed command, or
+// the error itself when git printed nothing.
+func gitErrText(err error) string {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if msg := firstLine(string(ee.Stderr)); msg != "" {
+			return msg
+		}
+	}
+	return err.Error()
 }
 
 // currentBranchRef is HEAD's branch (refs/heads/...), or the branch being
@@ -96,6 +143,9 @@ func checkUnpushedWork(root string, now time.Time) []check {
 	if !ok {
 		return nil
 	}
+	if u.Problem != "" {
+		return []check{{Section: "state", Name: "unpushed-work", Status: statusWarn, Detail: u.Problem, Fix: u.Fix}}
+	}
 	row := check{Section: "state", Name: "unpushed-work", Status: statusOK, Detail: "nothing older than " + shortDuration(unpushedStuckAfter) + " waits to be pushed"}
 	if u.Count > 0 {
 		row.Detail = u.String()
@@ -114,15 +164,56 @@ func checkUnpushedWork(root string, now time.Time) []check {
 	return []check{row}
 }
 
-// syncRanSince reports whether any sync run (plain or --sessions; both pull
-// and push) finished after t. Unreadable run records count as "ran", so a
-// broken runs dir cannot hide a stuck machine.
+// syncNoPushFlags select sync modes that end before the push: --dry-run
+// writes nothing, and --reindex, --discover and --changed return early.
+var syncNoPushFlags = []string{"--dry-run", "--reindex", "--discover", "--changed"}
+
+// syncRanSince reports whether a sync run that tries to push (plain or
+// --sessions, not one of syncNoPushFlags) finished after t. Unreadable run
+// records count as "ran", so a broken runs dir cannot hide a stuck machine.
 func syncRanSince(root string, t time.Time) bool {
-	records, err := loadRunRecords(root)
-	if err != nil {
-		return true
+	ran := false
+	err := forEachRunRecord(root, func(r runRecord, ts time.Time) {
+		if r.Command == "sync" && ts.After(t) && !hasAnyFlag(r.Args, syncNoPushFlags) {
+			ran = true
+		}
+	})
+	return ran || err != nil
+}
+
+// hasAnyFlag reports whether args hold one of flags, bare or as --flag=value.
+func hasAnyFlag(args, flags []string) bool {
+	for _, a := range args {
+		for _, f := range flags {
+			if a == f || strings.HasPrefix(a, f+"=") {
+				return true
+			}
+		}
 	}
-	return records["sync"].After(t) || records["sync --sessions"].After(t)
+	return false
+}
+
+// pushPendingWork pushes commits an earlier run left behind. Sync pushes
+// right after it commits, so a commit made offline was never retried, and
+// the alert fired although the next sync could have pushed it. Skipped
+// when there is no remote, HEAD is not on a branch, or a rebase is in
+// progress (a person may be resolving it). gitPush handles a remote that
+// moved on with one pull --rebase. A failure only logs: the unpushed-work
+// alert is the channel for work that stays stuck.
+func pushPendingWork(root string) {
+	if gitRemoteURL(root) == "" || rebaseInProgress(root) || runCmd(root, "git", "symbolic-ref", "-q", "HEAD") == "" {
+		return
+	}
+	u, ok := unpushedWork(root, time.Now())
+	if !ok || u.Problem != "" || u.Count == 0 {
+		return
+	}
+	logMsg("sync", "pushing %d commit(s) an earlier run left unpushed", u.Count)
+	if err := gitPush(root); err != nil {
+		logMsg("sync", "push of earlier commits failed (offline?): %s", sanitizeLogLine(truncateBytes(err.Error(), 200)))
+		return
+	}
+	logMsg("sync", "pushed")
 }
 
 // reportUnpushedWork writes one sync-log line per run and, when the work is
@@ -130,6 +221,10 @@ func syncRanSince(root string, t time.Time) bool {
 func reportUnpushedWork(root string, now time.Time) {
 	u, ok := unpushedWork(root, now)
 	if !ok {
+		return
+	}
+	if u.Problem != "" {
+		logMsg("sync", "unpushed: %s", u.Problem)
 		return
 	}
 	if !u.stuck() {
