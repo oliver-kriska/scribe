@@ -85,7 +85,7 @@ func semanticResolve(repoPath, rel string) error {
 		return fmt.Errorf("writing the merged file failed: %w", err)
 	}
 	if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel); err != nil {
-		msg := firstLine(out)
+		msg := redactGitOutput(firstLine(out))
 		if msg == "" {
 			msg = err.Error()
 		}

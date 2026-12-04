@@ -94,7 +94,7 @@ func (c *MergeFileCmd) Run() error {
 		// %A as it was, which exit 1 would pass off as a conflict.
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() < 1 || exitErr.ExitCode() > 127 {
-			return mergeFileFailure{fmt.Errorf("git merge-file: %w: %s", err, sanitizeLogLine(strings.TrimSpace(stderr.String())))}
+			return mergeFileFailure{fmt.Errorf("git merge-file: %w: %s", err, redactGitOutput(stderr.String()))}
 		}
 		fmt.Fprintf(os.Stderr, "%s%s %s unresolved\n", mergeDriverLogPrefix, class, shown)
 		return errMergeUnresolved
@@ -749,10 +749,10 @@ func ensureMergeDriver(root string) error {
 		return nil
 	}
 	if out, err := runCmdErr(root, "git", "config", "merge.scribe.name", "scribe KB merge driver"); err != nil {
-		return fmt.Errorf("git config merge.scribe.name: %s", out)
+		return fmt.Errorf("git config merge.scribe.name: %s", redactGitOutput(out))
 	}
 	if out, err := runCmdErr(root, "git", "config", "merge.scribe.driver", want); err != nil {
-		return fmt.Errorf("git config merge.scribe.driver: %s", out)
+		return fmt.Errorf("git config merge.scribe.driver: %s", redactGitOutput(out))
 	}
 	return nil
 }

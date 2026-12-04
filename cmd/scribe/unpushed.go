@@ -248,9 +248,9 @@ func pushPendingWork(root string) {
 	if !ok || u.Problem != "" || u.Count == 0 {
 		return
 	}
-	logMsg("sync", "pushing %d commit(s) an earlier run left unpushed", u.Count)
+	logMsg("sync", "pushing %d unpushed commit(s)", u.Count)
 	if err := gitPush(root); err != nil {
-		logMsg("sync", "push of earlier commits failed (offline?): %s", sanitizeLogLine(truncateBytes(err.Error(), 200)))
+		logMsg("sync", "push of unpushed commits failed: %s", sanitizeLogLine(truncateBytes(err.Error(), 300)))
 		return
 	}
 	logMsg("sync", "pushed")

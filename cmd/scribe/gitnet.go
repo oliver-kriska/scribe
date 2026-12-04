@@ -54,9 +54,16 @@ func gitNetworkTimeout() time.Duration {
 	return defaultGitNetworkTimeout
 }
 
+// gitStoppedError is a network git command scribe stopped: its timeout
+// fired or a signal arrived. Callers tell it apart from a git failure
+// (auth, conflict) with errors.As, to word what happens next.
+type gitStoppedError struct{ msg string }
+
+func (e *gitStoppedError) Error() string { return e.msg }
+
 // gitTimeoutError names the timeout and how to raise it.
 func gitTimeoutError(what string, timeout time.Duration) error {
-	return fmt.Errorf("%s timed out after %s (raise the limit with SCRIBE_GIT_TIMEOUT, e.g. SCRIBE_GIT_TIMEOUT=15m)", what, timeout)
+	return &gitStoppedError{fmt.Sprintf("%s timed out after %s (raise the limit with SCRIBE_GIT_TIMEOUT, e.g. SCRIBE_GIT_TIMEOUT=15m)", what, timeout)}
 }
 
 // gitWaitDelay is how long a finished or killed git's output may stay
@@ -137,7 +144,7 @@ func (g *gitNet) killed() bool {
 // killedErr says why the command was stopped.
 func (g *gitNet) killedErr(what string) error {
 	if s := g.signal(); s != nil {
-		return fmt.Errorf("%s stopped by signal %s", what, s)
+		return &gitStoppedError{fmt.Sprintf("%s stopped by signal %s", what, s)}
 	}
 	return gitTimeoutError(what, g.timeout)
 }

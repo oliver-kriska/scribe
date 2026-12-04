@@ -180,7 +180,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	default:
 		logMsg("git", "an interrupted scribe pull left a rebase in progress; aborting it")
 		if out, aErr := runCmdErr(repoPath, "git", "rebase", "--abort"); aErr != nil {
-			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", sanitizeLogLine(out))
+			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", redactGitOutput(out))
 		}
 	}
 	// The sentinel stays when scribe dies mid-pull: interactively, a
@@ -254,7 +254,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 		return true, beforeSHA != "" && afterSHA != "" && beforeSHA != afterSHA, nil
 	}
 	if runErr != nil && !resolved {
-		msg := redactSubprocessOutput(firstLine(gitMessage))
+		msg := redactGitOutput(meaningfulGitLine(gitMessage))
 		if msg == "" {
 			msg = runErr.Error()
 		}
@@ -289,7 +289,7 @@ func dropResolvedAutostash(repoPath, stashBefore string) {
 		return
 	}
 	if out, err := runCmdErr(repoPath, "git", "stash", "drop", "-q", "stash@{0}"); err != nil {
-		logMsg("git", "could not drop the resolved autostash entry: %s", sanitizeLogLine(out))
+		logMsg("git", "could not drop the resolved autostash entry: %s", redactGitOutput(out))
 	}
 }
 
@@ -376,7 +376,7 @@ func scribePullCommand(net *gitNet, repoPath string) *exec.Cmd {
 // for tests of the fallback when the abort fails.
 var abortTimedOutRebase = func(repoPath string) error {
 	if out, err := runCmdErr(repoPath, "git", "rebase", "--abort"); err != nil {
-		return errors.New(sanitizeLogLine(firstLine(out)))
+		return errors.New(redactGitOutput(firstLine(out)))
 	}
 	return nil
 }
@@ -700,7 +700,7 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 		out, err := runCmdErr(repoPath, "git", "rebase", "--abort")
 		if err != nil || rebaseInProgress(repoPath) {
 			logResolutionNotes(notes, false)
-			return "rebase --abort failed: " + sanitizeLogLine(firstLine(out)) + "; finish it with git rebase --continue or --abort"
+			return "rebase --abort failed: " + redactGitOutput(firstLine(out)) + "; finish it with git rebase --continue or --abort"
 		}
 		logResolutionNotes(notes, true)
 		return ""
@@ -934,7 +934,7 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) (string, err
 			side = "--ours"
 		}
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", side, "--", rel); err != nil {
-			return "", fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("keeping the modified side of %s failed: %s", sanitizeLogLine(rel), redactGitOutput(out))
 		}
 		note = fmt.Sprintf("delete/modify conflict on %s: kept the modified side", sanitizeLogLine(rel))
 	case resolveMerge:
@@ -946,21 +946,68 @@ func resolveConflictedFile(repoPath, rel string, rule conflictRule) (string, err
 		// --cached: the file is ignored, so it stays on disk untracked
 		// instead of vanishing until its producer rewrites it.
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "rm", "--cached", "-q", "--", rel); err != nil {
-			return "", fmt.Errorf("untracking %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("untracking %s during auto-resolve failed: %s", sanitizeLogLine(rel), redactGitOutput(out))
 		}
 		return fmt.Sprintf("delete/modify conflict on %s: kept the delete (ignored by .gitignore; the local copy stays untracked)", sanitizeLogLine(rel)), nil
 	case resolveEitherSide:
 		// Either side works — the file regenerates right after the pull.
 		// --theirs picks the local-commit version during a rebase.
 		if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "checkout", "--theirs", "--", rel); err != nil {
-			return "", fmt.Errorf("checking out %s failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+			return "", fmt.Errorf("checking out %s failed: %s", sanitizeLogLine(rel), redactGitOutput(out))
 		}
 		note = fmt.Sprintf("pull conflict in %s: kept local side (%s)", sanitizeLogLine(rel), derivedResolutionNote(rel))
 	}
 	if out, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel); err != nil {
-		return "", fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), sanitizeLogLine(out))
+		return "", fmt.Errorf("staging %s during auto-resolve failed: %s", sanitizeLogLine(rel), redactGitOutput(out))
 	}
 	return note, nil
+}
+
+// redactGitOutput makes captured git output safe for a log line, an
+// error or a run record: credentials are masked first (userinfo in a
+// remote URL, with or without a password, query-string tokens, known
+// token shapes; see redactSubprocessOutput), then control characters are
+// flattened and the text capped, so it stays one line. Redacting before
+// the cap keeps a cut from splitting a token past recognition.
+func redactGitOutput(s string) string {
+	return sanitizeLogLine(redactSubprocessOutput(s))
+}
+
+// gitNoiseRE matches git output lines that carry no reason: fetch and
+// push headers and ref updates, progress, rebase steps and autostash
+// notes. meaningfulGitLine skips them.
+var gitNoiseRE = regexp.MustCompile(`^(From |To |\* branch|\* \[new |\[new |Rebasing \(|Successfully rebased|Created autostash|Applied autostash|Auto-merging |Updating [0-9a-f]+\.\.|Fast-forward|hint:|remote: (Enumerating|Counting|Compressing|Total)|(Enumerating|Counting|Compressing|Writing|Receiving|Resolving|Unpacking) (objects|deltas)|Delta compression|Total \d|[+ ]?[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,} )`)
+
+// meaningfulGitLine picks the line of git output that says why a command
+// failed: a fatal: line first, then a push's "! [rejected]" line, then
+// error: and CONFLICT lines, then the first line that is not noise
+// (gitNoiseRE). "From /path/to/remote" used to be the whole message of
+// a failed pull. Not redacted: callers pass the result to redactGitOutput.
+func meaningfulGitLine(out string) string {
+	var bang, errLine, conflict, other string
+	for line := range strings.SplitSeq(strings.ReplaceAll(out, "\r", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "" || gitNoiseRE.MatchString(line):
+			continue
+		case strings.HasPrefix(line, "fatal:"):
+			return line
+		case strings.HasPrefix(line, "! [") && bang == "":
+			bang = line
+		case strings.HasPrefix(line, "error:") && errLine == "":
+			errLine = line
+		case strings.HasPrefix(line, "CONFLICT") && conflict == "":
+			conflict = line
+		case other == "":
+			other = line
+		}
+	}
+	for _, line := range []string{bang, errLine, conflict, other} {
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func firstLine(s string) string {
@@ -1153,9 +1200,9 @@ func gitPush(root string) error {
 	// the terminal and then ran a SECOND push just to read its message,
 	// so every failure hit the remote twice and the reason was only on
 	// screen, never in the log doctor reads.
-	logMsg("git", "push failed: %s", strings.TrimSpace(tailLines(out, 5)))
+	logMsg("git", "push failed: %s", redactGitOutput(tailLines(out, 5)))
 	if !isNonFastForward(out) {
-		return err
+		return pushError(err, out)
 	}
 	logMsg("git", "push rejected (non-fast-forward); attempting `git pull --rebase`")
 	// Route through pullRebase, not a raw `git pull --rebase`: it
@@ -1164,14 +1211,46 @@ func gitPush(root string) error {
 	// and leave the repo mid-rebase with markers on disk for hours —
 	// the exact state the conflict machinery exists to prevent.
 	if ok, _, rerr := pullRebase(root); !ok || rerr != nil {
-		logMsg("git", "pull --rebase failed: %v — resolve manually then push", rerr)
-		return err
+		logMsg("git", "%s", pullBeforePushFailed(rerr))
+		return pushError(err, out)
 	}
 	out, err = runGitPush(root)
 	if err != nil {
-		logMsg("git", "push after rebase failed: %s", strings.TrimSpace(tailLines(out, 5)))
+		logMsg("git", "push after rebase failed: %s", redactGitOutput(tailLines(out, 5)))
+		return pushError(err, out)
+	}
+	return nil
+}
+
+// pushError adds git's own reason to a failed push, so a caller's
+// "push error: exit status 128" names the cause. A push scribe stopped
+// (timeout, signal) already says why.
+func pushError(err error, out string) error {
+	var stopped *gitStoppedError
+	if err == nil || errors.As(err, &stopped) {
+		return err
+	}
+	if line := redactGitOutput(meaningfulGitLine(out)); line != "" {
+		return fmt.Errorf("%w: %s", err, line)
 	}
 	return err
+}
+
+// pullBeforePushFailed words the log line for a pull --rebase that a
+// rejected push needed and that failed, by cause: only a conflict needs a
+// person; a timeout or an unreachable remote clears on a later run.
+func pullBeforePushFailed(rerr error) string {
+	var stopped *gitStoppedError
+	switch {
+	case rerr == nil:
+		return "pull --rebase did not run (no remote or not a repository); push not retried"
+	case errors.As(rerr, &stopped):
+		return fmt.Sprintf("pull --rebase stopped: %v; push not retried, the next sync tries again", rerr)
+	case strings.Contains(rerr.Error(), "needs manual resolution"), strings.Contains(rerr.Error(), "rebase is already in progress"):
+		return fmt.Sprintf("pull --rebase failed: %v; resolve it by hand (git pull --rebase), then git push", rerr)
+	default:
+		return fmt.Sprintf("pull --rebase failed: %v; push not retried, the next sync tries again", rerr)
+	}
 }
 
 // runGitPush runs `git push` and returns its combined output with the

@@ -309,8 +309,10 @@ var commandSecretRules = []struct {
 	{regexp.MustCompile(`(?i)(authorization:\s*(?:bearer\s+|basic\s+|token\s+)?)[^\s"']+`), "${1}REDACTED"},
 	// A bare bearer token outside a header.
 	{regexp.MustCompile(`(?i)(\bbearer\s+)[^\s"']+`), "${1}REDACTED"},
-	// Userinfo in a URL: https://user:pass@host.
-	{regexp.MustCompile(`(://)[^/\s:@]+:[^/\s@]+@`), "${1}REDACTED@"},
+	// Userinfo in a URL, with or without a password: https://user:pass@host
+	// and https://<token>@host (a bare token is how GitHub, GitLab and
+	// Bitbucket take a PAT in a remote URL). The host stays readable.
+	{regexp.MustCompile(`(://)[^/\s@?#"']+@`), "${1}REDACTED@"},
 	// curl -u user:pass / --user user:pass.
 	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)(?:\s+|=))[^\s:]+:\S+`), "${1}REDACTED"},
 	// Flags: --token x, --api-key=x, --password "x".

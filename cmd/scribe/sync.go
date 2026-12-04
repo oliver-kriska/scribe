@@ -40,6 +40,9 @@ type SyncCmd struct {
 	// pushTried is set once this run has attempted a push, so the
 	// end-of-run retry of older unpushed commits does not push twice.
 	pushTried bool `kong:"-"`
+	// pullFailed is set when this run's pull failed (conflict, timeout,
+	// auth), so the retry of older unpushed commits does not repeat it.
+	pullFailed bool `kong:"-"`
 }
 
 // Counters for the sync run summary.
@@ -200,7 +203,8 @@ func (s *SyncCmd) Run() error {
 		// Not when a solo KB turns pull-before-sync off: that is the
 		// setting for offline and air-gapped machines.
 		keepLocal := unpushedKeptLocal(root, cfg)
-		if !s.pushTried && !keepLocal {
+		// Not after a failed pull either: gitPush would repeat it.
+		if !s.pushTried && !keepLocal && !s.pullFailed {
 			s.pushPendingAndCatchUp(root, cfg)
 		}
 		reportUnpushedWork(root, time.Now(), keepLocal)
@@ -242,6 +246,7 @@ func (s *SyncCmd) pullPhase(root string, cfg *ScribeConfig) (pulledRemote, pulle
 	preP := gitSHA(root)
 	ok, pulled, pErr := pullRebase(root)
 	if pErr != nil {
+		s.pullFailed = true
 		logPhaseDegraded("sync", "pull", "pull skipped: %s (continuing)", pErr)
 		return false, false
 	}
@@ -464,7 +469,7 @@ func (s *SyncCmd) commitAndPush(root, message string) (bool, error) {
 	if gitRemoteURL(root) != "" {
 		s.pushTried = true
 		if err := gitPush(root); err != nil {
-			logPhaseDegraded("sync", "push", "push failed (offline?)")
+			logPhaseDegraded("sync", "push", "push failed: %v", err)
 		} else {
 			logMsg("sync", "pushed")
 		}
