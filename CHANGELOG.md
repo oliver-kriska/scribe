@@ -6,6 +6,23 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Added
 
+- **Every scribe commit now carries a `Scribe-Version` trailer.** Sync,
+  commit, absorb, dream, the dream lease, `promote` and the `init` scaffold
+  commit all end with `Scribe-Version: <version>`, so a team can tell which
+  binary wrote each commit. It is a message paragraph, so it works on any
+  git version.
+
+- **`scribe doctor` shows each committer's scribe version.** A new
+  `team-versions` row in the state section reads the last 14 days of
+  commits and keeps each author's newest version. It is `[ok]` when everyone
+  matches this binary, and `[warn]` names each member on a newer release
+  (this machine is behind), an older one, or a dev build, with a fix that
+  says which side to upgrade. Committers with no trailer yet are listed for
+  information and never warn on their own. Your own row is marked `(you)`
+  and clears after this machine's next commit. Emails and versions come
+  from teammates' commits, so control characters are stripped and lengths
+  capped before they reach the terminal.
+
 - **Agent blocks and the scribe-kb skill ask for one KB query before
   the first file edit** (#150), including continuations, hand-backs,
   reviews and ship runs; a review finding cites a recorded decision when
