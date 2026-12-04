@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -75,7 +76,13 @@ func commitRun(root string) error {
 	stampContributor(root)
 
 	// Stage everything except output/
+	if stagingBlockedByConflicts(root) {
+		// Non-zero exit: nothing is committed until a person resolves them
+		// (scribe doctor shows the unmerged-paths row).
+		return errors.New("unmerged paths need a person first: nothing staged or committed (see scribe doctor)")
+	}
 	runCmd(root, "git", "add", "--ignore-errors", "--", ".", ":!output/")
+	unstageConflictMarkers(root)
 
 	// Commit gate — secret scanner (team mode) + stop-words filter (all
 	// KBs), same funnel as gitAddWiki.

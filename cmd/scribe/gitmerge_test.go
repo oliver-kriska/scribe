@@ -328,11 +328,11 @@ func TestLedgerEntryNewer(t *testing.T) {
 }
 
 func TestAutoResolveNoopOnCleanRepo(t *testing.T) {
-	if resolved, err := autoResolveDerivedConflicts(t.TempDir()); resolved || err != nil {
+	if resolved, err := autoResolveDerivedConflicts(t.TempDir(), minRebaseRounds); resolved || err != nil {
 		t.Errorf("auto-resolve on non-repo = (%v, %v), want (false, nil)", resolved, err)
 	}
 	repo := initTestGitRepo(t, "Clean")
-	if resolved, err := autoResolveDerivedConflicts(repo); resolved || err != nil {
+	if resolved, err := autoResolveDerivedConflicts(repo, minRebaseRounds); resolved || err != nil {
 		t.Errorf("auto-resolve on clean repo = (%v, %v), want (false, nil)", resolved, err)
 	}
 }
@@ -422,12 +422,19 @@ func TestMergeSessionsLogContent(t *testing.T) {
 		}
 	})
 
-	t.Run("garbage on one side does not lose the other", func(t *testing.T) {
-		out := mergeSessionsLogContent(
-			[]byte(`{"processed":{"keep":{"extracted":"2026-01-01T00:00:00Z"}}}`),
-			[]byte(`not json at all`))
-		if !strings.Contains(string(out), "keep") {
-			t.Errorf("valid side lost: %s", out)
+	// A garbage side must not lose the other: the merge refuses (nil) and
+	// the conflict goes to a person, instead of the garbage side's
+	// entries being dropped as if it were empty.
+	t.Run("garbage on one side refuses the merge", func(t *testing.T) {
+		valid := []byte(`{"processed":{"keep":{"extracted":"2026-01-01T00:00:00Z"}}}`)
+		for _, out := range [][]byte{
+			mergeSessionsLogContent(valid, []byte(`not json at all`)),
+			mergeSessionsLogContent([]byte(`not json at all`), valid),
+			mergeSessionsLogContent(valid, []byte(`{"processed":"oops"}`)),
+		} {
+			if out != nil {
+				t.Errorf("garbage side must refuse the merge, got %s", out)
+			}
 		}
 	})
 
@@ -654,5 +661,92 @@ func TestSemanticResolveRefusesSymlink(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(outside); string(got) != "outside\n" {
 		t.Errorf("symlink target was written: %q", got)
+	}
+}
+
+// TestSemanticMergers_OrderIndependent: the merge driver hands a
+// semantic merger the sides in git's order (ours = current), which the
+// two machines see the other way round, so every merger the driver can
+// reach must write the same bytes for (A, B) and (B, A) — including
+// equal, missing and unparseable timestamps and colliding top-level keys.
+func TestSemanticMergers_OrderIndependent(t *testing.T) {
+	cases := []struct{ name, rel, a, b string }{
+		{
+			"outcomes equal timestamps", "wiki/_extraction_outcomes.json",
+			`{"entries":[{"project":"a","timestamp":"2026-12-01T10:00:00Z"}],"version":1}`,
+			`{"entries":[{"project":"b","timestamp":"2026-12-01T10:00:00Z"}],"version":2}`,
+		},
+		{
+			"outcomes missing timestamps", "wiki/_extraction_outcomes.json",
+			`{"entries":[{"project":"z"},{"project":"a","timestamp":"2026-12-01T10:00:00Z"}]}`,
+			`{"entries":[{"project":"b"}],"note":"x"}`,
+		},
+		{
+			"timestamp map tie", "wiki/_absorb_log.json",
+			`{"x.md":{"at":"2026-12-01T10:00:00Z","sha":"aaa"},"bad.md":"junk-a"}`,
+			`{"x.md":{"at":"2026-12-01T10:00:00Z","sha":"bbb"},"bad.md":"junk-b"}`,
+		},
+		{
+			"contextualized log unparseable", "wiki/_contextualized_log.json",
+			`{"r.md":"not a time"}`, `{"r.md":"also not"}`,
+		},
+		{
+			"contextualized wiki log tie", "wiki/_contextualized_wiki_log.json",
+			`{"w.md":"2026-12-01T10:00:00Z","only-a.md":"2026-11-01T10:00:00Z"}`,
+			`{"w.md":"2026-12-01T10:00:00+00:00"}`,
+		},
+		{
+			"sessions log tie and top-level", "wiki/_sessions_log.json",
+			`{"last_scan":"2026-12-01T10:00:00Z","owner":"alice","processed":{"s1":{"extracted":"2026-12-01T10:00:00Z","n":1}}}`,
+			`{"last_scan":"2026-12-01T10:00:00Z","owner":"bob","processed":{"s1":{"extracted":"2026-12-01T10:00:00Z","n":2}}}`,
+		},
+		{
+			"codex sessions log missing last_scan", "wiki/_codex_sessions_log.json",
+			`{"last_scan":"junk","processed":{"s1":"bad"}}`,
+			`{"processed":{"s1":"worse"}}`,
+		},
+		{
+			"ledger tie", "scripts/extraction-ledger.json",
+			`{"repos":{"r":{"extracted_at":"2026-12-01T10:00:00Z","sha":"aaa"}}}`,
+			`{"repos":{"r":{"extracted_at":"2026-12-01T10:00:00Z","sha":"bbb"}}}`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			merge := mergeFuncFor(c.rel)
+			if merge == nil {
+				t.Fatalf("%s has no merger", c.rel)
+			}
+			ab, ba := merge([]byte(c.a), []byte(c.b)), merge([]byte(c.b), []byte(c.a))
+			if ab == nil || !bytes.Equal(ab, ba) {
+				t.Errorf("order-dependent merge of %s\n--- a,b ---\n%s\n--- b,a ---\n%s", c.rel, ab, ba)
+			}
+		})
+	}
+	// Every semantic file in .gitattributes (the driver's reach) is covered.
+	covered := map[string]bool{}
+	for _, c := range cases {
+		covered[c.rel] = true
+	}
+	for _, line := range gitattributesLines() {
+		rel := strings.TrimSuffix(line, " merge=scribe")
+		if spec, ok := specialKBFiles[rel]; ok && spec.Class == classSemanticMerge && !covered[rel] {
+			t.Errorf("%s reaches the merge driver but has no order-independence case", rel)
+		}
+	}
+}
+
+// TestMergeLedgerContent_RefusesUnparseableSide: treating a garbage side
+// as empty would drop every repo it held.
+func TestMergeLedgerContent_RefusesUnparseableSide(t *testing.T) {
+	valid := []byte(`{"repos":{"r":{"sha":"a","extracted_at":"2026-12-01T10:00:00Z"}}}`)
+	if out := mergeLedgerContent(valid, []byte("not json")); out != nil {
+		t.Errorf("garbage theirs: %s", out)
+	}
+	if out := mergeLedgerContent([]byte("not json"), valid); out != nil {
+		t.Errorf("garbage ours: %s", out)
+	}
+	if out := mergeLedgerContent(valid, nil); !bytes.Contains(out, []byte(`"r"`)) {
+		t.Errorf("an empty side is still an empty ledger: %s", out)
 	}
 }

@@ -24,7 +24,7 @@ import (
 // other clone permanently failing its pulls (rebase aborts on the
 // same conflict forever while local commits pile up).
 
-// semanticMergers (special_files.go) maps repo-relative paths to
+// mergeFuncFor (special_files.go) maps repo-relative paths to
 // functions that produce merged content from a conflict's two sides.
 // `ours` is the upstream (remote) side during a rebase, `theirs` the
 // local commit being replayed; either may be nil on a delete/modify
@@ -37,7 +37,7 @@ import (
 // or when the path is not a regular file inside the repo — the caller
 // aborts the rebase so a human merges it.
 func semanticResolve(repoPath, rel string) bool {
-	merge := semanticMergers[rel]
+	merge := mergeFuncFor(rel)
 	if merge == nil {
 		return false
 	}
@@ -52,7 +52,15 @@ func semanticResolve(repoPath, rel string) bool {
 	if theirsErr != nil {
 		theirs = nil
 	}
-	merged := merge(ours, theirs)
+	var merged []byte
+	if spec, _ := specialFileFor(rel); spec.Class == classAppendOnly && ours != nil && theirs != nil {
+		// Logs and rolling files merge three-way, like the merge driver
+		// does: the base (stage 1) tells a deletion from an insert.
+		base, _ := gitShowBytes(repoPath, ":1:"+rel)
+		merged = mergeAppendOnly(base, ours, theirs, merge)
+	} else {
+		merged = merge(ours, theirs)
+	}
 	if merged == nil && (len(ours) > 0 || len(theirs) > 0) {
 		return false
 	}
@@ -73,7 +81,7 @@ func semanticResolve(repoPath, rel string) bool {
 	if err := writeFileAtomic(abs, merged, 0o644); err != nil {
 		return false
 	}
-	_, err := runCmdErr(repoPath, "git", "add", "--", rel)
+	_, err := runCmdErr(repoPath, "git", "--literal-pathspecs", "add", "--", rel)
 	return err == nil
 }
 
@@ -83,18 +91,42 @@ func semanticResolve(repoPath, rel string) bool {
 // truth, so the worst possible merge outcome is one redundant
 // extraction.
 func mergeLedgerContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) map[string]ledgerEntry {
+	// A side that does not parse refuses the merge (nil), like the
+	// #154 mergers: treating it as empty would drop all its entries.
+	parse := func(b []byte) (map[string]ledgerEntry, bool) {
 		var l extractionLedger
-		if len(b) == 0 || json.Unmarshal(b, &l) != nil || l.Repos == nil {
-			return map[string]ledgerEntry{}
+		if len(bytes.TrimSpace(b)) == 0 {
+			return map[string]ledgerEntry{}, true
 		}
-		return l.Repos
+		if json.Unmarshal(b, &l) != nil {
+			l = extractionLedger{}
+			if json.NewDecoder(bytes.NewReader(b)).Decode(&l) != nil {
+				return nil, false
+			}
+		}
+		if l.Repos == nil {
+			return map[string]ledgerEntry{}, true
+		}
+		return l.Repos, true
 	}
-	merged := parse(ours)
-	for key, theirEntry := range parse(theirs) {
+	merged, okOurs := parse(ours)
+	theirRepos, okTheirs := parse(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	for key, theirEntry := range theirRepos {
 		ourEntry, ok := merged[key]
-		if !ok || ledgerEntryNewer(theirEntry, ourEntry) {
+		switch {
+		case !ok, ledgerEntryNewer(theirEntry, ourEntry):
 			merged[key] = theirEntry
+		case ledgerEntryNewer(ourEntry, theirEntry):
+		default:
+			// A tie: the larger encoding wins, so the merge driver
+			// writes the same bytes whichever side git calls ours.
+			tieKey := func(e ledgerEntry) string { return e.ExtractedAt + "\x00" + e.SHA + "\x00" + e.By }
+			if tieKey(theirEntry) > tieKey(ourEntry) {
+				merged[key] = theirEntry
+			}
 		}
 	}
 	data, err := json.MarshalIndent(&extractionLedger{Repos: merged}, "", "  ")
@@ -132,48 +164,44 @@ func ledgerEntryNewer(a, b ledgerEntry) bool {
 // string, the current one an object) and unknown top-level keys must
 // survive a round-trip.
 func mergeSessionsLogContent(ours, theirs []byte) []byte {
-	parse := func(b []byte) map[string]json.RawMessage {
-		var m map[string]json.RawMessage
-		if len(b) == 0 || json.Unmarshal(b, &m) != nil || m == nil {
-			return map[string]json.RawMessage{}
-		}
-		return m
-	}
-	processed := func(doc map[string]json.RawMessage) map[string]json.RawMessage {
-		var out map[string]json.RawMessage
-		if raw, ok := doc["processed"]; ok {
-			if json.Unmarshal(raw, &out) != nil || out == nil {
-				out = map[string]json.RawMessage{}
+	// A side (or its processed map) that does not parse refuses the
+	// merge (nil) rather than count as empty and drop every entry.
+	processed := func(doc map[string]json.RawMessage) (map[string]json.RawMessage, bool) {
+		out := map[string]json.RawMessage{}
+		if raw, ok := doc["processed"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+			if json.Unmarshal(raw, &out) != nil {
+				return nil, false
 			}
-		} else {
-			out = map[string]json.RawMessage{}
 		}
-		return out
+		return out, true
 	}
 
-	ourDoc, theirDoc := parse(ours), parse(theirs)
-	merged := processed(ourDoc)
-	for id, theirEntry := range processed(theirDoc) {
+	ourDoc, okOurs := decodeJSONObjectLenient(ours)
+	theirDoc, okTheirs := decodeJSONObjectLenient(theirs)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	merged, okOurs := processed(ourDoc)
+	theirProcessed, okTheirs := processed(theirDoc)
+	if !okOurs || !okTheirs {
+		return nil
+	}
+	for id, theirEntry := range theirProcessed {
 		ourEntry, ok := merged[id]
-		switch {
-		case !ok:
+		if !ok {
 			merged[id] = theirEntry
-		case sessionEntryNewer(theirEntry, ourEntry):
-			merged[id] = withRemineSkip(withHigherWatermark(theirEntry, ourEntry), ourEntry)
-		default:
-			merged[id] = withRemineSkip(withHigherWatermark(ourEntry, theirEntry), theirEntry)
+			continue
 		}
+		winner, loser := symmetricPick(ourEntry, theirEntry, sessionEntryNewer), theirEntry
+		if bytes.Equal(winner, theirEntry) {
+			loser = ourEntry
+		}
+		merged[id] = withRemineSkip(withHigherWatermark(winner, loser), loser)
 	}
 
 	// Union top-level keys so a field added by a newer scribe on one
 	// machine is not dropped by an older one on the other.
-	out := map[string]json.RawMessage{}
-	for k, v := range theirDoc {
-		out[k] = v
-	}
-	for k, v := range ourDoc {
-		out[k] = v
-	}
+	out := unionTopLevel(ourDoc, theirDoc)
 	out["last_scan"] = newerTimestampField(ourDoc["last_scan"], theirDoc["last_scan"])
 	if len(out["last_scan"]) == 0 {
 		delete(out, "last_scan")
@@ -228,8 +256,9 @@ func mergeTimestampMapContent(ours, theirs []byte) []byte {
 		return nil
 	}
 	for name, theirEntry := range theirMap {
-		ourEntry, ok := merged[name]
-		if !ok || sessionEntryNewer(theirEntry, ourEntry) {
+		if ourEntry, ok := merged[name]; ok {
+			merged[name] = symmetricPick(ourEntry, theirEntry, sessionEntryNewer)
+		} else {
 			merged[name] = theirEntry
 		}
 	}
@@ -283,15 +312,17 @@ func mergeOutcomesContent(ours, theirs []byte) []byte {
 		_ = json.Unmarshal(raw, &e)
 		return e.Timestamp
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entryTime(entries[i]) < entryTime(entries[j]) })
+	// Equal or missing timestamps fall back to the compacted JSON, so the
+	// order never depends on which side was ours.
+	sort.Slice(entries, func(i, j int) bool {
+		ti, tj := entryTime(entries[i]), entryTime(entries[j])
+		if ti != tj {
+			return ti < tj
+		}
+		return bytes.Compare(entries[i], entries[j]) < 0
+	})
 
-	out := map[string]json.RawMessage{}
-	for k, v := range theirDoc {
-		out[k] = v
-	}
-	for k, v := range ourDoc {
-		out[k] = v
-	}
+	out := unionTopLevel(ourDoc, theirDoc)
 	entriesData, err := json.Marshal(entries)
 	if err != nil {
 		return ours
@@ -346,23 +377,53 @@ func sessionEntryTime(raw json.RawMessage) (time.Time, bool) {
 // newerTimestampField picks the later of two RFC3339 JSON strings,
 // falling back to whichever side is present.
 func newerTimestampField(ours, theirs json.RawMessage) json.RawMessage {
-	to, okO := sessionEntryTime(ours)
-	tt, okT := sessionEntryTime(theirs)
+	return symmetricPick(ours, theirs, sessionEntryNewer)
+}
+
+// symmetricPick returns the value that wins a key both sides hold: the
+// newer one by newer, and on a tie (equal, missing or unparseable
+// timestamps) the one whose compacted JSON sorts last. The merge driver
+// passes the sides in git's order, which differs between the two
+// machines; this keeps their merged bytes identical.
+func symmetricPick(a, b json.RawMessage, newer func(x, y json.RawMessage) bool) json.RawMessage {
 	switch {
-	case okO && okT:
-		if tt.After(to) {
-			return theirs
-		}
-		return ours
-	case okT:
-		return theirs
-	case okO:
-		return ours
-	case len(ours) > 0:
-		return ours
+	case newer(a, b):
+		return a
+	case newer(b, a):
+		return b
+	case bytes.Compare(compactJSON(a), compactJSON(b)) >= 0:
+		return a
 	default:
-		return theirs
+		return b
 	}
+}
+
+// compactJSON is raw without insignificant whitespace (raw itself when it
+// does not parse).
+func compactJSON(raw json.RawMessage) []byte {
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) != nil {
+		return raw
+	}
+	return buf.Bytes()
+}
+
+// unionTopLevel unions two documents' top-level keys; a key both sides
+// set to different values keeps the one whose compacted JSON sorts last.
+func unionTopLevel(a, b map[string]json.RawMessage) map[string]json.RawMessage {
+	never := func(_, _ json.RawMessage) bool { return false }
+	out := make(map[string]json.RawMessage, len(a)+len(b))
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		if cur, ok := out[k]; ok {
+			out[k] = symmetricPick(cur, v, never)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // mergeLeaseContent resolves a dream-lease conflict in the REMOTE's
