@@ -1409,7 +1409,7 @@ type freshnessSpec struct {
 }
 
 // fullDreamMaxGap is doctor's budget for the weekly dream. teamDreamWindow
-// is derived from it.
+// plus one weekly slot must fit inside it (see dream_lease.go).
 const fullDreamMaxGap = 10 * 24 * time.Hour
 
 var freshnessSpecs = []freshnessSpec{

@@ -209,14 +209,29 @@ var fullDreamSubjectRe = regexp.MustCompile(fullDreamSubjectPattern)
 const dreamScheduleInterval = 7 * 24 * time.Hour
 
 // teamDreamWindow is how recent a teammate's full dream must be for this
-// machine to skip its own. Derived from doctor's budget: a skip delays the
-// next dream by at most one more weekly slot, so window + interval must
-// stay within fullDreamMaxGap or a working team reads as stale.
-const teamDreamWindow = fullDreamMaxGap - dreamScheduleInterval
+// machine to skip its own. A skip delays the next dream by at most one more
+// weekly slot, so window + interval must stay within fullDreamMaxGap or a
+// working team reads as stale. 2 days leaves a day of slack under that
+// budget (cron jitter, a late wake from sleep) and still covers the 29-hour
+// gap of #175 (TestTeamDreamWindowFitsFreshnessBudget).
+const teamDreamWindow = 2 * 24 * time.Hour
 
 type fullDreamCommit struct {
 	When   time.Time // author date: a rebase rewrites the committer date
-	Author string
+	Author string    // teammate-controlled: sanitized and capped for logs
+}
+
+// fullDreamAuthorMaxBytes caps the author name that reaches logMsg, the
+// skip run record and doctor output.
+const fullDreamAuthorMaxBytes = 64
+
+// fullDreamCommitPaths is what commitDreamCycle can commit: gitAddWiki
+// stages stagedContentDirs plus the auto-staged special files (log.md among
+// them), and a dream only commits when wikiDirs or log.md changed. Limiting
+// the git log to these paths keeps an empty commit, or one touching only
+// unrelated files, from passing for a dream because of its subject.
+func fullDreamCommitPaths() []string {
+	return append(stagedContentDirs(), autoStagedSpecialFiles()...)
 }
 
 // teamDreamClockSkew is how far in the future a teammate's author date may
@@ -225,16 +240,21 @@ type fullDreamCommit struct {
 const teamDreamClockSkew = time.Hour
 
 // lastFullDreamCommit returns the newest full-dream commit on HEAD authored
-// between since and now+teamDreamClockSkew. One bounded, local git log: --since filters on the
+// between since and now+teamDreamClockSkew that changed a path a dream
+// commits (fullDreamCommitPaths). One bounded, local git log: --since filters on the
 // committer date, which is never earlier than the author date, so it is a
 // safe pre-filter; the author date decides. Any git error (non-git root,
 // broken repo) reports none: fail-open costs at most one extra dream, the
 // behavior before this check existed.
 func lastFullDreamCommit(root string, since, now time.Time) (fullDreamCommit, bool) {
-	out, err := runCmdErr(root, "git", "log", "-n", "20", "-E",
+	paths := fullDreamCommitPaths()
+	args := make([]string, 0, 9+len(paths))
+	args = append(args, "log", "-n", "20", "-E",
 		"--grep="+fullDreamSubjectPattern,
 		"--since="+since.UTC().Format(time.RFC3339),
-		"--format=%at%x09%an%x09%s", "HEAD")
+		"--format=%at%x09%an%x09%s", "HEAD", "--")
+	args = append(args, paths...)
+	out, err := runCmdErr(root, "git", args...)
 	if err != nil {
 		return fullDreamCommit{}, false
 	}
@@ -252,7 +272,9 @@ func lastFullDreamCommit(root string, since, now time.Time) (fullDreamCommit, bo
 		if when.Before(since) || when.After(now.Add(teamDreamClockSkew)) || !when.After(newest.When) {
 			continue
 		}
-		newest = fullDreamCommit{When: when, Author: fields[1]}
+		// %an is whatever the teammate configured: an ESC or CR in it would
+		// forge or hide lines in logs and doctor output.
+		newest = fullDreamCommit{When: when, Author: truncateBytes(sanitizeLogLine(fields[1]), fullDreamAuthorMaxBytes)}
 	}
 	return newest, !newest.When.IsZero()
 }
