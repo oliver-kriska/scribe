@@ -71,6 +71,7 @@ func initOwnerKB(t *testing.T, team bool) string {
 	}
 	gitRun(t, root, "add", "-A")
 	gitRun(t, root, "commit", "-q", "-m", "init")
+	requireAuthorEmail(t, root, "me@example.com")
 	return root
 }
 
@@ -251,7 +252,7 @@ func TestContextualizeRawArticles_NoGitContextualizesAll(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateGitConfig(t)
 			// An identity, so only the missing history can explain owning all.
-			if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[user]\n\temail = me@example.com\n"), 0o644); err != nil {
+			if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[user]\n\tname = Me\n\temail = me@example.com\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			resetRunOutcome()
@@ -262,6 +263,7 @@ func TestContextualizeRawArticles_NoGitContextualizesAll(t *testing.T) {
 				gitRun(t, root, "init", "-q", "-b", "main")
 			}
 			path := writeRawArticle(t, root, "solo.md", "Body in a KB with no shared history.")
+			requireAuthorEmail(t, root, "me@example.com")
 
 			if n := runContextualize(t, root); n != 1 {
 				t.Fatalf("LLM called %d times, want 1", n)
@@ -325,7 +327,19 @@ func TestContextualizeRawArticles_ShallowCloneNotOwned(t *testing.T) {
 
 	clone := filepath.Join(base, "bob")
 	gitRun(t, base, "clone", "-q", "--depth", "1", "file://"+src, clone)
+	// user.name too: without it git falls back to the account's GECOS name,
+	// which is empty on CI runners, so git var fails and every article
+	// counts as owned.
 	gitRun(t, clone, "config", "user.email", "bob@example.com")
+	gitRun(t, clone, "config", "user.name", "Bob")
+	requireAuthorEmail(t, clone, "bob@example.com")
+	if got := strings.TrimSpace(gitOut(t, clone, "rev-parse", "--is-shallow-repository")); got != "true" {
+		t.Fatalf("fixture: clone is not shallow (is-shallow-repository=%q)", got)
+	}
+	srcHead := strings.TrimSpace(gitOut(t, src, "rev-parse", "HEAD"))
+	if b := shallowBoundary(filepath.Join(clone, "raw", "articles")); len(b) != 1 || !b[srcHead] {
+		t.Fatalf("fixture: shallow boundary = %v, want only %s", b, srcHead)
+	}
 	// Bob's own article, committed after the clone: its add record is a
 	// real commit, not the boundary, so it stays Bob's.
 	ownPath := writeRawArticle(t, clone, "bob.md", "Bob added this after cloning.")
@@ -420,6 +434,16 @@ func TestContextualizeRawArticles_SignedCommitsAndShowRoot(t *testing.T) {
 	}
 	if !fileHasMarker(minePath, retrievalContextMarker) {
 		t.Error("my article from the root commit was not recognized as mine")
+	}
+}
+
+// requireAuthorEmail fails the test when git cannot name dir's commit
+// author, which would make every article owned and hide what a test checks.
+func requireAuthorEmail(t *testing.T, dir, want string) {
+	t.Helper()
+	if got := gitAuthorEmail(dir); got != want {
+		t.Fatalf("fixture: git author email in %s = %q, want %q (git var GIT_AUTHOR_IDENT: %s)",
+			dir, got, want, runCmd(dir, "git", "var", "GIT_AUTHOR_IDENT"))
 	}
 }
 

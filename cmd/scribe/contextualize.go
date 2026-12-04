@@ -258,7 +258,10 @@ func rawArticleOwnership(root, rawDir string) func(name string) bool {
 }
 
 // gitAuthorEmail is the email git would author the next commit with:
-// author.email and GIT_AUTHOR_EMAIL take priority over user.email.
+// author.email and GIT_AUTHOR_EMAIL take priority over user.email. It is
+// empty when git var fails, for example with no user.name and an empty
+// account (GECOS) name: such a machine cannot commit either, so it cannot
+// push a competing auto block.
 func gitAuthorEmail(dir string) string {
 	ident := runCmd(dir, "git", "var", "GIT_AUTHOR_IDENT")
 	lt, gt := strings.LastIndex(ident, "<"), strings.LastIndex(ident, ">")
