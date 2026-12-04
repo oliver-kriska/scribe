@@ -128,8 +128,10 @@ about half were false positives and are listed in the research note, not here.
   In a team KB a raw article now belongs to the commit author email of the
   commit that added it (`author.email` / `GIT_AUTHOR_EMAIL` count), or to
   this machine while it is not committed yet. A teammate's article that is
-  still unmarked a week after it was added is taken over by any machine, so
-  articles of someone who left are not stranded. Solo KBs, KBs without git or
+  still unmarked one to two weeks after it was added is taken over, so
+  articles of someone who left are not stranded; each machine waits a
+  different fixed extra delay, so they do not all take it over in the same
+  run. Solo KBs, KBs without git or
   a commit, and machines without an author email contextualize every article
   as before. `--force` follows the same rule.
 

@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -177,13 +180,13 @@ func TestContextualizeRawArticles_SoloKBContextualizesAll(t *testing.T) {
 }
 
 // TestContextualizeRawArticles_TakesOverOldArticles: a teammate's article
-// left unmarked for over a week (they left, or changed email) is taken over;
-// a fresh one stays theirs.
+// left unmarked past the takeover age plus the largest jitter (they left, or
+// changed email) is taken over; a fresh one stays theirs.
 func TestContextualizeRawArticles_TakesOverOldArticles(t *testing.T) {
 	root := initOwnerKB(t, true)
 	oldPath := writeRawArticle(t, root, "old.md", "Added long ago by a teammate.")
 	gitRun(t, root, "add", "-A")
-	commitAs(t, root, "gone@example.com", 8*24*time.Hour, "add old")
+	commitAs(t, root, "gone@example.com", 2*rawArticleTakeoverAge+time.Hour, "add old")
 	freshPath := writeRawArticle(t, root, "fresh.md", "Added today by a teammate.")
 	gitRun(t, root, "add", "-A")
 	commitAs(t, root, "mate@example.com", time.Hour, "add fresh")
@@ -192,7 +195,7 @@ func TestContextualizeRawArticles_TakesOverOldArticles(t *testing.T) {
 		t.Fatalf("LLM called %d times, want 1", n)
 	}
 	if !fileHasMarker(oldPath, retrievalContextMarker) {
-		t.Error("an article unmarked for over 7 days was not taken over")
+		t.Error("an article unmarked for over 14 days was not taken over")
 	}
 	if fileHasMarker(freshPath, retrievalContextMarker) {
 		t.Error("a teammate's fresh article was contextualized")
@@ -323,19 +326,168 @@ func TestContextualizeRawArticles_ShallowCloneNotOwned(t *testing.T) {
 	clone := filepath.Join(base, "bob")
 	gitRun(t, base, "clone", "-q", "--depth", "1", "file://"+src, clone)
 	gitRun(t, clone, "config", "user.email", "bob@example.com")
+	// Bob's own article, committed after the clone: its add record is a
+	// real commit, not the boundary, so it stays Bob's.
+	ownPath := writeRawArticle(t, clone, "bob.md", "Bob added this after cloning.")
+	gitRun(t, clone, "add", "-A")
+	commitAs(t, clone, "bob@example.com", 0, "bob adds")
 
-	if n := runContextualize(t, clone); n != 0 {
-		t.Fatalf("LLM called %d times in a shallow clone, want 0", n)
+	if n := runContextualize(t, clone); n != 1 {
+		t.Fatalf("LLM called %d times in a shallow clone, want 1", n)
+	}
+	if fileHasMarker(filepath.Join(clone, "raw", "articles", "alice.md"), retrievalContextMarker) {
+		t.Error("a file added by the shallow boundary commit was treated as Bob's")
+	}
+	if !fileHasMarker(ownPath, retrievalContextMarker) {
+		t.Error("Bob's own commit after the shallow boundary was not trusted")
+	}
+}
+
+// TestContextualizeRawArticles_OldUnrecordedAddTakenOver: a file with no add
+// record (introduced by a merge commit) is taken over once that merge is
+// older than the takeover age plus the largest jitter.
+func TestContextualizeRawArticles_OldUnrecordedAddTakenOver(t *testing.T) {
+	root := initOwnerKB(t, true)
+	old := 2*rawArticleTakeoverAge + time.Hour
+	gitRun(t, root, "checkout", "-q", "-b", "side")
+	writeRawArticle(t, root, "side.md", "From the side branch.")
+	gitRun(t, root, "add", "-A")
+	commitAs(t, root, "me@example.com", old, "side")
+	gitRun(t, root, "checkout", "-q", "main")
+	gitRun(t, root, "merge", "-q", "--no-ff", "--no-commit", "side")
+	mergedPath := writeRawArticle(t, root, "merged.md", "Introduced by an old merge commit.")
+	gitRun(t, root, "add", "-A")
+	commitAs(t, root, "mate@example.com", old, "merge side")
+
+	runContextualize(t, root)
+	if !fileHasMarker(mergedPath, retrievalContextMarker) {
+		t.Error("an old file with no add record was not taken over")
+	}
+}
+
+// TestContextualizeRawArticles_SignedCommitsAndShowRoot: log.showSignature
+// prints gpg lines before a signed commit's header, which shifted its files
+// onto the previous commit (and gave the newest an empty author, owned by
+// everyone); log.showRoot=false hid the root commit's adds. Neither may
+// change who owns what.
+func TestContextualizeRawArticles_SignedCommitsAndShowRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gpg.program is a shell script")
+	}
+	isolateGitConfig(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	gitRun(t, root, "config", "user.email", "me@example.com")
+	gitRun(t, root, "config", "user.name", "Me")
+	writeTeamConfig(t, root)
+	minePath := writeRawArticle(t, root, "mine.md", "Added by me in the root commit.")
+	gitRun(t, root, "add", "-A")
+	commitAs(t, root, "me@example.com", 2*time.Hour, "root")
+
+	// A signed commit by a teammate, hand-built so no key is needed.
+	matePath := writeRawArticle(t, root, "mate.md", "Added by a teammate in a signed commit.")
+	gitRun(t, root, "add", "-A")
+	tree := strings.TrimSpace(gitOut(t, root, "write-tree"))
+	parent := strings.TrimSpace(gitOut(t, root, "rev-parse", "HEAD"))
+	when := time.Now().Add(-time.Hour).Unix()
+	obj := fmt.Sprintf("tree %s\nparent %s\nauthor Mate <mate@example.com> %d +0000\ncommitter Mate <mate@example.com> %d +0000\n"+
+		"gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\nsigned\n", tree, parent, when, when)
+	objPath := filepath.Join(t.TempDir(), "commit")
+	if err := os.WriteFile(objPath, []byte(obj), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.TrimSpace(gitOut(t, root, "hash-object", "-t", "commit", "-w", objPath))
+	gitRun(t, root, "update-ref", "refs/heads/main", sha)
+
+	gpg := filepath.Join(t.TempDir(), "fakegpg")
+	script := "#!/bin/sh\n" +
+		"echo 'gpg: Signature made Fri 04 Dec 2026 12:00:00 CET' >&2\n" +
+		"echo 'gpg:                using RSA key 1234567890' >&2\n" +
+		"echo '[GNUPG:] GOODSIG 1234567890 Mate'\n"
+	if err := os.WriteFile(gpg, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "config", "gpg.program", gpg)
+	gitRun(t, root, "config", "log.showSignature", "true")
+	gitRun(t, root, "config", "log.showRoot", "false")
+	if out := gitOut(t, root, "log", "-1"); !strings.Contains(out, "Signature made") {
+		t.Fatalf("fixture: git log does not show the fake signature:\n%s", out)
+	}
+
+	runContextualize(t, root)
+	if fileHasMarker(matePath, retrievalContextMarker) {
+		t.Error("a teammate's fresh article in a signed commit was contextualized")
+	}
+	if !fileHasMarker(minePath, retrievalContextMarker) {
+		t.Error("my article from the root commit was not recognized as mine")
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// TestRawArticleTakeoverAfter_Jitter: the takeover threshold is the same on
+// every run for one (email, path), stays within [age, 2*age), and differs
+// between machines, so they do not all take over in the same cron run.
+func TestRawArticleTakeoverAfter_Jitter(t *testing.T) {
+	a1 := rawArticleTakeoverAfter("alice@example.com", "x.md")
+	if a2 := rawArticleTakeoverAfter("Alice@Example.com", "x.md"); a1 != a2 {
+		t.Errorf("not deterministic: %v vs %v", a1, a2)
+	}
+	seen := map[time.Duration]bool{}
+	for _, email := range []string{"alice@example.com", "bob@example.com", "carol@example.com", "dave@example.com"} {
+		d := rawArticleTakeoverAfter(email, "x.md")
+		if d < rawArticleTakeoverAge || d >= 2*rawArticleTakeoverAge {
+			t.Errorf("%s: %v outside [%v, %v)", email, d, rawArticleTakeoverAge, 2*rawArticleTakeoverAge)
+		}
+		seen[d] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("thresholds collide across machines: %v", seen)
+	}
+	if rawArticleTakeoverAfter("alice@example.com", "y.md") == a1 {
+		t.Error("threshold does not depend on the path")
 	}
 }
 
 func TestParseRawArticleAdders_NewestAddWins(t *testing.T) {
-	out := "\x01new@example.com\x01200\x00\nre-added.md\x00\x01old@example.com\x01100\x00\nre-added.md\x00only old.md\x00"
+	out := "\x01bbb\x01new@example.com\x01200\x00\nre-added.md\x00\x01aaa\x01old@example.com\x01100\x00\nre-added.md\x00only old.md\x00"
 	got := parseRawArticleAdders([]byte(out))
 	if len(got) != 2 ||
-		got["re-added.md"] != (rawArticleAdd{author: "new@example.com", at: time.Unix(200, 0)}) ||
-		got["only old.md"] != (rawArticleAdd{author: "old@example.com", at: time.Unix(100, 0)}) {
+		got["re-added.md"] != (rawArticleAdd{commit: "bbb", author: "new@example.com", at: time.Unix(200, 0)}) ||
+		got["only old.md"] != (rawArticleAdd{commit: "aaa", author: "old@example.com", at: time.Unix(100, 0)}) {
 		t.Errorf("got %v", got)
+	}
+}
+
+// TestRawArticleOwners_UsesJitteredThreshold: a teammate's article is taken
+// over exactly when it passes this machine's jittered threshold.
+func TestRawArticleOwners_UsesJitteredThreshold(t *testing.T) {
+	now := time.Now()
+	after := rawArticleTakeoverAfter("me@example.com", "a.md")
+	owners := func(age time.Duration) *rawArticleOwners {
+		o := &rawArticleOwners{
+			email:      "me@example.com",
+			now:        now,
+			adds:       map[string]rawArticleAdd{"a.md": {commit: "c1", author: "mate@example.com", at: now.Add(-age)}},
+			firstTouch: func(string) time.Time { return now },
+		}
+		o.setCommitted([]string{"a.md"})
+		return o
+	}
+	if owners(after - time.Minute).owns("a.md") {
+		t.Error("taken over before this machine's threshold")
+	}
+	if !owners(after + time.Minute).owns("a.md") {
+		t.Error("not taken over after this machine's threshold")
 	}
 }
 
