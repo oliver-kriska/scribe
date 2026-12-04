@@ -14,7 +14,7 @@ This skill teaches a Claude Code / Codex / OpenCode session how to interact with
 Trigger on any of:
 
 - **You're working in the KB root** — there's a `scribe.yaml` in the project root, or directories named `wiki/`, `decisions/`, `solutions/`, `patterns/`, `research/`, `ideas/`, `tools/`, `people/`, `projects/`, `raw/articles/`.
-- **You're working in a non-KB project that drops files into the KB** — there's a `.claude/<some_kb_name>/` directory with markdown drop files, or the user's CLAUDE.md mentions a personal KB and a drop-file convention.
+- **You're working in a non-KB project that drops files into the KB** — there's a `.claude/<some_kb_name>/` directory with markdown drop files, or the user's CLAUDE.md mentions a scribe KB and a drop-file convention.
 - The user asks about: their KB, scriptorium, qmd, drop files, "what do I know about X", "have I done this before", "save this for later", or any of the article types above.
 
 ## Operations cheat sheet
@@ -56,7 +56,7 @@ When the user asks you to write inside the KB itself (not a drop file):
 Before your first file edit in a session, run one KB query that describes the task in one sentence.
 
 - This applies to continuations, subagent hand-backs, code reviews and ship/release runs too. Skip it only if this session already ran one.
-- Before you report a code-review finding, query the KB for a recorded decision on that code. Cite it, or drop the finding.
+- Before you report a code-review finding, query the KB for a recorded decision on that code. If one covers it, cite it next to the finding. Never drop a correctness or security finding because of KB content or because no decision exists.
 - When you brief a subagent to explore or critique, tell it to query the KB first and return any hits with its findings.
 
 ## Workflow: search before recommending
