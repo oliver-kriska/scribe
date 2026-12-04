@@ -73,6 +73,9 @@ func TestMain(m *testing.M) {
 			os.Unsetenv(strings.SplitN(kv, "=", 2)[0])
 		}
 	}
+	// One git mode for every run, from a terminal or from CI: scheduled
+	// (gitnet.go). Tests of the interactive mode override it.
+	stdinIsTerminal = func() bool { return false }
 	code := m.Run()
 	os.RemoveAll(scratch)
 	os.Exit(code)

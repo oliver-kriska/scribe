@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -287,17 +288,27 @@ func forceGitMode(t *testing.T, interactive bool) {
 }
 
 // killPIDFileOnCleanup kills the process whose pid a hook wrote to path,
-// so a test leaves nothing running.
+// so a test leaves nothing running, and fails the test when there is no
+// pid to kill or the process outlives the kill.
 func killPIDFileOnCleanup(t *testing.T, path string) {
 	t.Helper()
 	t.Cleanup(func() {
 		b, err := os.ReadFile(path)
-		if err != nil {
+		var pid int
+		if err == nil {
+			_, err = fmt.Sscanf(string(b), "%d", &pid)
+		}
+		if err != nil || pid <= 0 {
+			t.Errorf("hook pid file %s: %q, %v; want a pid to clean up", path, b, err)
 			return
 		}
-		var pid int
-		if _, err := fmt.Sscanf(string(b), "%d", &pid); err == nil && pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		for deadline := time.Now().Add(2 * time.Second); processAlive(pid); {
+			if time.Now().After(deadline) {
+				t.Errorf("hook process %d still running after SIGKILL", pid)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	})
 }
@@ -369,7 +380,7 @@ func TestRunGitPushTimesOutInteractive(t *testing.T) {
 	commitAt(t, repo, time.Now())
 	hooks := t.TempDir()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\necho $ > '"+pidFile+"'\nexec sleep 5\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\necho $$ > '"+pidFile+"'\nexec sleep 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	killPIDFileOnCleanup(t, pidFile)
@@ -433,6 +444,31 @@ func TestGitNetCommandModes(t *testing.T) {
 	}
 }
 
+// A signal scribe inherited as ignored (nohup, a background job of a
+// non-interactive shell) stays ignored: Notify would turn it back on.
+func TestGitNetKeepsIgnoredSignalsIgnored(t *testing.T) {
+	wasIgnored := signal.Ignored(syscall.SIGHUP)
+	t.Cleanup(func() {
+		if wasIgnored {
+			signal.Ignore(syscall.SIGHUP)
+		} else {
+			signal.Reset(syscall.SIGHUP)
+		}
+	})
+	signal.Ignore(syscall.SIGHUP)
+	forceGitMode(t, false)
+
+	g := startGitNet()
+	ignored := signal.Ignored(syscall.SIGHUP)
+	g.finish()
+	if !ignored {
+		t.Fatal("startGitNet re-enabled the ignored SIGHUP")
+	}
+	if !signal.Ignored(syscall.SIGHUP) {
+		t.Fatal("SIGHUP no longer ignored after the command")
+	}
+}
+
 func TestGitNetworkTimeoutEnv(t *testing.T) {
 	for _, tc := range []struct {
 		env  string
@@ -440,6 +476,7 @@ func TestGitNetworkTimeoutEnv(t *testing.T) {
 	}{
 		{"", defaultGitNetworkTimeout},
 		{"15m", 15 * time.Minute},
+		{" 15m\n", 15 * time.Minute},
 		{"bogus", defaultGitNetworkTimeout},
 		{"-1s", defaultGitNetworkTimeout},
 		{"0", defaultGitNetworkTimeout},

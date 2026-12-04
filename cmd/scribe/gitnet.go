@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -44,7 +45,7 @@ const defaultGitNetworkTimeout = 5 * time.Minute
 // gitNetworkTimeout is SCRIBE_GIT_TIMEOUT (a Go duration such as "15m")
 // when it is set to a positive duration, else the default.
 func gitNetworkTimeout() time.Duration {
-	if v := os.Getenv("SCRIBE_GIT_TIMEOUT"); v != "" {
+	if v := strings.TrimSpace(os.Getenv("SCRIBE_GIT_TIMEOUT")); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
@@ -72,7 +73,8 @@ type gitNet struct {
 	scheduled bool
 
 	sigCh    chan os.Signal
-	done     chan struct{}
+	done     chan struct{} // closed by stop: the watcher returns
+	exited   chan struct{} // closed by the watcher on its way out
 	stopOnce sync.Once
 	mu       sync.Mutex
 	sig      os.Signal
@@ -82,10 +84,24 @@ func startGitNet() *gitNet {
 	g := &gitNet{timeout: gitNetworkTimeout(), scheduled: !stdinIsTerminal()}
 	g.ctx, g.cancel = context.WithTimeout(context.Background(), g.timeout)
 	if g.scheduled {
+		// A signal scribe inherited as ignored (nohup, a background job
+		// of a non-interactive shell) stays ignored: Notify would turn it
+		// back on, and the caller asked for it not to stop scribe.
+		var sigs []os.Signal
+		for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+			if !signal.Ignored(s) {
+				sigs = append(sigs, s)
+			}
+		}
+		if len(sigs) == 0 {
+			return g
+		}
 		g.sigCh = make(chan os.Signal, 1)
 		g.done = make(chan struct{})
-		signal.Notify(g.sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+		g.exited = make(chan struct{})
+		signal.Notify(g.sigCh, sigs...)
 		go func() {
+			defer close(g.exited)
 			select {
 			case s := <-g.sigCh:
 				g.setSignal(s)
@@ -127,8 +143,9 @@ func (g *gitNet) killedErr(what string) error {
 }
 
 // stop ends signal handling: the default dispositions are back, so a
-// later signal kills scribe at once. A signal that arrived just before
-// is still recorded.
+// later signal kills scribe at once. It waits for the watcher to exit,
+// so killed() reads a settled answer, and a signal that arrived just
+// before is still recorded.
 func (g *gitNet) stop() {
 	g.stopOnce.Do(func() {
 		if g.sigCh == nil {
@@ -136,6 +153,7 @@ func (g *gitNet) stop() {
 		}
 		signal.Stop(g.sigCh)
 		close(g.done)
+		<-g.exited
 		select {
 		case s := <-g.sigCh:
 			g.setSignal(s)
