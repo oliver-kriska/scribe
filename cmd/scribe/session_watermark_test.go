@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,7 +199,7 @@ func TestFindGrownSessions(t *testing.T) {
 		"missing": map[string]any{"extracted": now.Add(-72 * time.Hour).Format(time.RFC3339), "through_seq": float64(1)},
 	}
 	cfg := SessionMineConfig{RemineMinNewChars: 500, RemineQuietHours: 6}
-	got, err := findGrownSessions(dbPath, processed, cfg, now)
+	got, _, err := findGrownSessions(dbPath, processed, cfg, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,5 +379,222 @@ func TestSessionsLogEntryKeepsPartialOnEqualMark(t *testing.T) {
 	got := sessionsLogEntry(existing, "2026-11-09T00:00:00Z", mineMark{ThroughSeq: 9})
 	if seq, _ := entryThroughSeq(got); seq != 9 || !entryPartial(got) {
 		t.Fatalf("got %#v, want through 9 still partial", got)
+	}
+}
+
+// TestMineGrownSessionsRemineSkip covers #171: a watermarked session
+// ccrider can no longer re-mine is reported once, marked, then skipped
+// silently until ccrider's messages change.
+func TestMineGrownSessionsRemineSkip(t *testing.T) {
+	db, dbPath := newCcriderDB(t)
+	old := time.Now().Add(-48 * time.Hour).Format("2006-01-02 15:04:05.999999999 -0700 MST")
+	emptyRow := insertFixtureSession(t, db, "empty", "/p", 347, old, old, "")
+	rewrittenRow := insertFixtureSession(t, db, "rewritten", "/p", 2, old, old, "")
+	insertSeqMessage(t, db, rewrittenRow, "user", "start", 1)
+	insertSeqMessage(t, db, rewrittenRow, "assistant", "reply", 2)
+
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "wiki", "_sessions_log.json")
+	minedAt := time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)
+	writeLog := map[string]any{"processed": map[string]any{
+		"empty":     map[string]any{"extracted": minedAt, "through_seq": 5387},
+		"rewritten": map[string]any{"extracted": minedAt, "through_seq": 50},
+	}}
+	if err := saveJSONMap(logPath, writeLog); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &ScribeConfig{CcriderDB: dbPath, SessionMine: SessionMineConfig{RemineMaxPerRun: 1, RemineMinNewChars: 1, RemineQuietHours: 6}}
+	run := func() (degraded []string, marks map[string]string) {
+		t.Helper()
+		resetRunOutcome()
+		if mined, _ := (&SyncCmd{}).mineGrownSessions(root, cfg); mined != 0 {
+			t.Fatalf("mined %d sessions, want 0", mined)
+		}
+		degraded, _ = degradedPhases()
+		view, err := loadSessionsLogView(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marks = map[string]string{}
+		for id, entry := range view.processed {
+			marks[id] = entryRemineSkip(entry)
+		}
+		return degraded, marks
+	}
+
+	degraded, marks := run()
+	if len(degraded) != 1 || degraded[0] != "session remine" {
+		t.Fatalf("first run degraded = %v, want only the rewritten session's report", degraded)
+	}
+	if marks["empty"] != remineSkipNoMessages || marks["rewritten"] != remineSkipRewritten {
+		t.Fatalf("first run marks = %v", marks)
+	}
+
+	degraded, marks = run()
+	if len(degraded) != 0 {
+		t.Fatalf("second run degraded = %v, want silent", degraded)
+	}
+	if marks["empty"] != remineSkipNoMessages || marks["rewritten"] != remineSkipRewritten {
+		t.Fatalf("second run must keep the marks, got %v", marks)
+	}
+
+	// ccrider holds the messages again: the empty session's mark clears
+	// and it goes back to the normal path (nothing new past 5387 here).
+	insertSeqMessage(t, db, emptyRow, "user", "back", 5387)
+	degraded, marks = run()
+	if len(degraded) != 0 || marks["empty"] != "" || marks["rewritten"] != remineSkipRewritten {
+		t.Fatalf("after messages reappear: degraded = %v, marks = %v", degraded, marks)
+	}
+
+	// A session marked for no messages that later shows a rewrite below
+	// its watermark changes reason, so it is reported (degraded) once more.
+	lostRow := insertFixtureSession(t, db, "lost", "/p", 10, old, old, "")
+	if err := updateSessionsLog(logPath, func(data map[string]any) {
+		data["processed"].(map[string]any)["lost"] = map[string]any{"extracted": minedAt, "through_seq": 100}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if degraded, marks = run(); len(degraded) != 0 || marks["lost"] != remineSkipNoMessages {
+		t.Fatalf("lost, no messages: degraded = %v, marks = %v", degraded, marks)
+	}
+	insertSeqMessage(t, db, lostRow, "user", "partial", 10)
+	if degraded, marks = run(); len(degraded) != 1 || marks["lost"] != remineSkipRewritten {
+		t.Fatalf("lost, rewritten: degraded = %v, marks = %v", degraded, marks)
+	}
+	if degraded, _ = run(); len(degraded) != 0 {
+		t.Fatalf("lost, rewritten again: degraded = %v, want silent", degraded)
+	}
+}
+
+func TestRemineSkipReason(t *testing.T) {
+	tests := []struct {
+		hasMessages     bool
+		maxSeq, through int
+		want            string
+	}{
+		{false, 0, 100, remineSkipNoMessages},
+		// A real message at sequence 0 (the column's default) is a
+		// rewrite, not a session with no messages.
+		{true, 0, 100, remineSkipRewritten},
+		{true, 50, 100, remineSkipRewritten},
+		{true, 100, 100, ""},
+		{true, 200, 100, ""},
+	}
+	for _, tt := range tests {
+		if got := remineSkipReason(tt.hasMessages, tt.maxSeq, tt.through); got != tt.want {
+			t.Errorf("remineSkipReason(%v, %d, %d) = %q, want %q", tt.hasMessages, tt.maxSeq, tt.through, got, tt.want)
+		}
+	}
+}
+
+// TestFindGrownSessionsSequenceZeroIsNotEmpty: a session whose only
+// message carries sequence 0 (the column default) has messages; MAX = 0
+// must not read as "ccrider lost them".
+func TestFindGrownSessionsSequenceZeroIsNotEmpty(t *testing.T) {
+	db, dbPath := newCcriderDB(t)
+	now := time.Now()
+	old := now.Add(-48 * time.Hour).Format("2006-01-02 15:04:05.999999999 -0700 MST")
+	row := insertFixtureSession(t, db, "seqzero", "/p", 1, old, old, "")
+	insertSeqMessage(t, db, row, "user", "only message", 0)
+	insertFixtureSession(t, db, "empty", "/p", 1, old, old, "")
+
+	processed := map[string]any{
+		"seqzero": map[string]any{"extracted": now.Add(-72 * time.Hour).Format(time.RFC3339), "through_seq": float64(5)},
+		"empty":   map[string]any{"extracted": now.Add(-72 * time.Hour).Format(time.RFC3339), "through_seq": float64(5)},
+	}
+	resetRunOutcome()
+	t.Cleanup(resetRunOutcome)
+	_, skips, err := findGrownSessions(dbPath, processed, SessionMineConfig{RemineMinNewChars: 1, RemineQuietHours: 6}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range skips {
+		got[s.ID] = s.Reason
+	}
+	if got["seqzero"] != remineSkipRewritten || got["empty"] != remineSkipNoMessages {
+		t.Fatalf("skip reasons = %v, want seqzero rewritten and empty no-messages", got)
+	}
+}
+
+// TestMineGrownSessionsRemineSkipReporting covers the review of #171: a
+// no-messages session is normally only a log line, but losing a partial
+// entry's unread remainder, or a burst of sessions losing their
+// messages, degrades the run once. Each run records the newly marked
+// counts by reason.
+func TestMineGrownSessionsRemineSkipReporting(t *testing.T) {
+	origStats := runStats
+	runStats = nil
+	t.Cleanup(func() { runStats = origStats; resetRunOutcome() })
+
+	db, dbPath := newCcriderDB(t)
+	old := time.Now().Add(-48 * time.Hour).Format("2006-01-02 15:04:05.999999999 -0700 MST")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "wiki", "_sessions_log.json")
+	minedAt := time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)
+	cfg := &ScribeConfig{CcriderDB: dbPath, SessionMine: SessionMineConfig{RemineMaxPerRun: 1, RemineMinNewChars: 1, RemineQuietHours: 6}}
+
+	run := func() (degraded []string, noMsgs, rewritten any) {
+		t.Helper()
+		resetRunOutcome()
+		runStats = nil
+		if mined, _ := (&SyncCmd{}).mineGrownSessions(root, cfg); mined != 0 {
+			t.Fatalf("mined %d sessions, want 0", mined)
+		}
+		degraded, _ = degradedPhases()
+		return degraded, runStats["remine_skip_new_no_messages"], runStats["remine_skip_new_rewritten"]
+	}
+	setProcessed := func(entries map[string]any) {
+		t.Helper()
+		if err := saveJSONMap(logPath, map[string]any{"processed": entries}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// One partial entry loses its messages: degraded once, then silent.
+	insertFixtureSession(t, db, "partial", "/p", 10, old, old, "")
+	setProcessed(map[string]any{
+		"partial": map[string]any{"extracted": minedAt, "through_seq": 40, "partial": true},
+	})
+	if degraded, noMsgs, _ := run(); len(degraded) != 1 || noMsgs != 1 {
+		t.Fatalf("partial, first run: degraded = %v, new no-messages = %v; want degraded once, 1", degraded, noMsgs)
+	}
+	if degraded, noMsgs, _ := run(); len(degraded) != 0 || noMsgs != 0 {
+		t.Fatalf("partial, second run: degraded = %v, new no-messages = %v; want silent, 0", degraded, noMsgs)
+	}
+
+	// A burst of non-partial sessions losing their messages: one
+	// degraded report for the whole run, then silent.
+	burst := map[string]any{}
+	for i := range remineSkipMassThreshold + 1 {
+		id := fmt.Sprintf("burst-%d", i)
+		insertFixtureSession(t, db, id, "/p", 10, old, old, "")
+		burst[id] = map[string]any{"extracted": minedAt, "through_seq": 40}
+	}
+	setProcessed(burst)
+	degraded, noMsgs, rewritten := run()
+	if len(degraded) != 1 || noMsgs != remineSkipMassThreshold+1 || rewritten != 0 {
+		t.Fatalf("burst, first run: degraded = %v, stats = %v/%v; want degraded once, %d/0", degraded, noMsgs, rewritten, remineSkipMassThreshold+1)
+	}
+	if degraded, noMsgs, _ := run(); len(degraded) != 0 || noMsgs != 0 {
+		t.Fatalf("burst, second run: degraded = %v, new no-messages = %v; want silent, 0", degraded, noMsgs)
+	}
+
+	// At the threshold, not above it: a log line each, no degraded run.
+	few := map[string]any{}
+	for i := range remineSkipMassThreshold {
+		id := fmt.Sprintf("few-%d", i)
+		insertFixtureSession(t, db, id, "/p", 10, old, old, "")
+		few[id] = map[string]any{"extracted": minedAt, "through_seq": 40}
+	}
+	setProcessed(few)
+	if degraded, noMsgs, _ := run(); len(degraded) != 0 || noMsgs != remineSkipMassThreshold {
+		t.Fatalf("at threshold: degraded = %v, new no-messages = %v; want silent, %d", degraded, noMsgs, remineSkipMassThreshold)
 	}
 }

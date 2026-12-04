@@ -158,7 +158,7 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 		// leaves the repo mid-rebase with conflict markers on disk.
 		resolved, rErr := autoResolveDerivedConflicts(repoPath)
 		if resolved {
-			logMsg("git", "pull conflict on derived file(s) auto-resolved — content regenerates after pull")
+			logMsg("git", "pull conflicts auto-resolved (per-file lines above)")
 			invalidateRepoTrackedCache()
 			afterSHA := gitSHA(repoPath)
 			return true, beforeSHA != "" && afterSHA != "" && beforeSHA != afterSHA, nil
@@ -229,20 +229,23 @@ func autoResolveDerivedConflicts(repoPath string) (bool, error) {
 					_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
 					return false, fmt.Errorf("semantic merge of %s failed (rebase aborted)", f)
 				}
+				logMsg("git", "pull conflict in %s: merged both sides", f)
 				continue
 			}
 			// Either side works — the file regenerates right after the
-			// pull. --theirs picks the local-commit version during a
+			// pull (reports: on the next lint scan). --theirs picks the local-commit version during a
 			// rebase; a delete/modify conflict has no blob to check out,
 			// so fall back to removing (regeneration recreates it).
 			if _, err := runCmdErr(repoPath, "git", "checkout", "--theirs", "--", f); err != nil {
 				_, _ = runCmdErr(repoPath, "git", "rm", "-q", "--", f)
+				logMsg("git", "pull conflict in %s: removed (%s)", f, derivedResolutionNote(f))
 				continue
 			}
 			if _, err := runCmdErr(repoPath, "git", "add", "--", f); err != nil {
 				_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
 				return false, fmt.Errorf("staging %s during auto-resolve failed: %w (rebase aborted)", f, err)
 			}
+			logMsg("git", "pull conflict in %s: kept local side (%s)", f, derivedResolutionNote(f))
 		}
 		// A resolution identical to the upstream side empties the
 		// replayed commit; `rebase --continue` refuses an empty commit,
@@ -367,7 +370,7 @@ func gitAddWiki(root string) bool {
 // gitCommit creates a commit with the given message. Captures stderr so callers
 // see the real reason (pre-commit hook failure, signing issue, nothing staged).
 func gitCommit(root, message string) error {
-	cmd := exec.Command("git", "commit", "-m", message, "--no-gpg-sign") //nolint:noctx // git commit subprocess
+	cmd := exec.Command("git", "commit", "-m", message, "-m", versionTrailer(), "--no-gpg-sign") //nolint:noctx // git commit subprocess
 	cmd.Dir = root
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
