@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	gosync "sync"
 	"time"
@@ -156,29 +157,81 @@ const claudeOAuthTokenVar = "CLAUDE_CODE_OAUTH_TOKEN" //nolint:gosec // env var 
 // exported CLAUDE_CODE_OAUTH_TOKEN always wins. With no token at all,
 // claude keeps using its keychain login.
 func claudeCommandEnv() []string {
-	if os.Getenv(claudeOAuthTokenVar) != "" {
+	// A whitespace-only export is no token: claude would fail to
+	// authenticate with it, so it must not block the configured one.
+	if strings.TrimSpace(os.Getenv(claudeOAuthTokenVar)) != "" {
 		return nil
 	}
 	token := integrationToken("claude")
 	if token == "" {
 		return nil
 	}
-	return append(os.Environ(), claudeOAuthTokenVar+"="+token)
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, claudeOAuthTokenVar+"=")
+	})
+	return append(env, claudeOAuthTokenVar+"="+token)
+}
+
+// minScrubTokenLen keeps scrubClaudeTokens from rewriting ordinary text
+// when a token is configured as a short test value.
+const minScrubTokenLen = 8
+
+// scrubClaudeTokens replaces the exact Claude token values scribe knows
+// about (an exported CLAUDE_CODE_OAUTH_TOKEN, integration_tokens.claude or
+// SCRIBE_CLAUDE_TOKEN) wherever they appear in s. The shape rules in
+// redactSubprocessOutput cover the known token formats; this covers a
+// token in any format.
+func scrubClaudeTokens(s string) string {
+	for _, tok := range []string{strings.TrimSpace(os.Getenv(claudeOAuthTokenVar)), integrationToken("claude")} {
+		if len(tok) >= minScrubTokenLen {
+			s = strings.ReplaceAll(s, tok, defaultRedaction)
+		}
+	}
+	return s
+}
+
+// redactClaudeOutput masks credentials in text taken from a `claude -p`
+// child (the result envelope, stdout/stderr tails) before it goes into an
+// error that reaches cron logs, run records and doctor.
+func redactClaudeOutput(s string) string {
+	if s == "" {
+		return s
+	}
+	return scrubClaudeTokens(redactSubprocessOutput(s))
+}
+
+// claudeFailureReason turns an error envelope's result text into one
+// short line: flattened, credentials masked, control characters removed,
+// then capped. Masking runs before the cap so a cut can't leave the head
+// of a secret behind.
+func claudeFailureReason(result string) string {
+	reason := redactClaudeOutput(strings.Join(strings.Fields(result), " "))
+	return truncateBytes(sanitizeLogLine(reason), 300)
 }
 
 // claudeFailure builds the error for a non-zero `claude -p` exit. The
 // error envelope's result text ("Failed to authenticate: …"), flattened
 // to one line, goes first: the tail behind it is one long JSON line, and
-// run records and doctor truncate long before the result field.
+// run records and doctor truncate long before the result field. Both the
+// reason and the tail are redacted.
 func claudeFailure(err error, env claudeResultEnvelope, envOK bool, tail string) error {
-	// The tail can echo a command line or env dump; mask credentials
-	// before it reaches cron logs and run records.
-	tail = redactSubprocessOutput(tail)
-	reason := strings.Join(strings.Fields(env.Result), " ")
-	if envOK && env.IsError && reason != "" {
-		return fmt.Errorf("claude -p: %w: %s\n%s", err, truncateBytes(reason, 300), tail)
+	tail = redactClaudeOutput(tail)
+	if envOK && env.IsError {
+		if reason := claudeFailureReason(env.Result); reason != "" {
+			return fmt.Errorf("claude -p: %w: %s\n%s", err, reason, tail)
+		}
 	}
 	return fmt.Errorf("claude -p: %w\n%s", err, tail)
+}
+
+// claudeEnvelopeError builds the error for a `claude -p` that exited 0
+// but reported is_error in its envelope. The subtype alone says little
+// ("success" on an auth failure), so the redacted result text follows it.
+func claudeEnvelopeError(env claudeResultEnvelope) error {
+	if reason := claudeFailureReason(env.Result); reason != "" {
+		return fmt.Errorf("claude -p: %s: %s", env.Subtype, reason)
+	}
+	return fmt.Errorf("claude -p: %s", env.Subtype)
 }
 
 func realRunClaude(ctx context.Context, root, prompt, model string, tools []string, timeout time.Duration) (string, error) {
@@ -315,7 +368,7 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 				StderrTail:  tailLines(stderrStr, 50),
 				StdoutTail:  tailLines(stdoutStr, 50),
 			})
-			return env.Result, fmt.Errorf("claude -p: %s", env.Subtype)
+			return env.Result, claudeEnvelopeError(env)
 		}
 
 		entry.OK = true

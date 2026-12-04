@@ -747,6 +747,8 @@ llm_api_key: tok-xxxxxxxx          # single key, covers whichever provider llm.p
 #   claude: "sk-ant-oat01-…"       # from `claude setup-token`; an exported CLAUDE_CODE_OAUTH_TOKEN wins
 ```
 
+**Claude token.** An exported `CLAUDE_CODE_OAUTH_TOKEN` wins over `SCRIBE_CLAUDE_TOKEN`, which wins over `integration_tokens.claude`. claude itself ranks `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` above `CLAUDE_CODE_OAUTH_TOKEN`, so when either is set in the environment scribe runs in, claude authenticates with that and the configured token is ignored.
+
 Resolution order is **env var → this file**: the per-provider env var (or the one `llm.api_key_env` names), then `SCRIBE_LLM_API_KEY`, then `llm_api_keys[<provider>]`, then `llm_api_key`. A one-off `export GROQ_API_KEY=…` still wins, but with the key in this file nothing needs exporting (this is what makes cron work without touching `~/.zshenv`). `chmod 600` it. The key never goes in a KB's `scribe.yaml`.
 
 ### Environment variables

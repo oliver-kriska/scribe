@@ -156,13 +156,15 @@ func TestRedactCommandSecrets(t *testing.T) {
 		{`tool --api-key=xyz789 run`, "xyz789"},
 		{`tool --password "p a s s" run`, "p a s s"},
 		{`curl https://api.example.com/x?access_token=qq11`, "qq11"},
+		{"echo sk-ant-oat01-" + "Zq7pW3nR5tY1uI9oP2aS4dF6gH8jK0lX", "Zq7pW3nR5tY1uI9oP2aS4dF6gH8jK0lX"},
+		{"git push with " + fakeGitHubToken(), fakeGitHubToken()},
 	}
 	for _, c := range cases {
 		got := redactCommandSecrets(c.in)
 		if strings.Contains(got, c.secret) {
 			t.Errorf("redactCommandSecrets(%q) = %q, leaked %q", c.in, got, c.secret)
 		}
-		if !strings.Contains(got, "REDACTED") {
+		if !strings.Contains(strings.ToUpper(got), "REDACTED") {
 			t.Errorf("redactCommandSecrets(%q) = %q, want a REDACTED marker", c.in, got)
 		}
 	}
