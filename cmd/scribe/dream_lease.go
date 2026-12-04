@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -190,4 +193,99 @@ func commitDreamLease(root string, msg string) {
 	if _, err := runCmdErr(root, "git", "commit", "--no-gpg-sign", "-m", msg, "-m", versionTrailer(), "--", "scripts/dream-lease.json"); err != nil {
 		logMsg("dream", "lease commit failed: %v", err)
 	}
+}
+
+// fullDreamCommitPrefix starts the weekly dream's commit subject
+// ("dream: <date> (N files)", built in commitDreamCycle). The hot pass
+// ("dream-hot ...") and the lease commits ("dream: lease ...") never match
+// fullDreamSubjectPattern, which is valid as both git ERE and Go regexp.
+const fullDreamCommitPrefix = "dream"
+
+const fullDreamSubjectPattern = "^" + fullDreamCommitPrefix + `: [0-9]{4}-[0-9]{2}-[0-9]{2} \([0-9]+ files\)$`
+
+var fullDreamSubjectRe = regexp.MustCompile(fullDreamSubjectPattern)
+
+// dreamScheduleInterval is the weekly dream slot (cron.go).
+const dreamScheduleInterval = 7 * 24 * time.Hour
+
+// teamDreamWindow is how recent a teammate's full dream must be for this
+// machine to skip its own. A skip delays the next dream by at most one more
+// weekly slot, so window + interval must stay within fullDreamMaxGap or a
+// working team reads as stale. 2 days leaves a day of slack under that
+// budget (cron jitter, a late wake from sleep) and still covers the 29-hour
+// gap of #175 (TestTeamDreamWindowFitsFreshnessBudget).
+const teamDreamWindow = 2 * 24 * time.Hour
+
+type fullDreamCommit struct {
+	When   time.Time // author date: a rebase rewrites the committer date
+	Author string    // teammate-controlled: sanitized and capped for logs
+}
+
+// fullDreamAuthorMaxBytes caps the author name that reaches logMsg, the
+// skip run record and doctor output.
+const fullDreamAuthorMaxBytes = 64
+
+// fullDreamCommitPaths is what commitDreamCycle can commit: gitAddWiki
+// stages stagedContentDirs plus the auto-staged special files (log.md among
+// them), and a dream only commits when wikiDirs or log.md changed. Limiting
+// the git log to these paths keeps an empty commit, or one touching only
+// unrelated files, from passing for a dream because of its subject.
+func fullDreamCommitPaths() []string {
+	return append(stagedContentDirs(), autoStagedSpecialFiles()...)
+}
+
+// teamDreamClockSkew is how far in the future a teammate's author date may
+// be. A later date means a wrong clock; counting it would stop every dream
+// until real time catches up.
+const teamDreamClockSkew = time.Hour
+
+// lastFullDreamCommit returns the newest full-dream commit on HEAD authored
+// between since and now+teamDreamClockSkew that changed a path a dream
+// commits (fullDreamCommitPaths). One bounded, local git log: --since filters on the
+// committer date, which is never earlier than the author date, so it is a
+// safe pre-filter; the author date decides. Any git error (non-git root,
+// broken repo) reports none: fail-open costs at most one extra dream, the
+// behavior before this check existed.
+func lastFullDreamCommit(root string, since, now time.Time) (fullDreamCommit, bool) {
+	paths := fullDreamCommitPaths()
+	args := make([]string, 0, 9+len(paths))
+	args = append(args, "log", "-n", "20", "-E",
+		"--grep="+fullDreamSubjectPattern,
+		"--since="+since.UTC().Format(time.RFC3339),
+		"--format=%at%x09%an%x09%s", "HEAD", "--")
+	args = append(args, paths...)
+	out, err := runCmdErr(root, "git", args...)
+	if err != nil {
+		return fullDreamCommit{}, false
+	}
+	var newest fullDreamCommit
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.SplitN(line, "\t", 3)
+		if len(fields) != 3 || !fullDreamSubjectRe.MatchString(fields[2]) {
+			continue
+		}
+		secs, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			continue
+		}
+		when := time.Unix(secs, 0)
+		if when.Before(since) || when.After(now.Add(teamDreamClockSkew)) || !when.After(newest.When) {
+			continue
+		}
+		// %an is whatever the teammate configured: an ESC or CR in it would
+		// forge or hide lines in logs and doctor output.
+		newest = fullDreamCommit{When: when, Author: truncateBytes(sanitizeLogLine(fields[1]), fullDreamAuthorMaxBytes)}
+	}
+	return newest, !newest.When.IsZero()
+}
+
+// teamDreamSkipReason reports whether a full dream already ran on the
+// shared branch inside teamDreamWindow. Call it after a pull. Best-effort
+// like the lease: a dream whose push failed is invisible to teammates.
+func teamDreamSkipReason(root string, now time.Time) (string, bool) {
+	c, ok := lastFullDreamCommit(root, now.Add(-teamDreamWindow), now)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("full dream already ran %s by %s", c.When.Format("2006-01-02"), c.Author), true
 }

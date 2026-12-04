@@ -91,7 +91,7 @@ func (c *DoctorCmd) Run() error {
 			all = append(all, checkState(root, cfg)...)
 			all = append(all, checkUnpushedWork(root, time.Now(), unpushedKeptLocal(root, cfg))...)
 		case "freshness":
-			all = append(all, checkFreshness(root, time.Now())...)
+			all = append(all, checkFreshness(root, time.Now(), cfg.Team)...)
 			all = append(all, checkQMDIndex(root, time.Now())...)
 			all = append(all, checkProviderMining(cfg, time.Now())...)
 		case "errors":
@@ -1400,16 +1400,23 @@ type freshnessSpec struct {
 	// "dream" key — the daily run would hide a weekly one that stopped.
 	// `sync --sessions` stays inclusive: it extracts projects too.
 	Exclusive bool
-	Label     string
-	MaxGap    time.Duration
-	Fix       string
+	// TeamCommit lets a team KB count a full-dream commit on the shared
+	// branch (any machine) as a run: the dream runs once per team.
+	TeamCommit bool
+	Label      string
+	MaxGap     time.Duration
+	Fix        string
 }
+
+// fullDreamMaxGap is doctor's budget for the weekly dream. teamDreamWindow
+// plus one weekly slot must fit inside it (see dream_lease.go).
+const fullDreamMaxGap = 10 * 24 * time.Hour
 
 var freshnessSpecs = []freshnessSpec{
 	{Command: "sync", Label: "sync (projects)", MaxGap: 6 * time.Hour, Fix: "scribe sync"},
 	{Command: "sync", ArgFlag: "--sessions", Label: "sync (sessions)", MaxGap: 36 * time.Hour, Fix: "scribe sync --sessions"},
 	{Command: "lint", Label: "lint", MaxGap: 48 * time.Hour, Fix: "scribe lint"},
-	{Command: "dream", Label: "dream", MaxGap: 10 * 24 * time.Hour, Fix: "scribe dream"},
+	{Command: "dream", TeamCommit: true, Label: "dream", MaxGap: fullDreamMaxGap, Fix: "scribe dream"},
 	{Command: "dream", ArgFlag: "--hot", Exclusive: true, Label: "dream (hot)", MaxGap: 36 * time.Hour, Fix: "scribe dream --hot"},
 	{Command: "capture", Label: "capture", MaxGap: 12 * time.Hour, Fix: "scribe capture --fetch"},
 	{Command: "commit", Label: "commit", MaxGap: 6 * time.Hour, Fix: "scribe commit"},
@@ -1795,7 +1802,7 @@ func truncateError(msg string) string {
 	return msg
 }
 
-func checkFreshness(root string, now time.Time) []check {
+func checkFreshness(root string, now time.Time, team bool) []check {
 	records, err := loadRunRecords(root)
 	if err != nil {
 		return []check{{
@@ -1811,7 +1818,16 @@ func checkFreshness(root string, now time.Time) []check {
 			key = spec.Command + " " + spec.ArgFlag
 		}
 		lastOk := records[key]
+		teamAuthor := ""
+		if team && spec.TeamCommit {
+			if c, ok := lastFullDreamCommit(root, now.Add(-spec.MaxGap), now); ok && c.When.After(lastOk) {
+				lastOk, teamAuthor = c.When, c.Author
+			}
+		}
 		status, detail := classifyFreshness(lastOk, now, spec.MaxGap)
+		if teamAuthor != "" {
+			detail += " (team: " + teamAuthor + ")"
+		}
 		ck := check{Section: "freshness", Name: spec.Label, Status: status, Detail: detail}
 		if status != statusOK {
 			ck.Fix = spec.Fix
