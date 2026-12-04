@@ -285,7 +285,7 @@ owner</a> and <a
 href="https://getscribe.dev/setup.md#team-member-clone-and-onboard">Team
 member</a> for a shared KB. The mechanics are identical; only who runs
 step 1 differs.</p>
-<p>Four guarantees switch on with <code>team: true</code>, and each
+<p>Five guarantees switch on with <code>team: true</code>, and each
 fails silently when it is missing:</p>
 <div class="table-scroll"><table>
 <thead>
@@ -322,6 +322,13 @@ credential gate, or LLM routing applies to every machine silently.</td>
 <td>credential-shaped values held back from commits</td>
 <td>Articles carrying a real-looking token commit straight into shared
 history.</td>
+</tr>
+<tr>
+<td>Merge driver</td>
+<td><code>.gitattributes</code> maps KB files to
+<code>merge=scribe</code></td>
+<td>Two machines editing one article stop every later pull until a
+person merges it.</td>
 </tr>
 </tbody>
 </table></div>
@@ -437,6 +444,13 @@ what is not</h2>
 <td>extraction ledger; a revision a teammate already did is skipped</td>
 </tr>
 <tr>
+<td><code>sync</code> contextualize (raw articles)</td>
+<td><strong>yes</strong></td>
+<td>each machine adds the retrieval-context block only to raw articles
+its own commits added; a teammate's article still unmarked after 7 to 14
+days is taken over</td>
+</tr>
+<tr>
 <td><code>sync --sessions</code></td>
 <td>no</td>
 <td>—</td>
@@ -472,7 +486,32 @@ one machine only</td>
 </tr>
 </tbody>
 </table></div>
-<p>Conflicts on scribe-managed shared files are handled by class:</p>
+<h3 id="how-a-pull-merges-concurrent-writes">How a pull merges
+concurrent writes</h3>
+<p>Two layers settle conflicts without a person. Neither calls an LLM or
+the network.</p>
+<p><strong>The merge driver.</strong> A team KB's
+<code>.gitattributes</code> maps every <code>*.md</code> file and the
+shared JSON logs to <code>merge=scribe</code>, and each clone's
+<code>.git/config</code> points <code>merge.scribe.driver</code> at
+<code>scribe merge-file</code>. Git calls it for each conflicted file in
+any merge, so scribe's own pull and a hand-run <code>git pull</code>
+resolve the same way. Every merger is symmetric: two machines resolving
+one conflict from opposite sides write the same bytes.
+<code>scribe init --team</code> writes the <code>.gitattributes</code>
+lines; on an older team KB the next sync adds the missing ones and
+commits them, and leaves a pattern that already sets its own merge
+attribute alone. <code>init</code> and every sync with a remote set the
+<code>.git/config</code> entry. A clone without it gets git's built-in
+merge; a binary too old to know <code>merge-file</code> falls back to
+<code>git merge-file</code>.</p>
+<p><strong>The pull fallback.</strong> What the driver does not settle
+(derived files, delete/modify conflicts, an autostash that will not
+re-apply) scribe's own pull resolves by the same classes, then continues
+the rebase. A conflict it cannot place aborts the rebase and names the
+files, so cron never leaves a half-finished rebase with conflict markers
+on disk. Each auto-resolved file gets one log line saying whether both
+sides were merged or one was kept.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -482,62 +521,152 @@ one machine only</td>
 </thead>
 <tbody>
 <tr>
-<td><code>wiki/_index.md</code>, <code>wiki/_backlinks.json</code>,
-<code>wiki/_digest.md</code>, <code>wiki/_hot.md</code></td>
-<td>either side wins — content regenerates after the pull</td>
+<td>Articles in the wiki content dirs</td>
+<td>Frontmatter key by key: <code>related</code>, <code>sources</code>,
+<code>tags</code> and <code>aliases</code> as a three-way union (a link
+one side removed stays removed); the later <code>updated</code> wins;
+any other machine-maintained key keeps the value that sorts first, and
+the pick is logged. Body: a three-way text merge. Where both sides
+rewrote the same lines, one side stays in place and the other's text
+moves to a dated <code>## Merged from another machine</code>
+section.</td>
+</tr>
+<tr>
+<td>Human-owned keys: <code>title</code>, <code>status</code>,
+<code>superseded_by</code>, <code>verdict</code>,
+<code>index_tier_override</code></td>
+<td>Two different values stay a conflict for a person.</td>
+</tr>
+<tr>
+<td><code>raw/articles/*.md</code></td>
+<td>Merged like an article; the contextualize retrieval-context block is
+picked, not merged.</td>
+</tr>
+<tr>
+<td><code>log.md</code>, <code>wiki/_unfetched-links.md</code>,
+<code>projects/*/learnings.md</code>,
+<code>projects/*/decisions-log.md</code></td>
+<td>Union of both sides; entries stay whole, archived entries stay
+out.</td>
 </tr>
 <tr>
 <td><code>wiki/_sessions_log.json</code>,
 <code>wiki/_codex_sessions_log.json</code></td>
-<td>merged semantically — <code>processed</code> unions, later
-<code>last_scan</code> wins</td>
+<td>Merged semantically: <code>processed</code> unions, the later
+<code>last_scan</code> and the higher re-mine watermark win.</td>
+</tr>
+<tr>
+<td><code>wiki/_contextualized_log.json</code>,
+<code>wiki/_contextualized_wiki_log.json</code>,
+<code>wiki/_absorb_log.json</code></td>
+<td>Entries union; the newer entry wins per key.</td>
+</tr>
+<tr>
+<td><code>wiki/_extraction_outcomes.json</code></td>
+<td>Entries union, oldest first.</td>
 </tr>
 <tr>
 <td><code>scripts/extraction-ledger.json</code></td>
-<td>merged semantically</td>
+<td>Merged semantically.</td>
 </tr>
 <tr>
 <td><code>scripts/dream-lease.json</code></td>
-<td>merged semantically, remote wins the claim</td>
+<td>Resolved by scribe's pull only (not the driver): the remote's claim
+wins.</td>
 </tr>
 <tr>
-<td><code>log.md</code></td>
-<td>union of both sides' lines</td>
+<td><code>wiki/_index.md</code>, <code>wiki/_backlinks.json</code>,
+<code>wiki/_digest.md</code>, <code>wiki/_hot.md</code>,
+<code>NEEDS-ATTENTION.md</code></td>
+<td>Either side; the content regenerates after the pull.</td>
+</tr>
+<tr>
+<td><code>wiki/_duplicates.md</code>,
+<code>wiki/_identity-proposals.md</code></td>
+<td>Either side; the next lint run rebuilds the report.</td>
 </tr>
 <tr>
 <td><code>scripts/projects.json</code></td>
-<td>never shared</td>
+<td>Never shared.</td>
+</tr>
+<tr>
+<td>Delete/modify on any KB file above</td>
+<td>The modified side is kept, except on a derived file the KB's own
+<code>.gitignore</code> lists: there the delete wins and the local copy
+stays on disk, untracked.</td>
+</tr>
+<tr>
+<td>Anything else</td>
+<td>Git's text merge. Non-overlapping edits merge; an overlap aborts the
+pull for a person.</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="known-limitations">Known limitations</h3>
-<p>Honest ones, accurate as of 2026-10-23:</p>
+<h3 id="when-git-is-mid-operation-slow-or-stuck">When git is
+mid-operation, slow, or stuck</h3>
 <ul>
-<li><p><strong>Some accumulating files are still not
-merge-aware.</strong> <code>wiki/_unfetched-links.md</code>,
-<code>wiki/_identity-proposals.md</code>,
-<code>wiki/_absorb_log.json</code>,
-<code>wiki/_extraction_outcomes.json</code>,
-<code>wiki/_contextualized_log.json</code> and the file inbox's
-<code>raw/inbox/.inbox-state.json</code> are committed, grow from every
-machine, and have no registered conflict handler. The list is not
-exhaustive.</p>
-<p>An unregistered conflict aborts the rebase, and until it is resolved
-every later pull fails on the same conflict while local commits pile up
-— so resolve one promptly with the <a
-href="#divergence-is-normal">divergence recipe</a> rather than letting
-it sit. In practice these files change far less often than the session
-ledgers did, so collisions are occasional rather than daily.</p>
-<p>The session-mining ledgers, whose <code>last_scan</code> field is
-rewritten on every <code>sync --sessions</code> run, now merge
-semantically: processed IDs union and the later scan time survives.
-<code>wiki/_hot.md</code> is regenerated from either side.</p></li>
-<li><p><strong><code>scribe commit</code> does not inspect git state
-before committing.</strong> If a rebase is paused or <code>HEAD</code>
-is detached, cron will keep committing onto it and the branch will not
-advance. Never leave a rebase half-finished on a machine whose cron is
-running — see below.</p></li>
-<li><p><strong>The file inbox is shared and only deduplicated after a
+<li><strong>A rebase you started is yours.</strong> scribe never
+continues, finishes or aborts it. While a rebase or merge is in
+progress, or unmerged paths exist, sync logs one
+<code>sync paused</code> line, writes no KB file and records the run as
+degraded; <code>scribe commit</code> stages and commits nothing and
+exits non-zero. On a detached HEAD, sync runs every phase but commits
+nothing. <code>scribe doctor</code> shows
+<code>rebase-in-progress</code> and <code>unmerged-paths</code>
+rows.</li>
+<li><strong>A rebase an interrupted scribe pull left is
+scribe's.</strong> The next sync aborts it and pulls again. One pull
+runs per repository at a time.</li>
+<li><strong>Network calls are bounded.</strong> <code>git pull</code>
+and <code>git push</code> stop after 5 minutes;
+<code>SCRIBE_GIT_TIMEOUT=15m</code> raises the limit. Scheduled runs
+have no terminal, so git prompts are off and ssh runs with
+<code>BatchMode=yes</code> unless you set <code>core.sshCommand</code>
+or <code>GIT_SSH_COMMAND</code>. A key with a passphrase must be in
+ssh-agent or the macOS Keychain; HTTPS credential helpers keep
+working.</li>
+<li><strong>Unpushed work is flagged.</strong> Sync pushes commits that
+earlier runs left behind. <code>scribe doctor</code>'s
+<code>unpushed-work</code> row fails once the oldest local commit has
+waited more than 6 hours and a sync has tried to push since, and sync
+posts a macOS notification at most once a day while it stays stuck.</li>
+<li><strong>Version skew is visible.</strong> Every scribe commit
+carries a <code>Scribe-Version</code> trailer. In a team KB,
+<code>scribe doctor</code>'s <code>team-versions</code> row reads the
+last 14 days of commits and names any member on a newer release, an
+older one, or a dev build.</li>
+</ul>
+<h3 id="known-limitations">Known limitations</h3>
+<p>Honest ones, accurate as of 2026-12-04:</p>
+<ul>
+<li><strong>A KB that is a linked git worktree or a submodule never
+pulls.</strong> Its <code>.git</code> is a file, not a directory, and
+scribe's pull, its merge-driver setup and the dream-lease commit all
+check for a directory. Sync still pauses during your rebase there, and a
+submodule checkout on a detached HEAD commits nothing until it is on a
+branch. Keep a multi-writer KB in an ordinary clone.</li>
+<li><strong>Articles merge only through the driver.</strong> On a clone
+without the <code>merge=scribe</code> lines or the
+<code>.git/config</code> entry, an article conflict aborts the pull. So
+does a merge the driver cannot settle: a human-owned key set two
+different ways, frontmatter that does not parse, or one side that
+dropped its frontmatter block. A shared JSON log with a side that will
+not parse aborts the pull too, rather than drop that side's
+entries.</li>
+<li><strong>Two committed state files have no conflict handler.</strong>
+<code>raw/inbox/.inbox-state.json</code> and
+<code>scripts/imessage-state.json</code> grow from every machine that
+drains the shared inbox or captures, and an overlapping edit aborts the
+pull. Until it is resolved every later pull fails on the same conflict
+while local commits pile up (the <code>unpushed-work</code> row flags
+it), so resolve it promptly with the <a
+href="#divergence-is-normal">divergence recipe</a>.</li>
+<li><strong>An overlapping body edit is kept, not reconciled.</strong>
+When both machines rewrote the same lines of an article, the driver
+keeps one version in place by sort order and appends the other under
+<code>## Merged from another machine</code>. Nothing is lost, but a
+person has to read the two and pick.</li>
+<li><strong>The file inbox is shared and only deduplicated after a
 pull.</strong> <code>ingest.inbox_path</code> (default
 <code>raw/inbox</code>) is inside the committed tree, and every
 <code>scribe sync</code> drains it. A content-hash index
@@ -548,8 +677,8 @@ drain will both convert it, producing duplicate articles. Drop files in
 on the maintenance machine, or accept the occasional duplicate. Note
 this is <em>not</em> what <code>scribe ingest drain</code> handles —
 that job works on <code>output/inbox</code>, which is gitignored and
-strictly machine-local, so it needs no coordination.</p></li>
-<li><p><strong><code>capture</code> is coordinated by convention
+strictly machine-local, so it needs no coordination.</li>
+<li><strong><code>capture</code> is coordinated by convention
 only.</strong> Nothing stops two machines running it against the same
 KB. In a team KB the committed <code>capture</code> block is ignored, so
 capture runs only where <code>scribe.local.yaml</code> (or
@@ -558,7 +687,7 @@ machines both capture. Its cursor,
 <code>scripts/imessage-state.json</code>, records captured URLs and is
 committed, so a machine that has pulled it skips URLs already taken. It
 has no conflict handler, though, so two machines capturing between pulls
-can ingest the same URL twice and conflict on that file.</p></li>
+can ingest the same URL twice and conflict on that file.</li>
 </ul>
 <h2 id="operating-rules-for-a-multi-writer-kb">Operating rules for a
 multi-writer KB</h2>
@@ -582,14 +711,17 @@ always pulls with <code>--rebase --autostash</code>; a hand-run
 <code>git pull</code> does not, and fails on a diverged clone. On every
 writer:</p>
 <pre class="sh"><code>git config pull.rebase true
-git config rebase.autoStash true</code></pre></li>
+git config rebase.autoStash true</code></pre>
+<p>With the merge driver registered, that hand-run pull merges KB files
+the same way cron's does.</p></li>
 <li><p><strong>Stop cron before any manual git surgery.</strong>
 <code>scribe cron uninstall</code>, do the work, verify,
 <code>scribe cron install</code>. On Linux that command only removes
 macOS LaunchAgents — it prints success while cron keeps firing. Comment
 out the scribe block in <code>crontab -e</code> instead, and restore it
-afterwards. A paused rebase plus a live <code>commit</code> job is the
-one failure mode that compounds silently.</p></li>
+afterwards. scribe holds still during a rebase or merge you started
+(sync pauses, <code>commit</code> stages nothing), but a reset or branch
+switch can still race a job that is already running.</p></li>
 <li><p><strong>Credentials never go in a KB.</strong> Provider keys live
 in <code>~/.config/scribe/config.yaml</code> or the environment, per
 machine.</p></li>

@@ -23,12 +23,12 @@ The expensive half of the job was never deciding. It's rebuilding the context yo
 Three stages, one pipeline:
 
 1. **Capture** — four input streams, all on cron: git repos, coding-agent sessions, iMessage self-chat URLs, drop files.
-2. **Triage + extract** — FTS5 keyword-density scoring rejects boilerplate session candidates before any LLM call. Cheap sessions cost nothing, so the inference bill scales with signal, not session count. Sessions and project changes use bounded extraction envelopes; after each successful session mine, Go checkpoints its processed mark so the next run skips it. Raw articles and drop files use a two-pass absorb that grounds facts, then fans dense sources into entity-first wiki pages.
+2. **Triage + extract** — FTS5 keyword-density scoring rejects boilerplate session candidates before any LLM call. Cheap sessions cost nothing, so the inference bill scales with signal, not session count. Sessions and project changes use bounded extraction envelopes; after each successful session mine, Go checkpoints its processed mark and the last message the model saw, so the next run skips the session and a later re-mine pass reads only what it added since. Raw articles and drop files use a two-pass absorb that grounds facts, then fans dense sources into entity-first wiki pages.
 3. **Compile + index** — auto-generated wikilinks, backlinks JSON, retrieval-context paragraphs spliced into every article. `qmd` reindexes, and the next agent session reads what scribe just wrote (`CLAUDE.md` / `AGENTS.md`).
 
 ## What makes scribe different
 
-- **Your agents become context-aware across sessions.** `scribe init` writes maintained handshake blocks into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.config/amp/AGENTS.md` that tell Claude Code, Codex, and Amp to query your KB before recommending a library, proposing an architecture, or reproducing a pattern.
+- **Your agents become context-aware across sessions.** `scribe init` writes maintained handshake blocks into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.config/amp/AGENTS.md` that tell Claude Code, Codex, and Amp to run one KB query before their first file edit, and to query it again before recommending a library, proposing an architecture, or reproducing a pattern.
 - **Runs itself on cron.** Hourly auto-commits, 2-hourly project extraction, 3×/day session mining, a weekly Dream cycle for consolidation with a daily hot-domain pass in between. launchd on macOS, systemd/crontab on Linux. Run records distinguish clean runs from degraded ones where a unit of work was lost, repeated, or deferred.
 - **Knowledge compounds across projects.** One cross-project KB, not siloed per repo. Solve the oban idempotency bug in project A on Monday; the agent finds your fix on Friday when the same shape comes up in project B.
 - **Fully local-capable — 100% Ollama.** Every LLM op — per-project extraction, absorb (contextualize, atomic facts, pass-2), dream, assess, deep, session-mine, relations migrate — runs end-to-end against a local Ollama server. There is no remaining `claude -p` callsite in the normal sync flow. A single line in `scribe.yaml` flips the whole pipeline: `llm.provider: ollama`. Zero API spend.
@@ -106,6 +106,8 @@ The mechanisms:
 - **A teammate's unrelated repo never leaks in.** Discovered projects start pending. `allowed_remotes` and source filters gate discovery by git-remote identity, and `scribe projects {list,approve,ignore,review}` controls what enters the pipeline, so a side project or a client checkout never lands in the shared KB without an approve.
 - **Curate privately, promote deliberately.** `scribe promote <article> --to ~/team-kb` copies a page from your personal KB into the shared one, provenance recorded. Derived and coordination files are refused as sources, so the team KB fills with what you meant to publish, not your working scratch.
 - **One machine consolidates, no server.** The weekly Dream consolidation rewrites, merges, and prunes the whole wiki, so exactly one machine should run it. A committed leader lease in the repo elects that machine: no etcd, no lock server, and two laptops never race to rewrite the same wiki at 02:00 Sunday.
+- **Pulls merge by file class, not by hand.** Every machine's cron commits in the same minutes, so concurrent edits are the normal case. A team KB registers `scribe merge-file` as a git merge driver, and every pull — cron's or a hand-run `git pull` — merges KB files by class: article frontmatter key by key (`related` and `tags` as a three-way union, the later `updated` wins), bodies as a three-way text merge, logs and rolling memory as a union, regenerated files by either side. No LLM, no network, and both machines write the same bytes. A key a person owns (`title`, `status`, `verdict`) set two different ways still waits for a person. Every class is in [Topologies](https://getscribe.dev/topologies.md).
+- **Stuck work doesn't stay hidden.** Start a rebase and scribe holds still on that machine: sync writes no KB file and `scribe commit` stages nothing until you finish. A rebase a killed scribe pull left behind is aborted on the next sync, and `git pull` and `push` stop after 5 minutes. `scribe doctor` fails a machine whose commits have waited more than 6 hours to push, and because every scribe commit carries a `Scribe-Version` trailer, it names any teammate running a different release.
 
 ### Scribe for Teams — early access
 
@@ -202,7 +204,7 @@ qmd query "how did I solve the oban idempotency bug last quarter"
 
 ## The command surface
 
-79 command paths, one binary. The ones you'll actually type:
+83 command paths, one binary. The ones you'll actually type:
 
 ```
 scribe init --bind          # bootstrap a KB, wire the agent handshake
@@ -216,10 +218,11 @@ scribe dream                # weekly 4-phase consolidation
 scribe capture              # pull self-sent iMessage links (macOS)
 scribe ingest drain         # fetch queued URLs into raw/articles/
 scribe relations migrate    # classify `related:` into typed edges
+scribe eval retrieval       # hit@5 / MRR: does KB search find the right article?
 scribe cron install / uninstall / status
 ```
 
-Run `scribe --help` to see all 79. `scribe cron install` puts the boring ones on a schedule so you never type them again.
+Run `scribe --help` to see all 83. `scribe cron install` puts the boring ones on a schedule so you never type them again.
 
 ## In practice
 
@@ -234,11 +237,11 @@ After `scribe init` + `scribe cron install`, five things happen on their own. Ne
 
 1. **Discovery — scribe finds every project you've already touched (Claude Code + Codex).** Walks `~/.claude/projects/` and `~/.codex/sessions/` — reading the `session_meta` event at the head of each rollout to extract a verbatim `cwd`. Cross-agent projects collapse to a single manifest entry tagged `discovered_from: both`. Every git repo you've opened in either CLI becomes a tracked project automatically.
 
-2. **The agent handshake — your tools write the notes for you (Claude Code + Codex + Amp).** `scribe init` appends maintained blocks to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.config/amp/AGENTS.md`. Those blocks tell Claude Code, Codex, and Amp to (a) query your KB before recommending a library or making a decision and (b) write reusable knowledge back as a drop file to `.claude/<your-kb-name>/YYYY-MM-DD-{slug}.md` with structured frontmatter.
+2. **The agent handshake — your tools write the notes for you (Claude Code + Codex + Amp).** `scribe init` appends maintained blocks to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.config/amp/AGENTS.md`. Those blocks tell Claude Code, Codex, and Amp to (a) run one KB query before the first file edit, and query it again before recommending a library or making a decision, and (b) write reusable knowledge back as a drop file to `.claude/<your-kb-name>/YYYY-MM-DD-{slug}.md` with structured frontmatter.
 
 3. **Cron sweeps — drop files + research notes flow into the absorb pipeline.** Every 2 hours `scribe sync` visits each tracked project and globs `.claude/<your-kb-name>/*.md` and `.claude/research/**/*.md`. New files are fed through the same two-pass absorb; per-project timestamps track what's new.
 
-4. **Auto-publish — your private KB repo commits and pushes itself.** `scribe commit` runs hourly: stages every change, builds a structured commit message, and `git push`es to your origin (GitHub, Gitea, or Forgejo — no scribe-hosted backend). On non-fast-forward, it runs `git pull --rebase` and retries once; force-push is never attempted.
+4. **Auto-publish — your private KB repo commits and pushes itself.** `scribe commit` runs hourly: stages every change, builds a structured commit message, and `git push`es to your origin (GitHub, Gitea, or Forgejo — no scribe-hosted backend). On non-fast-forward, it runs `git pull --rebase` and retries once; force-push is never attempted. While a rebase or merge is in progress, or `HEAD` is detached, it stages and commits nothing, so a paused rebase never picks up unrelated edits.
 
 5. **Weekly cleanup — Dream cycle prunes, merges, breaks down (Ollama-capable).** Sundays at 02:00, `scribe dream` runs a 4-phase consolidation (ORIENT → SIGNAL → CONSOLIDATE → PRUNE + INDEX). A Go orchestrator inlines the orient packet into one bounded prompt and parses one `EnvelopeV2` JSON document back — verified end-to-end on a 7,472-article KB in ~70s on `gemma3:12b`. Links that differ from a title only by case or separators are rewritten in Go before the model starts, so its link work goes to the ones that need judgment.
 
@@ -279,7 +282,7 @@ The complete runbook tells the agent which actions still require a human, such
 as provider sign-in, private-repository creation, API-key entry, macOS Full Disk
 Access, and saving Linux crontab entries.
 
-Or via shell installer: `curl -fsSL https://raw.githubusercontent.com/oliver-kriska/scribe/main/install.sh | bash`
+Or via shell installer, which verifies the release signature when `cosign` is installed: `curl -fsSL https://raw.githubusercontent.com/oliver-kriska/scribe/main/install.sh | bash`
 
 ## Compared with alternatives
 
@@ -310,7 +313,7 @@ No. Every LLM op in scribe — per-project extraction, absorb (contextualize, at
 Zero on the local-mode path (Ollama) for the entire pipeline. On a hosted OpenAI-compatible API, a full week of work billed ~$0.55 (Together); on the Anthropic path the same week billed ~$103.57 ($104.12 across all three paths) — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed $1.16. Routing is per-op in `scribe.yaml`, so the bill follows what you point at a paid provider, not how many KBs you run, and the paths handled different volumes — read each as what it actually billed, not a like-for-like race. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with `scribe sync --dry-run --estimate`: it prices project extraction, session mining (with `--sessions`) and absorb from your own ledger's per-call medians; `scribe cost` reconciles every token to the cent across providers and KBs.
 
 **Can a team share one KB safely?**
-Yes. A small team points every machine at one git-backed KB. A trust layer treats shared `scribe.yaml` as untrusted by default (config that repoints inference or widens ingest paths reverts until approved); a deterministic secret-scan gate holds credentials back before they hit shared git history; `allowed_remotes` keeps a teammate's unrelated or client repo out; `scribe promote` moves curated pages over with provenance; and a committed leader lease elects the single machine that runs the weekly consolidation — no server, no etcd.
+Yes. A small team points every machine at one git-backed KB. A trust layer treats shared `scribe.yaml` as untrusted by default (config that repoints inference or widens ingest paths reverts until approved); a deterministic secret-scan gate holds credentials back before they hit shared git history; `allowed_remotes` keeps a teammate's unrelated or client repo out; `scribe promote` moves curated pages over with provenance; and a committed leader lease elects the single machine that runs the weekly consolidation — no server, no etcd. Pulls merge KB files by class through a git merge driver (`scribe merge-file`), so cron commits landing from every machine at once do not stop the team's syncs; only a key a person owns, such as `title` or `status`, set two different ways waits for a person.
 
 **How do I know what it writes is true?**
 You audit it the way you audit code, because it's shaped like code: markdown in git, diffable, deletable. Articles carry their provenance in frontmatter — the session or commit they came from — and the raw source stays verbatim under `raw/` next to the wiki page written from it. Wrongness gets mechanisms, not hope: `scribe contradictions list` surfaces articles that disagree with each other, `scribe stale list` tracks what has decayed, `scribe lint` enforces structure and frontmatter, and the weekly Dream cycle merges near-duplicates and prunes stubs instead of letting them pile up. When an article is wrong, `git rm` it — it's a file, not a row in a vector store.
@@ -325,7 +328,7 @@ Yes. macOS gets LaunchAgents via `scribe cron install`; Linux gets paste-ready c
 In a plain git repo of markdown files at whatever path you pass to `scribe init`. Push it to your own GitHub, Gitea, or Forgejo — there's no SaaS account, no cloud sync, no vendor lock-in. Open it in Obsidian, VS Code, vim, or mdbook.
 
 **What does the cron schedule look like?**
-Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, three times a day mine coding-agent sessions via ccrider — plus direct Codex CLI rollouts when opted in — every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday with a daily hot-domain pass in between, a daily health report that writes any failing check to `NEEDS-ATTENTION.md` in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction.
+Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, three times a day mine coding-agent sessions via ccrider — plus direct Codex CLI rollouts when opted in — every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday with a daily hot-domain pass in between, a daily health report that writes any failing check to a per-machine `NEEDS-ATTENTION.md` in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction.
 
 **Is scribe an alternative to RAG for a personal knowledge base?**
 Yes. scribe is a compiled knowledge base, not a retrieval pipeline — it writes curated markdown articles into a git repo instead of chunking documents into a vector database, so there is no vector DB to run: qmd keeps its BM25 and embedding index in one local SQLite file that scribe refreshes on every sync. Most lookups are plain-text BM25 matches, and the parts an agent reads up front — the digest and the index — stay small enough to read whole.
@@ -349,4 +352,4 @@ Yes to both. The knowledge base is indexed by `qmd` for BM25 keyword search and 
 
 **License:** MIT
 **Source:** <https://github.com/oliver-kriska/scribe>
-**Last updated:** 2026-11-06
+**Last updated:** 2026-12-04

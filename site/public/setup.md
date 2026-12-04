@@ -139,6 +139,9 @@ session.
 curl -fsSL https://raw.githubusercontent.com/oliver-kriska/scribe/main/install.sh | bash
 ```
 
+The installer checks the tarball against `checksums.txt`, and when `cosign` is
+installed it also verifies that file's keyless signature from the release
+workflow; `SCRIBE_REQUIRE_SIGNATURE=1` refuses to install without that check.
 The binary lands in `$HOME/.local/bin` by default. Ensure that directory is on
 `PATH`, then install `git`, `sqlite3`, `ccrider`, `qmd`, and the selected LLM
 provider using their upstream instructions. Check the result:
@@ -160,6 +163,24 @@ KB="$HOME/my-kb"
 ```sh
 scribe init --path "$KB" --bind --provider anthropic
 ```
+
+Scheduled runs need a Claude login that does not expire under them. On macOS
+the LaunchAgents start `zsh -lc`, which does not read `~/.zshrc`, so a token
+exported there never reaches them, and an expired keychain login fails every
+LLM step. Create a long-lived token with `claude setup-token` and store it on
+this machine:
+
+```yaml
+# ~/.config/scribe/config.yaml — per machine, never in a KB
+integration_tokens:
+  claude: "<token from claude setup-token>"
+```
+
+`SCRIBE_CLAUDE_TOKEN` in the environment works too. scribe passes the token to
+every `claude -p` call as `CLAUDE_CODE_OAUTH_TOKEN`; an exported
+`CLAUDE_CODE_OAUTH_TOKEN` still wins, and with no token claude keeps using its
+keychain login. When a call fails, the run record and `scribe doctor` show
+claude's own reason (an expired OAuth session, say) with credentials masked.
 
 ### Local Ollama
 
@@ -241,6 +262,21 @@ Optional: add a private git remote so the markdown KB is backed up:
 git -C "$KB" remote add origin git@github.com:you/my-kb.git
 git -C "$KB" push -u origin main
 ```
+
+The hourly `scribe commit` stages everything outside `output/`, so the KB's
+`.gitignore` must list `NEEDS-ATTENTION.md`, the per-machine report from the
+daily health check. `scribe init` writes that line; a KB whose `.gitignore`
+predates it needs it added by hand, and `git rm --cached NEEDS-ATTENTION.md`
+if the file is already tracked (`scribe doctor`'s `attention-report` row says
+so).
+
+Scheduled pulls and pushes run without a terminal: git prompts are off and ssh
+runs with `BatchMode=yes`, so a passphrase prompt, `SSH_ASKPASS`, a password
+login or an unknown host key fails there. Load the key into ssh-agent or the
+macOS Keychain, or set `core.sshCommand` or `GIT_SSH_COMMAND`, which scribe
+leaves alone. HTTPS credential helpers keep working. `git pull` and `git push`
+stop after 5 minutes; for a slow remote, export `SCRIBE_GIT_TIMEOUT=15m` from
+`~/.zprofile` or `~/.zshenv`, which the scheduled `zsh -lc` reads.
 
 ### Non-interactive personal init
 
@@ -423,7 +459,11 @@ The member command is `scribe init --bind --yes` **inside the clone**. Do not
 pass `--path`, `--team`, `--kb-name`, `--allow`, or `--provider`: those are
 team-owner choices already committed in `scribe.yaml`. This init invocation
 checks the checkout and installs that member's machine-local default and agent
-handshakes without recreating the KB.
+handshakes without recreating the KB. It also points `merge.scribe.driver` in
+the clone's `.git/config` at `scribe merge-file`, so a hand-run `git pull`
+merges KB files the same way cron's pull does; every sync with a remote checks
+that setting again. [Topologies](https://getscribe.dev/topologies.md) lists how
+each file class merges.
 
 On a fresh clone there is no trust snapshot yet, so `scribe config diff` has
 nothing to compare against. Read the committed `scribe.yaml` instead (`sources`,
@@ -455,6 +495,7 @@ because nothing fails loudly:
 | `scripts/dream-lease.json` | Both run the weekly dream cycle at once. `lock_dir` is machine-local and cannot see across machines. |
 | Config trust lock | A pushed change to sensitive keys applies everywhere silently. |
 | Secret-scan commit gate | Credential-shaped values commit into shared history. |
+| Merge driver lines in `.gitattributes` | Two machines editing one article stop every later pull until a person merges it. |
 
 Extraction dedup via `scripts/extraction-ledger.json` is **not** gated — it works
 the same on a solo KB. Budget for one exception: a machine that has never
@@ -476,11 +517,15 @@ convert a KB you have been running solo:
 cd ~/your-kb
 # add `team: true` to scribe.yaml, then:
 git rm --cached scripts/projects.json      # the file stays on disk
-printf 'scripts/projects.json\n' >> .gitignore
+printf 'scripts/projects.json\nNEEDS-ATTENTION.md\n' >> .gitignore
 scribe config trust                        # re-record the now-enforcing snapshot
 scribe doctor                              # expect: "team KB — sensitive keys locked, no drift"
 git commit -am "chore: go multi-writer" && git push
 ```
+
+The next `scribe sync` adds the `merge=scribe` lines to `.gitattributes` and
+stages them for the next commit, so every clone that pulls it merges KB files
+by class.
 
 Turning the flag on **hard-disables iMessage capture and pull integrations from
 the repo config** — they are personal sources, and a pushed `enabled: true` must

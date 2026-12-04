@@ -370,17 +370,37 @@ agent should not leave an uncontrolled foreground server attached to its
 command session.</p>
 <h3 id="shell-installer">Shell installer</h3>
 <pre class="sh"><code>curl -fsSL https://raw.githubusercontent.com/oliver-kriska/scribe/main/install.sh | bash</code></pre>
-<p>The binary lands in <code>$HOME/.local/bin</code> by default. Ensure
-that directory is on <code>PATH</code>, then install <code>git</code>,
-<code>sqlite3</code>, <code>ccrider</code>, <code>qmd</code>, and the
-selected LLM provider using their upstream instructions. Check the
-result:</p>
+<p>The installer checks the tarball against <code>checksums.txt</code>,
+and when <code>cosign</code> is installed it also verifies that file's
+keyless signature from the release workflow;
+<code>SCRIBE_REQUIRE_SIGNATURE=1</code> refuses to install without that
+check. The binary lands in <code>$HOME/.local/bin</code> by default.
+Ensure that directory is on <code>PATH</code>, then install
+<code>git</code>, <code>sqlite3</code>, <code>ccrider</code>,
+<code>qmd</code>, and the selected LLM provider using their upstream
+instructions. Check the result:</p>
 <pre class="sh"><code>scribe --version</code></pre>
 <h2 id="personal-kb">Personal KB</h2>
 <p>Set the target once so later commands are copy-safe:</p>
 <pre class="sh"><code>KB=&quot;$HOME/my-kb&quot;</code></pre>
 <h3 id="anthropic">Anthropic</h3>
 <pre class="sh"><code>scribe init --path &quot;$KB&quot; --bind --provider anthropic</code></pre>
+<p>Scheduled runs need a Claude login that does not expire under them.
+On macOS the LaunchAgents start <code>zsh -lc</code>, which does not
+read <code>~/.zshrc</code>, so a token exported there never reaches
+them, and an expired keychain login fails every LLM step. Create a
+long-lived token with <code>claude setup-token</code> and store it on
+this machine:</p>
+<pre class="yaml"><code># ~/.config/scribe/config.yaml — per machine, never in a KB
+integration_tokens:
+  claude: &quot;&lt;token from claude setup-token&gt;&quot;</code></pre>
+<p><code>SCRIBE_CLAUDE_TOKEN</code> in the environment works too. scribe
+passes the token to every <code>claude -p</code> call as
+<code>CLAUDE_CODE_OAUTH_TOKEN</code>; an exported
+<code>CLAUDE_CODE_OAUTH_TOKEN</code> still wins, and with no token
+claude keeps using its keychain login. When a call fails, the run record
+and <code>scribe doctor</code> show claude's own reason (an expired
+OAuth session, say) with credentials masked.</p>
 <h3 id="local-ollama">Local Ollama</h3>
 <pre class="sh"><code>scribe init --path &quot;$KB&quot; --bind --provider ollama</code></pre>
 <p><code>--bind</code> matters: it makes this KB the machine default and
@@ -451,6 +471,24 @@ freshness warnings; hard failures must be fixed.</li>
 up:</p>
 <pre class="sh"><code>git -C &quot;$KB&quot; remote add origin git@github.com:you/my-kb.git
 git -C &quot;$KB&quot; push -u origin main</code></pre>
+<p>The hourly <code>scribe commit</code> stages everything outside
+<code>output/</code>, so the KB's <code>.gitignore</code> must list
+<code>NEEDS-ATTENTION.md</code>, the per-machine report from the daily
+health check. <code>scribe init</code> writes that line; a KB whose
+<code>.gitignore</code> predates it needs it added by hand, and
+<code>git rm --cached NEEDS-ATTENTION.md</code> if the file is already
+tracked (<code>scribe doctor</code>'s <code>attention-report</code> row
+says so).</p>
+<p>Scheduled pulls and pushes run without a terminal: git prompts are
+off and ssh runs with <code>BatchMode=yes</code>, so a passphrase
+prompt, <code>SSH_ASKPASS</code>, a password login or an unknown host
+key fails there. Load the key into ssh-agent or the macOS Keychain, or
+set <code>core.sshCommand</code> or <code>GIT_SSH_COMMAND</code>, which
+scribe leaves alone. HTTPS credential helpers keep working.
+<code>git pull</code> and <code>git push</code> stop after 5 minutes;
+for a slow remote, export <code>SCRIBE_GIT_TIMEOUT=15m</code> from
+<code>~/.zprofile</code> or <code>~/.zshenv</code>, which the scheduled
+<code>zsh -lc</code> reads.</p>
 <h3 id="non-interactive-personal-init">Non-interactive personal
 init</h3>
 <p>Supply every value that should not use a default:</p>
@@ -612,7 +650,13 @@ scribe doctor</code></pre>
 <code>--provider</code>: those are team-owner choices already committed
 in <code>scribe.yaml</code>. This init invocation checks the checkout
 and installs that member's machine-local default and agent handshakes
-without recreating the KB.</p>
+without recreating the KB. It also points
+<code>merge.scribe.driver</code> in the clone's <code>.git/config</code>
+at <code>scribe merge-file</code>, so a hand-run <code>git pull</code>
+merges KB files the same way cron's pull does; every sync with a remote
+checks that setting again. <a
+href="https://getscribe.dev/topologies.md">Topologies</a> lists how each
+file class merges.</p>
 <p>On a fresh clone there is no trust snapshot yet, so
 <code>scribe config diff</code> has nothing to compare against. Read the
 committed <code>scribe.yaml</code> instead (<code>sources</code>,
@@ -664,6 +708,11 @@ machine-local and cannot see across machines.</td>
 <td>Secret-scan commit gate</td>
 <td>Credential-shaped values commit into shared history.</td>
 </tr>
+<tr>
+<td>Merge driver lines in <code>.gitattributes</code></td>
+<td>Two machines editing one article stop every later pull until a
+person merges it.</td>
+</tr>
 </tbody>
 </table></div>
 <p>Extraction dedup via <code>scripts/extraction-ledger.json</code> is
@@ -686,10 +735,13 @@ solo:</p>
 <pre class="sh"><code>cd ~/your-kb
 # add `team: true` to scribe.yaml, then:
 git rm --cached scripts/projects.json      # the file stays on disk
-printf &#39;scripts/projects.json\n&#39; &gt;&gt; .gitignore
+printf &#39;scripts/projects.json\nNEEDS-ATTENTION.md\n&#39; &gt;&gt; .gitignore
 scribe config trust                        # re-record the now-enforcing snapshot
 scribe doctor                              # expect: &quot;team KB — sensitive keys locked, no drift&quot;
 git commit -am &quot;chore: go multi-writer&quot; &amp;&amp; git push</code></pre>
+<p>The next <code>scribe sync</code> adds the <code>merge=scribe</code>
+lines to <code>.gitattributes</code> and stages them for the next
+commit, so every clone that pulls it merges KB files by class.</p>
 <p>Turning the flag on <strong>hard-disables iMessage capture and pull
 integrations from the repo config</strong> — they are personal sources,
 and a pushed <code>enabled: true</code> must not switch them on for

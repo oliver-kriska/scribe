@@ -31,7 +31,7 @@
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="scribe — your knowledge base, written by your tools. Over 7,400 docs. $0/sync. ~70s." />
 <meta property="og:locale" content="en_US" />
-<meta property="article:modified_time" content="2026-11-06T00:00:00Z" />
+<meta property="article:modified_time" content="2026-12-04T00:00:00Z" />
 
 <!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image" />
@@ -175,7 +175,7 @@
       "name": "Can a team share one KB safely?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. A small team points every machine at one git-backed KB. A trust layer treats a shared scribe.yaml as untrusted by default — a pushed change that repoints inference or widens ingest paths reverts to the last trusted snapshot until a human approves it. A deterministic secret-scan gate holds API keys and tokens back before they reach shared git history (a regex pass on the commit path, no LLM, no network). allowed_remotes gates discovery by git-remote identity, so a teammate's unrelated or client repo never leaks in. scribe promote moves curated pages into the team KB with provenance, and a committed leader lease elects the single machine that runs the weekly consolidation — no server, no etcd."
+        "text": "Yes. A small team points every machine at one git-backed KB. A trust layer treats a shared scribe.yaml as untrusted by default — a pushed change that repoints inference or widens ingest paths reverts to the last trusted snapshot until a human approves it. A deterministic secret-scan gate holds API keys and tokens back before they reach shared git history (a regex pass on the commit path, no LLM, no network). allowed_remotes gates discovery by git-remote identity, so a teammate's unrelated or client repo never leaks in. scribe promote moves curated pages into the team KB with provenance, and a committed leader lease elects the single machine that runs the weekly consolidation — no server, no etcd. Pulls merge KB files by class through a git merge driver (scribe merge-file), so cron commits landing from every machine at once do not stop the team's syncs; only a key a person owns, such as title or status, set two different ways waits for a person."
       }
     },
     {
@@ -199,7 +199,7 @@
       "name": "What does the cron schedule look like?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, 3×/day mine coding-agent sessions via ccrider (plus direct Codex CLI rollouts when opted in), every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday at 02:00 for memory consolidation with a lighter hot-domain pass daily in between, a daily health report that writes any failing check to NEEDS-ATTENTION.md in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction."
+        "text": "Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, 3×/day mine coding-agent sessions via ccrider (plus direct Codex CLI rollouts when opted in), every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday at 02:00 for memory consolidation with a lighter hot-domain pass daily in between, a daily health report that writes any failing check to a per-machine NEEDS-ATTENTION.md in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction."
       }
     },
     {
@@ -276,7 +276,7 @@
   "url": "https://getscribe.dev/",
   "image": "https://getscribe.dev/og-v4.png",
   "datePublished": "2026-05-14T00:00:00+02:00",
-  "dateModified": "2026-11-06T00:00:00+02:00",
+  "dateModified": "2026-12-04T00:00:00+02:00",
   "isBasedOn": {
     "@type": "CreativeWork",
     "name": "LLM Wiki",
@@ -2760,7 +2760,7 @@
       <div class="step">
         <div class="step__index"><span>2</span> Triage &amp; extract</div>
         <h3 class="step__title">FTS5 first, LLM second.</h3>
-        <p class="step__body">Keyword-density scoring rejects boilerplate session candidates before any LLM call, so they cost nothing. Sessions and project changes use bounded extraction envelopes; after each successful session mine, Go checkpoints its processed mark so the next run skips it. Raw articles and drop files use a two-pass absorb that grounds facts, then fans dense sources into entity-first wiki pages.</p>
+        <p class="step__body">Keyword-density scoring rejects boilerplate session candidates before any LLM call, so they cost nothing. Sessions and project changes use bounded extraction envelopes; after each successful session mine, Go checkpoints its processed mark and the last message the model saw, so the next run skips the session and a later re-mine pass reads only what it added since. Raw articles and drop files use a two-pass absorb that grounds facts, then fans dense sources into entity-first wiki pages.</p>
         <div class="step__tags">
           <span class="tag">FTS5 triage</span><span class="tag">two-pass</span><span class="tag">entity fan-out</span>
         </div>
@@ -2789,7 +2789,7 @@
       <article class="feature">
         <div class="feature__kicker">agent handshake</div>
         <h3>Context-aware agents</h3>
-        <p><code>scribe init</code> writes maintained handshake blocks into <code>~/.claude/CLAUDE.md</code>, <code>~/.codex/AGENTS.md</code>, and <code>~/.config/amp/AGENTS.md</code>, so Claude Code, Codex, and Amp query your KB before recommending a library or proposing an architecture.</p>
+        <p><code>scribe init</code> writes maintained handshake blocks into <code>~/.claude/CLAUDE.md</code>, <code>~/.codex/AGENTS.md</code>, and <code>~/.config/amp/AGENTS.md</code>, so Claude Code, Codex, and Amp run one KB query before their first file edit, and query it again before recommending a library or proposing an architecture.</p>
       </article>
 
       <article class="feature">
@@ -2887,7 +2887,7 @@ advisory locks table-ambiguous under load.
     <div class="scope">
       <div class="scope__grid">
         <span class="scope__i"><b>4</b> input streams</span>
-        <span class="scope__i"><b>79</b> command paths</span>
+        <span class="scope__i"><b>83</b> command paths</span>
         <span class="scope__i"><b>10</b> typed-edge kinds</span>
         <span class="scope__i"><b>3</b> inference modes</span>
         <span class="scope__i"><b>7</b> session providers</span>
@@ -3282,7 +3282,7 @@ scribe cost — last 7 days — 2 KBs (personal-kb, team-kb)
         <dt>Extract</dt><dd>two-pass absorb &middot; entity-first fan-out &middot; retrieval-context splicing &middot; <code>deep</code> / <code>assess</code> batch passes</dd>
         <dt>Graph</dt><dd>closed 10-kind typed-edge schema &middot; <code>_backlinks.json</code> &middot; orphan linking &middot; deterministic broken-link repair &middot; qmd BM25 + vector index</dd>
         <dt>Hygiene</dt><dd>frontmatter validate &middot; structural lint &middot; staleness ledger &middot; contradiction ledger &middot; Dream 4-phase consolidation</dd>
-        <dt>Governance</dt><dd>trust layer &middot; secret-scan commit gate &middot; <code>allowed_remotes</code> &middot; promote-with-provenance &middot; committed leader lease</dd>
+        <dt>Governance</dt><dd>trust layer &middot; secret-scan commit gate &middot; <code>allowed_remotes</code> &middot; promote-with-provenance &middot; committed leader lease &middot; git merge driver</dd>
         <dt>Inference</dt><dd>local / hosted / Anthropic &middot; per-op model routing &middot; daily spend ceiling &middot; <code>scribe cost</code> reconciliation</dd>
         <dt>Agents &amp; ops</dt><dd>CLAUDE.md + AGENTS.md handshake &middot; qmd MCP + shell query &middot; launchd / systemd &middot; checkpointed writes &middot; clean / degraded run records &middot; <code>scribe doctor</code></dd>
       </dl>
@@ -3326,7 +3326,7 @@ scribe sync <span class="flag">--dry-run --estimate</span>
 scribe cron install
 scribe doctor
 
-<span class="comment"># or via shell installer</span>
+<span class="comment"># or via shell installer (verifies the release signature when cosign is installed)</span>
 curl <span class="flag">-fsSL</span> <span class="str">https://raw.githubusercontent.com/oliver-kriska/scribe/main/install.sh</span> | bash</pre>
       </div>
 
@@ -3446,7 +3446,7 @@ scribe doctor <span class="flag">--section</span> telemetry
           <h3>The agent handshake</h3>
           <span class="stage__pill">Claude Code + Codex + Amp</span>
         </div>
-        <p class="stage__body">scribe writes maintained blocks into <code>~/.claude/CLAUDE.md</code>, <code>~/.codex/AGENTS.md</code>, and <code>~/.config/amp/AGENTS.md</code>. Claude Code, Codex, and Amp pick up the same loop: query the KB first, then drop reusable findings as files. The handshake is idempotent: re-run init and only the marker-fenced blocks update.</p>
+        <p class="stage__body">scribe writes maintained blocks into <code>~/.claude/CLAUDE.md</code>, <code>~/.codex/AGENTS.md</code>, and <code>~/.config/amp/AGENTS.md</code>. Claude Code, Codex, and Amp pick up the same loop: one KB query before the first file edit, then reusable findings dropped back as files. The handshake is idempotent: re-run init and only the marker-fenced blocks update.</p>
         <div class="stage__src">cmd/scribe/init.go: <code>installClaudeMD()</code> + <code>installCodexMD()</code> + <code>installAmpMD()</code> → three agent-specific templates → marker-fenced blocks in each global instructions file</div>
       </article>
 
@@ -3466,7 +3466,7 @@ scribe doctor <span class="flag">--section</span> telemetry
           <h3>Auto-publish to your private git remote</h3>
           <span class="stage__pill">hourly</span>
         </div>
-        <p class="stage__body">A separate cron entry runs <code>scribe commit</code> every hour: it stages everything the absorb pipeline produced, writes a structured commit message, and pushes to your private remote (GitHub, Gitea, Forgejo, anywhere). On non-fast-forward it runs <code>git pull --rebase</code> and retries once; force-push is never attempted. Your KB is version-controlled, diffable, and recoverable, with no web UI; the source of truth is markdown in git.</p>
+        <p class="stage__body">A separate cron entry runs <code>scribe commit</code> every hour: it stages everything the absorb pipeline produced, writes a structured commit message, and pushes to your private remote (GitHub, Gitea, Forgejo, anywhere). On non-fast-forward it runs <code>git pull --rebase</code> and retries once; force-push is never attempted. While a rebase or merge is in progress, or <code>HEAD</code> is detached, it stages and commits nothing, so a paused rebase never picks up unrelated edits. Your KB is version-controlled, diffable, and recoverable, with no web UI; the source of truth is markdown in git.</p>
         <div class="stage__src">cmd/scribe/commit.go: <code>CommitCmd.Run()</code> + cmd/scribe/gitops.go → <code>git add</code> · <code>git commit</code> · <code>git push</code></div>
       </article>
 
@@ -3489,7 +3489,7 @@ scribe doctor <span class="flag">--section</span> telemetry
 <section class="s" id="commands">
   <div class="wrap">
     <header class="s__head">
-      <h2 class="s__title">79 command paths. One binary.</h2>
+      <h2 class="s__title">83 command paths. One binary.</h2>
       <p class="s__sub">Here are the ones you'll actually type. Everything else is <code>scribe doctor</code>-discoverable.</p>
     </header>
 
@@ -3514,10 +3514,11 @@ scribe doctor <span class="flag">--section</span> telemetry
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe capture</span>                     <span class="cmd-cmt"># pull self-sent iMessage links (macOS)</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe ingest</span> <span class="cmd-arg">drain</span>                <span class="cmd-cmt"># fetch queued URLs into raw/articles/</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe relations migrate</span>           <span class="cmd-cmt"># classify `related:` into typed edges</span>
+<span class="cmd-prompt">$</span> <span class="cmd-name">scribe eval</span> <span class="cmd-arg">retrieval</span>              <span class="cmd-cmt"># hit@5 / MRR: does KB search find the right article?</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe cron</span> <span class="cmd-arg">install</span> / <span class="cmd-arg">uninstall</span> / <span class="cmd-arg">status</span>
 </code></pre>
       </div>
-      <p class="commands__caption">Run <code>scribe --help</code> to see all 79. <code>scribe cron install</code> puts the boring ones on a schedule so you never type them again.</p>
+      <p class="commands__caption">Run <code>scribe --help</code> to see all 83. <code>scribe cron install</code> puts the boring ones on a schedule so you never type them again.</p>
     </div>
   </div>
 </section>
@@ -3608,7 +3609,7 @@ scribe doctor <span class="flag">--section</span> telemetry
 
       <details class="q">
         <summary>Can a team share one KB safely?</summary>
-        <div class="answer">Yes. A small team points every machine at one git-backed KB. A trust layer treats a shared <code>scribe.yaml</code> as untrusted by default: a pushed change that repoints inference or widens ingest paths reverts to the last trusted snapshot until a human approves it. A deterministic secret-scan gate holds API keys and tokens back before they reach shared git history (a regex pass on the commit path, no LLM, no network). <code>allowed_remotes</code> gates discovery by git-remote identity, so a teammate's unrelated or client repo never leaks in. <code>scribe promote</code> moves curated pages into the team KB with provenance, and a committed leader lease elects the single machine that runs the weekly consolidation: no server, no etcd.</div>
+        <div class="answer">Yes. A small team points every machine at one git-backed KB. A trust layer treats a shared <code>scribe.yaml</code> as untrusted by default: a pushed change that repoints inference or widens ingest paths reverts to the last trusted snapshot until a human approves it. A deterministic secret-scan gate holds API keys and tokens back before they reach shared git history (a regex pass on the commit path, no LLM, no network). <code>allowed_remotes</code> gates discovery by git-remote identity, so a teammate's unrelated or client repo never leaks in. <code>scribe promote</code> moves curated pages into the team KB with provenance, and a committed leader lease elects the single machine that runs the weekly consolidation: no server, no etcd. Pulls merge KB files by class through a git merge driver (<code>scribe merge-file</code>), so cron commits landing from every machine at once do not stop the team&rsquo;s syncs; only a key a person owns, such as <code>title</code> or <code>status</code>, set two different ways waits for a person.</div>
       </details>
 
       <details class="q">
@@ -3623,7 +3624,7 @@ scribe doctor <span class="flag">--section</span> telemetry
 
       <details class="q">
         <summary>What does the cron schedule look like?</summary>
-        <div class="answer">Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, 3×/day mine coding-agent sessions via ccrider (plus direct Codex CLI rollouts when opted in), every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday at 02:00 for memory consolidation with a lighter hot-domain pass daily in between, a daily health report that writes any failing check to NEEDS-ATTENTION.md in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction.</div>
+        <div class="answer">Hourly KB auto-commit, every 2 hours scan git repos for new decisions and patterns, 3×/day mine coding-agent sessions via ccrider (plus direct Codex CLI rollouts when opted in), every 30 minutes drain queued URLs, every 4 hours pull self-iMessaged links, hourly pull of any configured bookmark integration (a no-op until you set one up), a weekly Dream cycle on Sunday at 02:00 for memory consolidation with a lighter hot-domain pass daily in between, a daily health report that writes any failing check to a per-machine NEEDS-ATTENTION.md in the KB and removes the file once nothing fails, plus a continuous fsnotify watcher on the ccrider DB for near-real-time session extraction.</div>
       </details>
 
       <details class="q">
@@ -3779,6 +3780,16 @@ scribe doctor <span class="flag">--section</span> telemetry
         <h3>One machine consolidates, no server</h3>
         <p>The weekly Dream consolidation rewrites, merges, and prunes the whole wiki, so exactly one machine should run it. A committed leader lease in the repo elects that machine: no etcd, no lock server, and two laptops never race to rewrite the same wiki at 02:00 Sunday.</p>
       </article>
+
+      <article class="feature">
+        <h3>Pulls merge by file class, not by hand</h3>
+        <p>Every machine's cron commits in the same minutes, so concurrent edits are the normal case. A team KB registers <code>scribe merge-file</code> as a git merge driver, and every pull &mdash; cron's or a hand-run <code>git pull</code> &mdash; merges KB files by class: article frontmatter key by key (<code>related</code> and <code>tags</code> as a three-way union, the later <code>updated</code> wins), bodies as a three-way text merge, logs and rolling memory as a union, regenerated files by either side. No LLM, no network, and both machines write the same bytes. A key a person owns (<code>title</code>, <code>status</code>, <code>verdict</code>) set two different ways still waits for a person. Every class is in <a href="/topologies">Topologies</a>.</p>
+      </article>
+
+      <article class="feature">
+        <h3>Stuck work doesn't stay hidden</h3>
+        <p>Start a rebase and scribe holds still on that machine: sync writes no KB file and <code>scribe commit</code> stages nothing until you finish. A rebase a killed scribe pull left behind is aborted on the next sync, and <code>git pull</code> and <code>push</code> stop after 5 minutes. <code>scribe doctor</code> fails a machine whose commits have waited more than 6 hours to push, and because every scribe commit carries a <code>Scribe-Version</code> trailer, it names any teammate running a different release.</p>
+      </article>
     </div>
 
     <aside class="teams-early" aria-labelledby="teams-early-title">
@@ -3876,7 +3887,7 @@ scribe doctor <span class="flag">--section</span> telemetry
       </div>
     </div>
     <div class="footer__bottom">
-      <span>MIT · last updated 2026-11-06</span>
+      <span>MIT · last updated 2026-12-04</span>
       <span>github.com/oliver-kriska/scribe</span>
     </div>
   </div>
