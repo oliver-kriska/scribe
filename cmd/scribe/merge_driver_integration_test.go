@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -379,7 +378,7 @@ func stoppedScribePull(t *testing.T, pid int, start time.Time) string {
 func stopScribePullIn(t *testing.T, clone string, pid int, start time.Time) string {
 	t.Helper()
 	writeSentinel(t, clone, pid, start)
-	_ = scribePullCommand(context.Background(), clone).Run()
+	_ = scribePullCommand(nil, clone).Run()
 	if !rebaseInProgress(clone) {
 		t.Fatal("fixture: expected a stopped rebase")
 	}

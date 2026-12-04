@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -144,6 +143,14 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	if gitRemoteURL(repoPath) == "" {
 		return false, false, nil
 	}
+	// Registered first so it runs last: a signal that stopped the pull is
+	// raised again only after the sentinel and the flock are dealt with.
+	var net *gitNet
+	defer func() {
+		if net != nil {
+			net.finish()
+		}
+	}()
 	// One pull at a time per repo: sync, the dream lease and gitPush can
 	// all get here from different processes, and two pulls would race on
 	// one rebase and one sentinel. The flock dies with its process.
@@ -176,13 +183,18 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", sanitizeLogLine(out))
 		}
 	}
-	// No signal handler removes the sentinel: git runs in its own
-	// process group, so a Ctrl-C that stops scribe leaves git to finish
-	// or stop mid-rebase alone, which is exactly when the sentinel must
-	// stay. A timed-out pull whose rebase cannot be aborted keeps it too.
+	// The sentinel stays when scribe dies mid-pull: interactively, a
+	// Ctrl-C reaches git and scribe alike (same process group), and git
+	// can stop mid-rebase, which is exactly when the sentinel must stay.
+	// A scheduled run catches the signal instead, kills git's process
+	// group and cleans up like a timeout (gitnet.go); a pull killed
+	// mid-rebase whose rebase cannot be aborted keeps the sentinel too.
+	// The sentinel records the timeout, so a later run with another
+	// SCRIBE_GIT_TIMEOUT judges the rebase start window the same way.
+	net = startGitNet()
 	keepSentinel := false
 	if sentinel != "" {
-		_ = os.WriteFile(sentinel, fmt.Appendf(nil, "%d %d\n", os.Getpid(), time.Now().Unix()), 0o644)
+		_ = os.WriteFile(sentinel, fmt.Appendf(nil, "%d %d %d\n", os.Getpid(), time.Now().Unix(), int64(net.timeout/time.Second)), 0o644)
 		defer func() {
 			if !keepSentinel {
 				_ = os.Remove(sentinel)
@@ -201,17 +213,16 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	beforeSHA := gitSHA(repoPath)
 	// commit.gpgsign=false: the rebase re-commits every replayed commit,
 	// and a scheduled job cannot reach a signing agent (2026-11-07).
-	timeout := gitNetworkTimeout()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := scribePullCommand(ctx, repoPath)
+	cmd := scribePullCommand(net, repoPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	pullStart := time.Now()
 	runErr := gitCmdErr(cmd, cmd.Run())
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	killedAt := time.Now()
+	net.stop()
+	if net.killed() {
 		invalidateRepoTrackedCache()
-		err := abortTimedOutPull(repoPath, timeout, pullStart)
+		err := abortKilledPull(repoPath, net, pullStart, killedAt)
 		keepSentinel = err != nil && rebaseInProgress(repoPath)
 		return false, false, err
 	}
@@ -318,17 +329,23 @@ func scribePullInterrupted(repoPath string) bool {
 	if err != nil {
 		return false
 	}
-	var pid, startUnix int64
-	if _, err := fmt.Sscanf(string(data), "%d %d", &pid, &startUnix); err != nil {
+	// "<pid> <start> <timeout seconds>"; sentinels from before the
+	// timeout field have two fields and use this run's timeout.
+	var pid, startUnix, timeoutSecs int64
+	if n, _ := fmt.Sscanf(string(data), "%d %d %d", &pid, &startUnix, &timeoutSecs); n < 2 {
 		return false
+	}
+	timeout := time.Duration(timeoutSecs) * time.Second
+	if timeout <= 0 {
+		timeout = gitNetworkTimeout()
 	}
 	if processAlive(int(pid)) {
 		return false
 	}
 	started := time.Unix(startUnix, 0)
 	began, ok := rebaseStartTime(repoPath)
-	// The fetch before the rebase can take up to the git timeout.
-	window := max(scribeRebaseWindow, gitNetworkTimeout())
+	// The fetch before the rebase can take up to the pull's timeout.
+	window := max(scribeRebaseWindow, timeout)
 	if !ok || began.Before(started.Add(-time.Second)) || began.After(started.Add(window)) {
 		return false
 	}
@@ -345,17 +362,14 @@ const rebaseOwnerUnknown = "scribe cannot tell whether a killed scribe pull star
 // Without it git records the whole argv ("pull --rebase --autostash").
 const scribePullReflogAction = "scribe-pull"
 
-// scribePullCommand is the git pull pullRebase runs (tests run the same
-// command to stage an interrupted scribe pull). ctx bounds it; see
-// boundGitCmd.
-func scribePullCommand(ctx context.Context, repoPath string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", "-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash")
-	cmd.Dir = repoPath
+// scribePullCommand is the git pull pullRebase runs, bounded by net
+// (gitnet.go). Tests run the same command with a nil net to stage an
+// interrupted scribe pull.
+func scribePullCommand(net *gitNet, repoPath string) *exec.Cmd {
 	// The last value of a key wins, so an inherited GIT_REFLOG_ACTION
 	// cannot rename the entry.
-	cmd.Env = append(os.Environ(), "GIT_REFLOG_ACTION="+scribePullReflogAction)
-	boundGitCmd(cmd)
-	return cmd
+	return net.command(repoPath, []string{"GIT_REFLOG_ACTION=" + scribePullReflogAction},
+		"-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash")
 }
 
 // abortTimedOutRebase undoes the rebase a timed-out pull left. A seam
@@ -367,47 +381,64 @@ var abortTimedOutRebase = func(repoPath string) error {
 	return nil
 }
 
-// removeKilledIndexLock removes the index.lock a killed pull left. The
-// timeout kills git's whole process group and waits for it, so a lock
-// created after the pull started is the dead git's, not a live one's;
-// left in place, it fails every later git command (the abort below
-// included) until a person deletes it. An older lock is left alone.
-func removeKilledIndexLock(repoPath string, pullStart time.Time) {
+// removeKilledIndexLock removes the index.lock a killed pull left, and
+// reports whether it did. Only a lock from the pull's own lifetime goes:
+// created at or after the pull started and no later than the kill
+// returned. The kill took git's whole process group and was waited for,
+// so such a lock belongs to a dead git; left in place, it fails every
+// later git command until a person deletes it. A lock from before the
+// pull, or one a live git took after the kill, is left alone.
+func removeKilledIndexLock(repoPath string, pullStart, killedAt time.Time) bool {
 	p := runCmd(repoPath, "git", "rev-parse", "--git-path", "index.lock")
 	if p == "" {
-		return
+		return false
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(repoPath, p)
 	}
 	fi, err := os.Lstat(p)
-	if err != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(pullStart.Add(-time.Second)) {
-		return
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
 	}
-	if err := os.Remove(p); err == nil {
-		logMsg("git", "removed the index.lock the timed-out pull left")
+	// Whole-second slack: some filesystems store coarse mtimes.
+	if mt := fi.ModTime(); mt.Before(pullStart.Add(-time.Second)) || mt.After(killedAt) {
+		return false
 	}
+	if err := os.Remove(p); err != nil {
+		return false
+	}
+	logMsg("git", "removed the index.lock the killed pull left")
+	return true
 }
 
-// abortTimedOutPull cleans up after a pull killed by its timeout. Killed
-// during the fetch, there is nothing to undo. Killed mid-rebase, the
-// rebase is aborted now (scribe started it, and nothing else may touch
-// the repo while it stays half-done). If that fails, the caller keeps
-// the sentinel: once this process is gone, the next pull recognizes the
-// rebase as an interrupted scribe pull and aborts it.
-func abortTimedOutPull(repoPath string, timeout time.Duration, pullStart time.Time) error {
-	timedOut := gitTimeoutError("git pull", timeout)
-	removeKilledIndexLock(repoPath, pullStart)
+// abortKilledPull cleans up after a pull stopped by its timeout or, in a
+// scheduled run, a signal. Killed during the fetch, there is nothing to
+// undo. Killed mid-rebase, the rebase is aborted now (scribe started it,
+// and nothing else may touch the repo while it stays half-done). A git
+// killed while holding the index lock leaves index.lock, which fails the
+// abort: in a scheduled run (whole process group killed) that lock is
+// removed and the abort retried once. Interactively only git itself was
+// killed and a child may still hold the lock, so it stays. If the abort
+// still fails, the caller keeps the sentinel: once this process is gone,
+// the next pull recognizes the rebase as an interrupted scribe pull and
+// aborts it.
+func abortKilledPull(repoPath string, net *gitNet, pullStart, killedAt time.Time) error {
+	killed := net.killedErr("git pull")
 	if !rebaseInProgress(repoPath) {
-		return timedOut
+		return killed
 	}
-	if err := abortTimedOutRebase(repoPath); err != nil {
-		return fmt.Errorf("%w; aborting the rebase it left failed (%w): the next sync aborts it", timedOut, err)
+	err := abortTimedOutRebase(repoPath)
+	if err != nil && net.scheduled && strings.Contains(err.Error(), "index.lock") &&
+		removeKilledIndexLock(repoPath, pullStart, killedAt) {
+		err = abortTimedOutRebase(repoPath)
+	}
+	if err != nil {
+		return fmt.Errorf("%w; aborting the rebase it left failed (%w): the next sync aborts it", killed, err)
 	}
 	if rebaseInProgress(repoPath) {
-		return fmt.Errorf("%w; the rebase it left is still in progress after an abort: the next sync aborts it", timedOut)
+		return fmt.Errorf("%w; the rebase it left is still in progress after an abort: the next sync aborts it", killed)
 	}
-	return fmt.Errorf("%w; its rebase was aborted, the working tree is restored", timedOut)
+	return fmt.Errorf("%w; its rebase was aborted, the working tree is restored", killed)
 }
 
 // processAlive reports whether pid names a running process (EPERM: it
@@ -1143,67 +1174,17 @@ func gitPush(root string) error {
 	return err
 }
 
-// defaultGitNetworkTimeout bounds one `git pull` or `git push`. Sync
-// holds its lock while they run, so a network that hangs (a captive
-// portal, a dead VPN) must not keep every later sync out. A KB pull or
-// push is small; minutes are plenty. SCRIBE_GIT_TIMEOUT overrides it.
-const defaultGitNetworkTimeout = 5 * time.Minute
-
-// gitNetworkTimeout is SCRIBE_GIT_TIMEOUT (a Go duration such as "15m")
-// when it is set to a positive duration, else the default.
-func gitNetworkTimeout() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("SCRIBE_GIT_TIMEOUT")); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-		logMsg("git", "ignoring SCRIBE_GIT_TIMEOUT=%q: not a positive duration such as 15m", sanitizeLogLine(truncateBytes(v, 40)))
-	}
-	return defaultGitNetworkTimeout
-}
-
-// gitTimeoutError names the timeout and how to raise it.
-func gitTimeoutError(what string, timeout time.Duration) error {
-	return fmt.Errorf("%s timed out after %s (raise the limit with SCRIBE_GIT_TIMEOUT, e.g. SCRIBE_GIT_TIMEOUT=15m)", what, timeout)
-}
-
-// boundGitCmd makes a context-bound git command stoppable as a whole.
-// git pull and push start children (fetch, rebase, ssh, hooks), and
-// killing git alone leaves them running and holding the output pipe. So
-// git gets its own process group and the timeout kills the group;
-// WaitDelay is the backstop for a child that escaped it.
-func boundGitCmd(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	cmd.WaitDelay = gitWaitDelay
-}
-
-// gitWaitDelay is how long a finished git's output may stay held open by
-// a child (a seam for tests).
-var gitWaitDelay = 5 * time.Second
-
-// gitCmdErr is cmd's Wait error, except that a git that exited 0 while a
-// child still held its output (exec.ErrWaitDelay) succeeded.
-func gitCmdErr(cmd *exec.Cmd, err error) error {
-	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
-		return nil
-	}
-	return err
-}
-
 // runGitPush runs `git push` and returns its combined output with the
 // error, so callers log what git said instead of only that it failed.
+// Bounded and interruptible (gitnet.go).
 func runGitPush(root string) (string, error) {
-	timeout := gitNetworkTimeout()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "push")
-	cmd.Dir = root
-	boundGitCmd(cmd)
+	g := startGitNet()
+	defer g.finish()
+	cmd := g.command(root, nil, "push")
 	out, err := cmd.CombinedOutput()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return string(out), gitTimeoutError("git push", timeout)
+	g.stop()
+	if g.killed() {
+		return string(out), g.killedErr("git push")
 	}
 	return string(out), gitCmdErr(cmd, err)
 }

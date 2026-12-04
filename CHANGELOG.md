@@ -155,10 +155,18 @@ about half were false positives and are listed in the research note, not here.
   could otherwise silence everyone's alert.
 - **`git pull` and `git push` time out after 5 minutes** (follow-up to
   #164). A hung network (dead VPN, captive portal) could hold the sync
-  lock with no end, first in the pull at the start of sync. The timeout
-  kills git's whole process group; a pull killed mid-rebase aborts its
-  rebase (or, if that fails, leaves it for the next sync to abort).
+  lock with no end, first in the pull at the start of sync.
   `SCRIBE_GIT_TIMEOUT` (a duration such as `15m`) changes the limit.
+  Interactively (stdin is a terminal), git stays in scribe's process
+  group, so Ctrl-C and ssh/HTTPS prompts work as before, and the timeout
+  kills git alone. Scheduled runs (launchd, cron) run git in its own
+  process group with prompts off (`GIT_TERMINAL_PROMPT=0`, and
+  `ssh -o BatchMode=yes` unless you set your own ssh command). There, the
+  timeout or a SIGINT/SIGTERM/SIGHUP kills the whole group and cleans up
+  before scribe exits from the signal. A pull killed mid-rebase aborts
+  its rebase, removing the `index.lock` the killed git left if that is
+  what blocks the abort; otherwise it leaves the rebase for the next sync
+  to abort.
 - **`scribe sessions stats` names the sessions behind each
   `remine_skip` reason** (follow-up to #172). `--json` adds
   `remine_skip_ids` and `--ids` lists them in the table, at most 50 per

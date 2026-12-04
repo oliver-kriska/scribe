@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -274,6 +277,31 @@ func TestReportUnpushedWorkNotifiesOnlyWhenStuck(t *testing.T) {
 	}
 }
 
+// forceGitMode makes the bounded git commands run as in an interactive
+// (true) or a scheduled (false) scribe.
+func forceGitMode(t *testing.T, interactive bool) {
+	t.Helper()
+	orig := stdinIsTerminal
+	t.Cleanup(func() { stdinIsTerminal = orig })
+	stdinIsTerminal = func() bool { return interactive }
+}
+
+// killPIDFileOnCleanup kills the process whose pid a hook wrote to path,
+// so a test leaves nothing running.
+func killPIDFileOnCleanup(t *testing.T, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		var pid int
+		if _, err := fmt.Sscanf(string(b), "%d", &pid); err == nil && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+}
+
 // A push that hangs (dead VPN, captive portal) held the sync lock with no
 // end. A pre-push hook that sleeps stands in for the network; the kill
 // takes the hook's sleep with it (process group), so nothing outlives the
@@ -290,6 +318,7 @@ func TestRunGitPushTimesOut(t *testing.T) {
 	}
 	mustGit(t, repo, "config", "core.hooksPath", hooks)
 	t.Setenv("SCRIBE_GIT_TIMEOUT", "300ms")
+	forceGitMode(t, false)
 
 	start := time.Now()
 	_, err := runGitPush(repo)
@@ -311,9 +340,11 @@ func TestRunGitPushSucceedsDespiteHeldPipe(t *testing.T) {
 	repo := newUnpushedFixture(t)
 	commitAt(t, repo, time.Now())
 	hooks := t.TempDir()
-	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 2 &\nexit 0\n"), 0o755); err != nil {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 2 &\necho $! > '"+pidFile+"'\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	killPIDFileOnCleanup(t, pidFile)
 	mustGit(t, repo, "config", "core.hooksPath", hooks)
 	orig := gitWaitDelay
 	t.Cleanup(func() { gitWaitDelay = orig })
@@ -324,6 +355,81 @@ func TestRunGitPushSucceedsDespiteHeldPipe(t *testing.T) {
 	}
 	if u, ok := unpushedWork(repo, time.Now()); !ok || u.Count != 0 {
 		t.Fatalf("after the push: got %+v ok=%v, want nothing unpushed", u, ok)
+	}
+}
+
+// Interactively git stays in scribe's process group (Ctrl-C and prompts
+// reach it) and the timeout kills git alone; WaitDelay stops waiting
+// for the hook that still holds the output.
+func TestRunGitPushTimesOutInteractive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook is a shell script")
+	}
+	repo := newUnpushedFixture(t)
+	commitAt(t, repo, time.Now())
+	hooks := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\necho $ > '"+pidFile+"'\nexec sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	killPIDFileOnCleanup(t, pidFile)
+	mustGit(t, repo, "config", "core.hooksPath", hooks)
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "300ms")
+	forceGitMode(t, true)
+	orig := gitWaitDelay
+	t.Cleanup(func() { gitWaitDelay = orig })
+	gitWaitDelay = 200 * time.Millisecond
+
+	start := time.Now()
+	_, err := runGitPush(repo)
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") {
+		t.Fatalf("runGitPush = %v, want a timeout error", err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("runGitPush took %s; the timeout did not bound it", took)
+	}
+}
+
+// The two modes build different commands: scheduled runs get their own
+// process group and no credential prompts, keeping a user's ssh command.
+func TestGitNetCommandModes(t *testing.T) {
+	repo := newUnpushedFixture(t)
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	envHas := func(cmd *exec.Cmd, kv string) bool {
+		return slices.Contains(cmd.Env, kv)
+	}
+
+	forceGitMode(t, true)
+	g := startGitNet()
+	cmd := g.command(repo, nil, "push")
+	g.finish()
+	if cmd.SysProcAttr != nil || cmd.Env != nil || g.scheduled {
+		t.Errorf("interactive: SysProcAttr %+v, Env %v; want git in scribe's group with the inherited env", cmd.SysProcAttr, cmd.Env)
+	}
+
+	forceGitMode(t, false)
+	g = startGitNet()
+	cmd = g.command(repo, nil, "push")
+	g.finish()
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid || !envHas(cmd, "GIT_TERMINAL_PROMPT=0") || !envHas(cmd, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+		t.Errorf("scheduled: SysProcAttr %+v, Env tail %v; want its own group, no prompts, batch ssh", cmd.SysProcAttr, cmd.Env[max(0, len(cmd.Env)-3):])
+	}
+
+	mustGit(t, repo, "config", "core.sshCommand", "ssh -i /k")
+	g = startGitNet()
+	cmd = g.command(repo, nil, "push")
+	g.finish()
+	if !envHas(cmd, "GIT_TERMINAL_PROMPT=0") || envHas(cmd, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+		t.Errorf("scheduled with core.sshCommand: Env tail %v; want the user's ssh command kept", cmd.Env[max(0, len(cmd.Env)-3):])
+	}
+	mustGit(t, repo, "config", "--unset", "core.sshCommand")
+	t.Setenv("GIT_SSH_COMMAND", "ssh -i /other")
+	g = startGitNet()
+	cmd = g.command(repo, nil, "push")
+	g.finish()
+	if envHas(cmd, "GIT_SSH_COMMAND=ssh -o BatchMode=yes") {
+		t.Error("scheduled with GIT_SSH_COMMAND set: overridden")
 	}
 }
 
@@ -510,7 +616,7 @@ func slowMergeOn(t *testing.T, repo, rel string) {
 	if err := os.WriteFile(info, []byte(rel+" merge=slow\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, repo, "config", "merge.slow.driver", "sleep 5")
+	mustGit(t, repo, "config", "merge.slow.driver", "sleep 30")
 }
 
 // A pull killed by its timeout mid-rebase aborts the rebase itself and
@@ -524,6 +630,7 @@ func TestPullRebaseTimeoutAbortsRebase(t *testing.T) {
 		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
 	slowMergeOn(t, clone, rel)
 	t.Setenv("SCRIBE_GIT_TIMEOUT", "1s")
+	forceGitMode(t, false)
 
 	start := time.Now()
 	ok, _, err := pullRebase(clone)
@@ -556,6 +663,7 @@ func TestPullRebaseTimeoutLeavesRebaseForNextRun(t *testing.T) {
 		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
 	slowMergeOn(t, clone, rel)
 	t.Setenv("SCRIBE_GIT_TIMEOUT", "1s")
+	forceGitMode(t, false)
 	orig := abortTimedOutRebase
 	t.Cleanup(func() { abortTimedOutRebase = orig })
 	abortTimedOutRebase = func(string) error { return errors.New("index.lock exists") }
@@ -588,5 +696,131 @@ func TestPullRebaseTimeoutLeavesRebaseForNextRun(t *testing.T) {
 	}
 	if got := readKBFile(t, clone, rel); rebaseInProgress(clone) || !strings.Contains(got, "a.md") || !strings.Contains(got, "b.md") {
 		t.Fatalf("next pull did not finish with both sides merged (rebase %v): %q", rebaseInProgress(clone), got)
+	}
+}
+
+// A scheduled pull stopped by SIGTERM (launchctl bootout) kills git's
+// group, aborts its rebase, drops the sentinel and the flock, and only
+// then raises the signal again.
+func TestPullRebaseSignalStopsScheduledPull(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("signals")
+	}
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel, "{}\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	slowMergeOn(t, clone, rel)
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "30s")
+	forceGitMode(t, false)
+	type raised struct {
+		sig             os.Signal
+		sentinelGone    bool
+		flockFree       bool
+		rebaseCompleted bool
+	}
+	got := make(chan raised, 1)
+	orig := reraiseSignal
+	t.Cleanup(func() { reraiseSignal = orig })
+	reraiseSignal = func(sig os.Signal) {
+		r := raised{sig: sig, sentinelGone: !fileExists(scribePullSentinel(clone)), rebaseCompleted: !rebaseInProgress(clone)}
+		if release, err := lockScribePull(clone); err == nil {
+			r.flockFree = true
+			release()
+		}
+		select {
+		case got <- r:
+		default:
+		}
+	}
+
+	type result struct {
+		ok  bool
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ok, _, err := pullRebase(clone)
+		done <- result{ok, err}
+	}()
+	// Signal only while the pull's handler is installed: the rebase has
+	// begun and the merge driver is sleeping.
+	deadline := time.Now().Add(10 * time.Second)
+	for !rebaseInProgress(clone) {
+		if time.Now().After(deadline) {
+			t.Fatal("the rebase never began")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pullRebase did not return after SIGTERM")
+	}
+	if res.ok || res.err == nil || !strings.Contains(res.err.Error(), "stopped by signal terminated") || !strings.Contains(res.err.Error(), "rebase was aborted") {
+		t.Fatalf("pullRebase = ok %v, err %v; want it stopped by the signal with its rebase aborted", res.ok, res.err)
+	}
+	select {
+	case r := <-got:
+		if r.sig != syscall.SIGTERM || !r.sentinelGone || !r.flockFree || !r.rebaseCompleted {
+			t.Fatalf("re-raise %+v; want SIGTERM after the sentinel, the flock and the rebase are dealt with", r)
+		}
+	default:
+		t.Fatal("the signal was not raised again")
+	}
+}
+
+// Only a lock from the killed pull's lifetime is removed: one a live git
+// took after the kill, or one older than the pull, stays.
+func TestRemoveKilledIndexLockWindow(t *testing.T) {
+	repo := newUnpushedFixture(t)
+	lock := filepath.Join(repo, ".git", "index.lock")
+	start := time.Now().Add(-time.Minute)
+	killedAt := time.Now().Add(-10 * time.Second)
+	for _, tc := range []struct {
+		name    string
+		mtime   time.Time
+		removed bool
+	}{
+		{"during the pull", killedAt.Add(-5 * time.Second), true},
+		{"after the kill", killedAt.Add(5 * time.Second), false},
+		{"before the pull", start.Add(-time.Hour), false},
+	} {
+		if err := os.WriteFile(lock, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(lock, tc.mtime, tc.mtime); err != nil {
+			t.Fatal(err)
+		}
+		if got := removeKilledIndexLock(repo, start, killedAt); got != tc.removed || fileExists(lock) == tc.removed {
+			t.Errorf("%s: removed = %v (lock exists %v), want removed %v", tc.name, got, fileExists(lock), tc.removed)
+		}
+		_ = os.Remove(lock)
+	}
+}
+
+// The sentinel carries its pull's timeout, so a run with another
+// SCRIBE_GIT_TIMEOUT judges the rebase start window the same way; an old
+// two-field sentinel falls back to this run's timeout.
+func TestScribePullInterruptedUsesSentinelTimeout(t *testing.T) {
+	start := time.Now().Add(-10 * time.Minute)
+	clone := stoppedScribePull(t, deadPID(t), start)
+	if scribePullInterrupted(clone) {
+		t.Fatal("two-field sentinel: a rebase 10m after the start was recognized with the 5m default window")
+	}
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "1h")
+	if !scribePullInterrupted(clone) {
+		t.Fatal("two-field sentinel: not recognized with SCRIBE_GIT_TIMEOUT=1h")
+	}
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "")
+	p := scribePullSentinel(clone)
+	if err := os.WriteFile(p, fmt.Appendf(nil, "%d %d %d\n", deadPID(t), start.Unix(), 3600), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !scribePullInterrupted(clone) {
+		t.Fatal("sentinel with a 1h timeout: not recognized under this run's 5m default")
 	}
 }
