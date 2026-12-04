@@ -63,12 +63,17 @@ about half were false positives and are listed in the research note, not here.
   `sync --sessions` degraded on every run (#171).** The remine pass
   reported "max sequence below the mined watermark" each run, so doctor
   showed a FAIL that never cleared. A session with no messages left in
-  ccrider is now skipped with one log line and no degraded status. A real
-  rewrite (max sequence above 0 but below the watermark) is still degraded,
-  but once per session. Both cases write a `remine_skip` mark on the
+  ccrider is now skipped with one log line and no degraded status, unless
+  it was only partly mined (its unread rest is lost) or more than 5
+  sessions lose their messages in one run (a ccrider re-import or
+  cleanup): those degrade the run once. A real rewrite (messages left, but
+  the max sequence is below the watermark) is still degraded, but once per
+  session. Every case writes a `remine_skip` mark on the
   `wiki/_sessions_log.json` entry so later runs stay silent; the mark is
   cleared when ccrider's messages change, and the sessions-log merge keeps
-  it across machines.
+  it across machines. Each run records the newly marked counts
+  (`remine_skip_new_no_messages`, `remine_skip_new_rewritten`), and
+  `scribe sessions stats` shows the marked sessions by reason.
 
 - **`scribe drop --rolling-target` no longer needs `--action append`
   (#167).** The agent handshake blocks tell agents to add
