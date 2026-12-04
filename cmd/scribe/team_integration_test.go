@@ -215,7 +215,7 @@ func TestTeamWorkflow_EndToEnd(t *testing.T) {
 	// A non-allowlisted fake AWS key must be held back from the commit.
 	// (AKIAIOSFODNN7EXAMPLE would NOT work — it's an allowlisted stopword.)
 	writeKBFile(t, alice, "wiki/patterns/leak.md",
-		"---\ntitle: \"Leak\"\ndomain: backend\n---\naws_access_key_id = AKIA3QXY7TUV2WRS5LMN\n")
+		"---\ntitle: \"Leak\"\ndomain: backend\n---\naws_access_key_id = AKIA3QXY7TUV"+"2WRS5LMN\n")
 	logs.Reset()
 	runSyncIn(t, alice)
 

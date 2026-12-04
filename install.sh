@@ -14,6 +14,11 @@
 #   --repo <oliver-kriska/scribe>  Override the GitHub repo (for forks / tests).
 #
 # Dependencies assumed present: curl or wget, tar, uname. Nothing else.
+#
+# Verification: the tarball's SHA-256 must match checksums.txt. When cosign
+# is on PATH, checksums.txt's keyless signature is verified too: it must
+# come from this repo's release workflow, run for the tag being installed.
+# Set SCRIBE_REQUIRE_SIGNATURE=1 to refuse installing without that check.
 
 set -euo pipefail
 
@@ -116,6 +121,32 @@ build_from_source() {
     echo "Built $bindir/scribe from source."
 }
 
+verify_signature() {
+    tag="$1"
+    dir="$2"
+    if ! command -v cosign >/dev/null 2>&1; then
+        if [ "${SCRIBE_REQUIRE_SIGNATURE:-0}" = "1" ]; then
+            echo "SCRIBE_REQUIRE_SIGNATURE=1 but cosign is not installed — refusing to install" >&2
+            return 1
+        fi
+        echo "note: cosign not found — checksums.txt signature not verified (brew install cosign to enable)" >&2
+        return 0
+    fi
+    base="https://github.com/${REPO}/releases/download/${tag}"
+    fetch "$base/checksums.txt.sig" "$dir/checksums.txt.sig" || return 1
+    fetch "$base/checksums.txt.pem" "$dir/checksums.txt.pem" || return 1
+    cosign verify-blob \
+        --certificate "$dir/checksums.txt.pem" \
+        --signature "$dir/checksums.txt.sig" \
+        --certificate-identity "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${tag}" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        "$dir/checksums.txt" >/dev/null 2>&1 || {
+        echo "cosign: checksums.txt signature does not verify for ${REPO} ${tag} — refusing to install" >&2
+        return 1
+    }
+    echo "checksums.txt signature verified (cosign, ${REPO} release workflow, ${tag})"
+}
+
 verify_checksum() {
     expected="$1"
     file="$2"
@@ -142,6 +173,7 @@ main() {
     trap 'rm -rf "$tmp"' EXIT
     if fetch "$url" "$tmp/scribe.tar.gz"; then
         if fetch "$sums_url" "$tmp/checksums.txt"; then
+            verify_signature "$tag" "$tmp" || exit 1
             expected="$(awk -v name="$asset" '$2==name {print $1}' "$tmp/checksums.txt")"
             if [ -z "$expected" ]; then
                 echo "checksums.txt does not list $asset — refusing to install unverified binary" >&2

@@ -33,19 +33,25 @@ func fetchDefuddle(ctx context.Context, rawURL string) (fetchResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// JSON output gives us title metadata alongside the markdown body.
-	// `parse` is the subcommand that takes a URL; `--json` returns
-	// {"title": "...", "content": "<markdown>", ...}.
-	cmd := exec.CommandContext(ctx, "defuddle", "parse", rawURL, "--md", "--json")
+	// scribe fetches the page (public addresses only, checked redirects)
+	// and defuddle parses it from stdin ("-"). JSON output gives us title
+	// metadata alongside the markdown body: {"title": "...", "content":
+	// "<markdown>", ...}.
+	html, _, err := fetchPageHTML(ctx, rawURL)
+	if err != nil {
+		return fetchResult{}, fmt.Errorf("defuddle: fetch: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "defuddle", "parse", "-", "--md", "--json")
+	cmd.Stdin = bytes.NewReader(html)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return fetchResult{}, fmt.Errorf("defuddle: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+		return fetchResult{}, fmt.Errorf("defuddle: %w (stderr: %s)", err, stderrExcerpt(stderr.String()))
 	}
 	raw := strings.TrimSpace(string(out))
 	if raw == "" {
-		return fetchResult{}, fmt.Errorf("defuddle: empty output (stderr: %s)", strings.TrimSpace(stderr.String()))
+		return fetchResult{}, fmt.Errorf("defuddle: empty output (stderr: %s)", stderrExcerpt(stderr.String()))
 	}
 
 	// Defuddle's JSON shape varies a bit by version; accept the union

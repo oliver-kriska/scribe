@@ -36,6 +36,10 @@ type SyncCmd struct {
 	Parallel     int    `help:"Max concurrent project extractions (1-5)." default:"3"`
 	Research     bool   `help:"Collect .claude/research/ files from tracked projects." default:"true" negatable:""`
 	Estimate     bool   `help:"With --dry-run, print a token-count estimate for the queued work. Use to sanity-check scope before a real sync."`
+
+	// pushTried is set once this run has attempted a push, so the
+	// end-of-run retry of older unpushed commits does not push twice.
+	pushTried bool `kong:"-"`
 }
 
 // Counters for the sync run summary.
@@ -189,6 +193,15 @@ func (s *SyncCmd) Run() error {
 		"absorbed":   counters.absorbed,
 	})
 	mergeRunStats(adoptionFields)
+
+	if !s.DryRun {
+		// Commits from a run that could not push (offline, say) are
+		// retried here; commitPhase only pushes right after a new commit.
+		if !s.pushTried {
+			pushPendingWork(root)
+		}
+		reportUnpushedWork(root, time.Now())
+	}
 
 	logMsg("sync", "done (discovered: %d, extracted: %d, sessions: %d, absorbed: %d)",
 		counters.discovered, counters.extracted, counters.sessionsScanned, counters.absorbed)
@@ -363,6 +376,7 @@ func (s *SyncCmd) commitPhase(root string, counters syncCounters) {
 	}
 	logMsg("sync", "committed")
 	if gitRemoteURL(root) != "" {
+		s.pushTried = true
 		if err := gitPush(root); err != nil {
 			logPhaseFailure("sync", "push", err)
 		} else {
@@ -427,6 +441,7 @@ func (s *SyncCmd) commitAndPush(root, message string) (bool, error) {
 	}
 	logMsg("sync", "committed")
 	if gitRemoteURL(root) != "" {
+		s.pushTried = true
 		if err := gitPush(root); err != nil {
 			logPhaseDegraded("sync", "push", "push failed (offline?)")
 		} else {

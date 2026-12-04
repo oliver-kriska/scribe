@@ -44,6 +44,13 @@ func TestReadEmbeddedSkillFiles_PopulatesBundle(t *testing.T) {
 			t.Errorf("scribe-kb/SKILL.md missing qmd transport guidance %q", want)
 		}
 	}
+	if !strings.Contains(string(skillMD), "Never drop a correctness or security finding") ||
+		strings.Contains(string(skillMD), "drop the finding") {
+		t.Error("scribe-kb/SKILL.md must not tell agents to drop review findings without a KB decision")
+	}
+	if strings.Contains(string(skillMD), "personal KB") {
+		t.Error("scribe-kb/SKILL.md trigger list should say \"scribe KB\", not \"personal KB\"")
+	}
 	// References must include all six docs documented in the plan.
 	wantRefs := []string{
 		"scribe-kb/references/FRONTMATTER.md",

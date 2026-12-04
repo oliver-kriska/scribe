@@ -69,6 +69,10 @@ func stagedContentDirs() []string {
 	return append(append([]string{}, wikiDirs...), "raw")
 }
 
+// defaultLockDir is where scribe's cross-process lock files live unless
+// lock_dir says otherwise (from scribe.local.yaml only, in a team KB).
+const defaultLockDir = "/tmp"
+
 // ScribeConfig holds configuration loaded from scribe.yaml.
 type ScribeConfig struct {
 	// LoadErr records a scribe.yaml parse failure (duplicate key, bad
@@ -683,7 +687,7 @@ func loadConfig(root string) *ScribeConfig {
 		ClaudeProjectsDir: filepath.Join(os.Getenv("HOME"), ".claude", "projects"),
 		CodexSessionsDir:  filepath.Join(os.Getenv("HOME"), ".codex", "sessions"),
 		CcriderDB:         filepath.Join(os.Getenv("HOME"), ".config", "ccrider", "sessions.db"),
-		LockDir:           "/tmp",
+		LockDir:           defaultLockDir,
 		DefaultModel:      "sonnet",
 		Sync:              SyncConfig{MaxExtractions: 3, MaxSessions: 3, MaxAbsorb: 5, ParallelExtractions: 3, CheckpointInterval: 5, MaxExtractFiles: 100},
 		Deep:              DeepConfig{BatchMax: 5},
@@ -953,7 +957,8 @@ type userConfig struct {
 	// for the others. Zero = disabled. See budget.go.
 	DailyOutputTokenCeiling int64 `yaml:"daily_output_token_ceiling,omitempty"`
 	// IntegrationTokens maps a pull-adapter name (pinboard, …) to its API
-	// token. It lives HERE — the per-machine user config — and never in a
+	// token, and `claude` to a `claude setup-token` OAuth token for cron runs
+	// (claudeCommandEnv). It lives HERE — the per-machine user config — and never in a
 	// KB's scribe.yaml, so a token can't be committed to a shared KB (same
 	// rule as LLMAPIKeys). Env SCRIBE_<NAME>_TOKEN overrides an entry.
 	IntegrationTokens map[string]string `yaml:"integration_tokens,omitempty"`

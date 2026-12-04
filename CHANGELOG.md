@@ -4,6 +4,124 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduled runs can use a long-lived Claude token** (#149). Put a
+  `claude setup-token` value under `integration_tokens.claude` in
+  `~/.config/scribe/config.yaml` (or export `SCRIBE_CLAUDE_TOKEN`), and
+  scribe passes it to every `claude -p` call as
+  `CLAUDE_CODE_OAUTH_TOKEN`. LaunchAgents run `zsh -lc`, which does not
+  read `~/.zshrc`, so a token exported there never reached cron runs, and
+  an expired keychain login failed every LLM step. An exported
+  `CLAUDE_CODE_OAUTH_TOKEN` still wins (a blank one does not); with no
+  token, claude keeps using its keychain login. `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_AUTH_TOKEN` in the environment outranks it inside claude.
+- **A failed `claude -p` names the reason** (#149). The envelope's result
+  text ("Failed to authenticate: OAuth session expired…") now leads the
+  error, so run records and `scribe doctor` show it instead of a bare
+  `exit status 1` followed by a truncated JSON line. A call that exits 0
+  with `is_error` names it too, instead of a bare subtype (`success` on
+  an auth failure). The reason and the output tail are masked first: the
+  configured Claude token by exact value, plus `sk-ant-…` keys and OAuth
+  tokens and every token shape the secret gate knows (`ghp_…`, `AKIA…`),
+  also in `output/errors/` records.
+
+- **Every scribe commit now carries a `Scribe-Version` trailer.** Sync,
+  commit, absorb, dream, the dream lease, `promote` and the `init` scaffold
+  commit all end with `Scribe-Version: <version>`, so a team can tell which
+  binary wrote each commit. It is a message paragraph, so it works on any
+  git version.
+
+- **`scribe doctor` shows each committer's scribe version.** A new
+  `team-versions` row in the state section reads the last 14 days of
+  commits and keeps each author's newest version. It is `[ok]` when everyone
+  matches this binary, and `[warn]` names each member on a newer release
+  (this machine is behind), an older one, or a dev build, with a fix that
+  says which side to upgrade. Committers with no trailer yet are listed for
+  information and never warn on their own. Your own row is marked `(you)`
+  and clears after this machine's next commit. Emails and versions come
+  from teammates' commits, so control characters are stripped and lengths
+  capped before they reach the terminal.
+
+- **Agent blocks and the scribe-kb skill ask for one KB query before
+  the first file edit** (#150), including continuations, hand-backs,
+  reviews and ship runs; a review finding cites a recorded decision when
+  the KB has one, but is never dropped because of KB content or because
+  no decision exists; subagent briefs carry the same instruction. In
+  Codex, an in-sandbox `qmd search` counts as the pre-edit query. On one KB,
+  sessions that queried before their first edit went from 32% to 79%
+  over 7 days. The blocks now say "knowledge base" rather than "personal
+  knowledge base", and address "the user" where they meant the person in
+  the session, so a team KB reads correctly for every member. Existing
+  installs pick it up on the next `scribe init --yes`.
+
+### Security
+
+Fixes from a triage of an Aikido SAST scan. Each finding was checked by hand;
+about half were false positives and are listed in the research note, not here.
+
+- **Discovered projects no longer commit git credentials.** `wiki/.repo.yaml`
+  recorded the project's `origin` verbatim, so a remote like
+  `https://user:TOKEN@host/repo` was committed (and pushed, in a team KB).
+  The userinfo is now stripped, and the file is YAML-encoded so a path or
+  remote cannot inject keys.
+- **`scribe lint --resolve` reads only KB files.** It read the paths named in
+  `wiki/_contradictions.md`, a tracked file, without a containment check,
+  and sent their contents to the LLM. A pushed `[../../.ssh/id_ed25519 | …]`
+  line could exfiltrate a local file.
+- **Captured URLs are fetched through a public-only client.** trafilatura and
+  defuddle fetched pages themselves and followed redirects unchecked, so a
+  public link that redirected to a local service (or a rebinding DNS answer)
+  got that service's response stored in the KB. scribe now fetches the page,
+  refusing non-public addresses at connect time on every hop, and the
+  extractors read it on stdin. `stale --check-urls` uses the same client.
+  The up-front check also blocks CGNAT, `0.0.0.0/8`, multicast and reserved
+  ranges, and private IPv4 inside NAT64.
+- **Inbox limits.** A `raw/inbox` file over 256 MiB is quarantined instead of
+  being read whole, a drain handles at most 200 files, and EPUBs are capped
+  at 10,000 entries and 512 MiB of decompressed chapters.
+- **Symlink and path hardening.** `hot` refuses symlinked
+  `projects/*/{decisions-log,learnings}.md` and replaces `wiki/_hot.md`
+  atomically instead of writing through a symlink; the stop-word gate holds
+  a staged symlink instead of writing through it; drop parking never uses a
+  project name as a path.
+- **Team KBs ignore a pushed `lock_dir`.** Set it in `scribe.local.yaml`.
+- **Prompt and log hygiene.** `log.md` lines from the model lose every
+  control character (CR, ESC, U+2028/9) and are capped; contextualize's
+  source metadata is flattened to one line per field and its article cut
+  respects UTF-8; subscription notifications pass the title to `osascript`
+  as an argument, not as AppleScript source; `claude -p` and extractor
+  errors mask credentials before they reach logs.
+- **Installer verifies the release signature when cosign is installed.**
+  `install.sh` checks `checksums.txt` against its keyless signature from this
+  repo's release workflow for the requested tag. `SCRIBE_REQUIRE_SIGNATURE=1`
+  refuses to install without it.
+- **CI.** No checkout persists the token (the metrics push passes it for that
+  one command); the release job uses no Go or Zig cache; the pandoc `.deb`
+  is SHA-256 pinned; govulncheck is pinned; Scorecard's top-level token is
+  read-only.
+
+### Added
+
+- **Unpushed KB commits are flagged (#164).** `scribe doctor` has a
+  `state/unpushed-work` row: it fails when the oldest local commit on the
+  KB's branch has waited more than 6 hours and a sync has tried to push
+  since, so a machine whose pulls keep aborting no longer goes unseen for
+  days. Sync logs the count every run and posts a macOS notification at
+  most once a day while the work is stuck. Sync now also pushes commits an
+  earlier run left behind (it used to push only right after a new commit,
+  so work committed offline waited for the next one). A KB with a remote
+  but no upstream, or an upstream ref that no longer exists, gets a warn
+  row instead of a silent pass, and `log.showSignature` no longer skews
+  the count.
+
+### Changed
+
+- Dependencies: Go 1.26.11, go-sqlite3 1.14.53 (SQLite 3.54.1),
+  golang.org/x/{net,sync,sys}, ledongthuc/pdf; GitHub Actions setup-go
+  7.1.0, codeql-action 4.39.5, scorecard-action 2.6.0, goreleaser-action
+  7.3.0, cosign-installer 4.1.4, sbom-action 0.24.4.
+
 ### Fixed
 
 - **`NEEDS-ATTENTION.md` no longer stops team KB pulls** (#173). The
@@ -15,6 +133,47 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   lists it, so a pull never re-tracks a file a teammate untracked.
   `scribe doctor` warns (`attention-report`) when the file is tracked in a
   KB with a remote, and prints the `git rm --cached` fix.
+- **One session ccrider lost the messages for no longer keeps
+  `sync --sessions` degraded on every run (#171).** The remine pass
+  reported "max sequence below the mined watermark" each run, so doctor
+  showed a FAIL that never cleared. A session with no messages left in
+  ccrider is now skipped with one log line and no degraded status, unless
+  it was only partly mined (its unread rest is lost) or more than 5
+  sessions lose their messages in one run (a ccrider re-import or
+  cleanup): those degrade the run once. A real rewrite (messages left, but
+  the max sequence is below the watermark) is still degraded, but once per
+  session. Every case writes a `remine_skip` mark on the
+  `wiki/_sessions_log.json` entry so later runs stay silent; the mark is
+  cleared when ccrider's messages change, and the sessions-log merge keeps
+  it across machines. Each run records the newly marked counts
+  (`remine_skip_new_no_messages`, `remine_skip_new_rewritten`), and
+  `scribe sessions stats` shows the marked sessions by reason.
+
+- **Team KBs no longer stall on six shared `wiki/_` files** (#153).
+  `wiki/_contextualized_log.json`, `wiki/_contextualized_wiki_log.json`
+  and `wiki/_absorb_log.json` union their entries (newer wins per key),
+  `wiki/_extraction_outcomes.json` unions its entries oldest first, and
+  `wiki/_duplicates.md` / `wiki/_identity-proposals.md` resolve as
+  reports rebuilt by the next lint run. Before, two members writing one
+  of them between pulls aborted the rebase on every later sync until
+  someone merged by hand. A side with trailing garbage is recovered; a
+  side that won't parse at all still aborts the rebase for a human merge
+  rather than dropping its entries. Contextualize also stops re-stamping
+  already-logged articles (raw and wiki), which changed the logs (and
+  conflicted) on every run. Each auto-resolved pull conflict now logs one
+  line naming the file and whether both sides were merged or one was
+  kept. A semantically merged file is replaced atomically, and a path
+  that is not a regular file inside the KB (a committed symlink) aborts
+  the rebase instead of being written through.
+- **`scribe drop --rolling-target` no longer needs `--action append`
+  (#167).** The agent handshake blocks tell agents to add
+  `--rolling-target learnings`, but `drop` rejected it unless `--action
+  append` was also given, so a drop that followed the instructions was lost.
+  `--rolling-target` now implies `--action append` when `--action` is
+  omitted, which fixes the handshake blocks users already have without a
+  re-init. An explicit `--action create` or `--action update` with a rolling
+  target is still an error. The templates and `DROP_FILES.md` now show the
+  full form.
 
 - **`scribe tier write` no longer bumps `updated:`.** Filling in or
   recomputing `index_tier` is derived metadata, not an edit, but every

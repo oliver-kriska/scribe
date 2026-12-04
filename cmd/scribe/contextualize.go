@@ -113,7 +113,11 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 			// and never logs on failure, so "logged but no marker" always
 			// means the file was rewritten — never an intentional skip.
 			if fileHasMarker(path, retrievalContextMarker) {
-				logMap[e.Name()] = time.Now().UTC().Format(time.RFC3339)
+				// Stamp only first sightings: re-stamping every run churns
+				// the committed log and conflicts across team machines.
+				if _, logged := logMap[e.Name()]; !logged {
+					logMap[e.Name()] = time.Now().UTC().Format(time.RFC3339)
+				}
 				continue
 			}
 		}
@@ -188,7 +192,10 @@ func contextualizeWikiArticles(root string, limit int, model string, dryRun, for
 		if !force {
 			// Marker is the source of truth — see contextualizeRawArticles.
 			if fileHasMarker(path, retrievalContextMarker) {
-				logMap[relKey] = time.Now().UTC().Format(time.RFC3339)
+				// Stamp only first sightings, as for raw articles.
+				if _, logged := logMap[relKey]; !logged {
+					logMap[relKey] = time.Now().UTC().Format(time.RFC3339)
+				}
 				continue
 			}
 		}
@@ -263,7 +270,7 @@ func contextualizeOne(root, rawPath, model string) error {
 	// through SOURCE_META instead, labeled and unambiguous.
 	articleContent := stripFrontmatter(string(articleBytes))
 	if len(articleContent) > maxRawArticleBytesForContextualize {
-		articleContent = articleContent[:maxRawArticleBytesForContextualize] + "\n\n[…article truncated for contextualization]"
+		articleContent = truncateBytes(articleContent, maxRawArticleBytesForContextualize) + "\n\n[…article truncated for contextualization]"
 	}
 
 	// Feed the known source into the prompt as an authoritative field so the
@@ -372,9 +379,12 @@ func contextualizeSourceMeta(raw []byte) string {
 	if err != nil || fm == nil {
 		return ""
 	}
+	// Frontmatter is KB content (a teammate can push it): each field is
+	// flattened to one line and capped, so a multi-line value cannot add
+	// its own "authoritative" text to the prompt.
 	str := func(k string) string {
 		if s, ok := fm[k].(string); ok {
-			return strings.TrimSpace(s)
+			return truncateBytes(strings.Join(strings.Fields(s), " "), 500)
 		}
 		return ""
 	}
@@ -398,7 +408,7 @@ func contextualizeSourceMeta(raw []byte) string {
 		pub = stringFromAny(fm["date"])
 	}
 	if pub != "" {
-		parts = append(parts, "Published: "+pub)
+		parts = append(parts, "Published: "+truncateBytes(strings.Join(strings.Fields(pub), " "), 64))
 	}
 	if len(parts) == 0 {
 		return ""
