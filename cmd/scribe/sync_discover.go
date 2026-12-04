@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,39 @@ import (
 	"unicode/utf8"
 
 	_ "github.com/mattn/go-sqlite3"
+	"gopkg.in/yaml.v3"
 )
+
+// repoYAMLDoc is the wiki/.repo.yaml written for a newly discovered project.
+type repoYAMLDoc struct {
+	Name   string `yaml:"name"`
+	Path   string `yaml:"path"`
+	Domain string `yaml:"domain"`
+	Remote string `yaml:"remote,omitempty"`
+	Branch string `yaml:"branch"`
+}
+
+// stripRemoteCredentials drops the userinfo from a git remote URL
+// (https://user:token@host/x → https://host/x). scp-style remotes
+// (git@host:x) carry a username, never a secret, and pass through.
+func stripRemoteCredentials(remote string) string {
+	if !strings.Contains(remote, "://") {
+		return remote
+	}
+	u, err := url.Parse(remote)
+	if err != nil {
+		// Unparseable but URL-shaped: cut everything up to the last '@'
+		// of the authority rather than risk writing a token.
+		scheme, rest, _ := strings.Cut(remote, "://")
+		authority, path, _ := strings.Cut(rest, "/")
+		if at := strings.LastIndex(authority, "@"); at >= 0 {
+			authority = authority[at+1:]
+		}
+		return scheme + "://" + authority + "/" + path
+	}
+	u.User = nil
+	return u.String()
+}
 
 // discover scans ~/.claude/projects/ for new projects and adds them to the manifest.
 func (s *SyncCmd) discover(root string, manifest *Manifest, cfg *ScribeConfig) (int, error) {
@@ -234,16 +267,22 @@ func ensureRepoYAML(root, projectPath, pname, domain string) {
 		branch = "main"
 	}
 
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "name: %s\n", pname)
-	fmt.Fprintf(&sb, "path: %s\n", projectPath)
-	fmt.Fprintf(&sb, "domain: %s\n", domain)
-	if remote != "" {
-		fmt.Fprintf(&sb, "remote: %s\n", remote)
+	// wiki/ is committed (and pushed, in a team KB), so the remote loses
+	// any userinfo first: an origin like https://user:TOKEN@host/repo
+	// would otherwise publish the token. yaml.Marshal quotes the values,
+	// so a path or remote with a newline cannot add keys to the file.
+	data, err := yaml.Marshal(repoYAMLDoc{
+		Name:   pname,
+		Path:   projectPath,
+		Domain: domain,
+		Remote: stripRemoteCredentials(remote),
+		Branch: branch,
+	})
+	if err != nil {
+		logMsg("sync", "   encode %s: %v", repoYAML, err)
+		return
 	}
-	fmt.Fprintf(&sb, "branch: %s\n", branch)
-
-	if err := os.WriteFile(repoYAML, []byte(sb.String()), 0o644); err != nil {
+	if err := writeFileAtomic(repoYAML, data, 0o644); err != nil {
 		logMsg("sync", "   write %s: %v", repoYAML, err)
 		return
 	}

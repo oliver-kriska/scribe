@@ -991,8 +991,26 @@ func metaActionLabel(m MetaAction) string {
 // The model's input is one logical line; the executor strips embedded
 // CRLFs and adds a trailing \n so subsequent appends start on a new
 // line even if the model forgot.
+// maxLogLineBytes caps one model-written log.md line.
+const maxLogLineBytes = 1000
+
+// sanitizeLogLine makes a model-written line safe to append to log.md as
+// exactly one line: every control character (CR, LF, tab, ESC, …) and the
+// Unicode line/paragraph separators (U+2028, U+2029) become a space, and
+// the result is trimmed and capped. A raw CR or ESC would otherwise forge
+// or hide entries when the log is viewed in a terminal.
+func sanitizeLogLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == 0x2028 || r == 0x2029 {
+			return ' '
+		}
+		return r
+	}, s)
+	return truncateBytes(strings.TrimSpace(s), maxLogLineBytes)
+}
+
 func applyMetaLogAppend(root string, m MetaAction, opts ApplyOptions) error {
-	line := strings.ReplaceAll(strings.TrimRight(m.Line, "\r\n"), "\n", " ")
+	line := sanitizeLogLine(m.Line)
 	if line == "" {
 		return errors.New("log_append: empty line")
 	}

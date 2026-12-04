@@ -42,12 +42,24 @@ func (h *HotCmd) Run() error {
 		return nil
 	}
 
-	path := filepath.Join(root, "wiki", "_hot.md")
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	path, err := writeHotFile(root, content)
+	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	logMsg("hot", "wrote %s (%d bytes)", path, len(content))
 	return nil
+}
+
+// writeHotFile replaces wiki/_hot.md through writeFileAtomic, which swaps
+// the file in by rename: a _hot.md committed as a symlink (wiki/ is
+// tracked) is replaced, never written through. A wiki/ dir that itself
+// resolves outside the KB is refused.
+func writeHotFile(root, content string) (string, error) {
+	path := filepath.Join(root, "wiki", "_hot.md")
+	if symlinkEscapes(root, filepath.Dir(path)) {
+		return path, errors.New("wiki/ resolves outside the KB")
+	}
+	return path, writeFileAtomic(path, []byte(content), 0o644)
 }
 
 // rollingEntry is one H2 heading parsed from a rolling memory file.
@@ -197,7 +209,9 @@ func generateHotMD(root string) (string, error) {
 
 func scanRollingFile(projDir, pname, filename, kind string) ([]rollingEntry, error) {
 	path := filepath.Join(projDir, filename)
-	data, err := os.ReadFile(path)
+	// projects/<p>/*.md is tracked; a pushed symlink here must not pull a
+	// local file's headings into the committed _hot.md.
+	data, err := readRegularFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +256,7 @@ func writeHotMDQuiet(root string) {
 		logMsg("hot", "skipped: %v", err)
 		return
 	}
-	path := filepath.Join(root, "wiki", "_hot.md")
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if _, err := writeHotFile(root, content); err != nil {
 		logMsg("hot", "write failed: %v", err)
 		return
 	}
