@@ -6,6 +6,26 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Added
 
+- **Scheduled runs can use a long-lived Claude token** (#149). Put a
+  `claude setup-token` value under `integration_tokens.claude` in
+  `~/.config/scribe/config.yaml` (or export `SCRIBE_CLAUDE_TOKEN`), and
+  scribe passes it to every `claude -p` call as
+  `CLAUDE_CODE_OAUTH_TOKEN`. LaunchAgents run `zsh -lc`, which does not
+  read `~/.zshrc`, so a token exported there never reached cron runs, and
+  an expired keychain login failed every LLM step. An exported
+  `CLAUDE_CODE_OAUTH_TOKEN` still wins (a blank one does not); with no
+  token, claude keeps using its keychain login. `ANTHROPIC_API_KEY` or
+  `ANTHROPIC_AUTH_TOKEN` in the environment outranks it inside claude.
+- **A failed `claude -p` names the reason** (#149). The envelope's result
+  text ("Failed to authenticate: OAuth session expired…") now leads the
+  error, so run records and `scribe doctor` show it instead of a bare
+  `exit status 1` followed by a truncated JSON line. A call that exits 0
+  with `is_error` names it too, instead of a bare subtype (`success` on
+  an auth failure). The reason and the output tail are masked first: the
+  configured Claude token by exact value, plus `sk-ant-…` keys and OAuth
+  tokens and every token shape the secret gate knows (`ghp_…`, `AKIA…`),
+  also in `output/errors/` records.
+
 - **Every scribe commit now carries a `Scribe-Version` trailer.** Sync,
   commit, absorb, dream, the dream lease, `promote` and the `init` scaffold
   commit all end with `Scribe-Version: <version>`, so a team can tell which
