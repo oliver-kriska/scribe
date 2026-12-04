@@ -176,11 +176,18 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", sanitizeLogLine(out))
 		}
 	}
-	// No signal handler removes the sentinel: Ctrl-C reaches git too and
-	// can stop it mid-rebase, which is exactly when the sentinel must stay.
+	// No signal handler removes the sentinel: git runs in its own
+	// process group, so a Ctrl-C that stops scribe leaves git to finish
+	// or stop mid-rebase alone, which is exactly when the sentinel must
+	// stay. A timed-out pull whose rebase cannot be aborted keeps it too.
+	keepSentinel := false
 	if sentinel != "" {
 		_ = os.WriteFile(sentinel, fmt.Appendf(nil, "%d %d\n", os.Getpid(), time.Now().Unix()), 0o644)
-		defer os.Remove(sentinel)
+		defer func() {
+			if !keepSentinel {
+				_ = os.Remove(sentinel)
+			}
+		}()
 	}
 	if dErr := ensureMergeDriver(repoPath); dErr != nil {
 		logMsg("git", "merge driver not configured (git falls back to its built-in merge): %v", dErr)
@@ -194,10 +201,20 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 	beforeSHA := gitSHA(repoPath)
 	// commit.gpgsign=false: the rebase re-commits every replayed commit,
 	// and a scheduled job cannot reach a signing agent (2026-11-07).
-	cmd := scribePullCommand(repoPath)
+	timeout := gitNetworkTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := scribePullCommand(ctx, repoPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	pullStart := time.Now()
+	runErr := gitCmdErr(cmd, cmd.Run())
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		invalidateRepoTrackedCache()
+		err := abortTimedOutPull(repoPath, timeout, pullStart)
+		keepSentinel = err != nil && rebaseInProgress(repoPath)
+		return false, false, err
+	}
 	gitMessage := relayMergeDriverLines(stderr.String())
 	// Conflicts the merge driver did not settle — derived files, team
 	// coordination files, delete/modify, autostash leftovers — are
@@ -310,7 +327,9 @@ func scribePullInterrupted(repoPath string) bool {
 	}
 	started := time.Unix(startUnix, 0)
 	began, ok := rebaseStartTime(repoPath)
-	if !ok || began.Before(started.Add(-time.Second)) || began.After(started.Add(scribeRebaseWindow)) {
+	// The fetch before the rebase can take up to the git timeout.
+	window := max(scribeRebaseWindow, gitNetworkTimeout())
+	if !ok || began.Before(started.Add(-time.Second)) || began.After(started.Add(window)) {
 		return false
 	}
 	start, _ := lastRebaseStartReflog(repoPath)
@@ -327,14 +346,68 @@ const rebaseOwnerUnknown = "scribe cannot tell whether a killed scribe pull star
 const scribePullReflogAction = "scribe-pull"
 
 // scribePullCommand is the git pull pullRebase runs (tests run the same
-// command to stage an interrupted scribe pull).
-func scribePullCommand(repoPath string) *exec.Cmd {
-	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash") //nolint:noctx // git subprocess, network-bound
+// command to stage an interrupted scribe pull). ctx bounds it; see
+// boundGitCmd.
+func scribePullCommand(ctx context.Context, repoPath string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", "-c", "commit.gpgsign=false", "pull", "--rebase", "--autostash")
 	cmd.Dir = repoPath
 	// The last value of a key wins, so an inherited GIT_REFLOG_ACTION
 	// cannot rename the entry.
 	cmd.Env = append(os.Environ(), "GIT_REFLOG_ACTION="+scribePullReflogAction)
+	boundGitCmd(cmd)
 	return cmd
+}
+
+// abortTimedOutRebase undoes the rebase a timed-out pull left. A seam
+// for tests of the fallback when the abort fails.
+var abortTimedOutRebase = func(repoPath string) error {
+	if out, err := runCmdErr(repoPath, "git", "rebase", "--abort"); err != nil {
+		return errors.New(sanitizeLogLine(firstLine(out)))
+	}
+	return nil
+}
+
+// removeKilledIndexLock removes the index.lock a killed pull left. The
+// timeout kills git's whole process group and waits for it, so a lock
+// created after the pull started is the dead git's, not a live one's;
+// left in place, it fails every later git command (the abort below
+// included) until a person deletes it. An older lock is left alone.
+func removeKilledIndexLock(repoPath string, pullStart time.Time) {
+	p := runCmd(repoPath, "git", "rev-parse", "--git-path", "index.lock")
+	if p == "" {
+		return
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repoPath, p)
+	}
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(pullStart.Add(-time.Second)) {
+		return
+	}
+	if err := os.Remove(p); err == nil {
+		logMsg("git", "removed the index.lock the timed-out pull left")
+	}
+}
+
+// abortTimedOutPull cleans up after a pull killed by its timeout. Killed
+// during the fetch, there is nothing to undo. Killed mid-rebase, the
+// rebase is aborted now (scribe started it, and nothing else may touch
+// the repo while it stays half-done). If that fails, the caller keeps
+// the sentinel: once this process is gone, the next pull recognizes the
+// rebase as an interrupted scribe pull and aborts it.
+func abortTimedOutPull(repoPath string, timeout time.Duration, pullStart time.Time) error {
+	timedOut := gitTimeoutError("git pull", timeout)
+	removeKilledIndexLock(repoPath, pullStart)
+	if !rebaseInProgress(repoPath) {
+		return timedOut
+	}
+	if err := abortTimedOutRebase(repoPath); err != nil {
+		return fmt.Errorf("%w; aborting the rebase it left failed (%w): the next sync aborts it", timedOut, err)
+	}
+	if rebaseInProgress(repoPath) {
+		return fmt.Errorf("%w; the rebase it left is still in progress after an abort: the next sync aborts it", timedOut)
+	}
+	return fmt.Errorf("%w; its rebase was aborted, the working tree is restored", timedOut)
 }
 
 // processAlive reports whether pid names a running process (EPERM: it
@@ -590,15 +663,24 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 	// Per-file lines wait for the outcome: an abort in a later round
 	// undoes every earlier round's resolutions.
 	var notes []string
-	abort := func() {
-		_, _ = runCmdErr(repoPath, "git", "rebase", "--abort")
+	// abort undoes the rebase; the lines read "(rolled back)" only when
+	// it did. Its result goes into the error.
+	abort := func() string {
+		out, err := runCmdErr(repoPath, "git", "rebase", "--abort")
+		if err != nil || rebaseInProgress(repoPath) {
+			logResolutionNotes(notes, false)
+			return "rebase --abort failed: " + sanitizeLogLine(firstLine(out)) + "; finish it with git rebase --continue or --abort"
+		}
 		logResolutionNotes(notes, true)
+		return ""
 	}
 	for round := 0; round < maxRounds && rebaseInProgress(repoPath); round++ {
 		roundNotes, err := resolveConflictedFiles(repoPath, conflictedFiles(repoPath))
 		notes = append(notes, roundNotes...)
 		if err != nil {
-			abort()
+			if failed := abort(); failed != "" {
+				return pullResolution{}, fmt.Errorf("%w (%s)", err, failed)
+			}
 			return pullResolution{}, fmt.Errorf("%w (rebase aborted, working tree restored)", err)
 		}
 		// A resolution identical to the upstream side empties the
@@ -627,7 +709,9 @@ func autoResolve(repoPath string, maxRounds int) (pullResolution, error) {
 		}
 	}
 	if rebaseInProgress(repoPath) {
-		abort()
+		if failed := abort(); failed != "" {
+			return pullResolution{}, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (%s)", maxRounds, failed)
+		}
 		return pullResolution{}, fmt.Errorf("rebase did not converge in %d rounds while auto-resolving (aborted)", maxRounds)
 	}
 	logResolutionNotes(notes, false)
@@ -1059,26 +1143,69 @@ func gitPush(root string) error {
 	return err
 }
 
-// gitPushTimeout bounds one `git push`. Sync holds its lock while it
-// pushes, so a network that hangs (a captive portal, a dead VPN) must not
-// keep every later sync out. A KB push is small; minutes are plenty.
-var gitPushTimeout = 5 * time.Minute
+// defaultGitNetworkTimeout bounds one `git pull` or `git push`. Sync
+// holds its lock while they run, so a network that hangs (a captive
+// portal, a dead VPN) must not keep every later sync out. A KB pull or
+// push is small; minutes are plenty. SCRIBE_GIT_TIMEOUT overrides it.
+const defaultGitNetworkTimeout = 5 * time.Minute
+
+// gitNetworkTimeout is SCRIBE_GIT_TIMEOUT (a Go duration such as "15m")
+// when it is set to a positive duration, else the default.
+func gitNetworkTimeout() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("SCRIBE_GIT_TIMEOUT")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+		logMsg("git", "ignoring SCRIBE_GIT_TIMEOUT=%q: not a positive duration such as 15m", sanitizeLogLine(truncateBytes(v, 40)))
+	}
+	return defaultGitNetworkTimeout
+}
+
+// gitTimeoutError names the timeout and how to raise it.
+func gitTimeoutError(what string, timeout time.Duration) error {
+	return fmt.Errorf("%s timed out after %s (raise the limit with SCRIBE_GIT_TIMEOUT, e.g. SCRIBE_GIT_TIMEOUT=15m)", what, timeout)
+}
+
+// boundGitCmd makes a context-bound git command stoppable as a whole.
+// git pull and push start children (fetch, rebase, ssh, hooks), and
+// killing git alone leaves them running and holding the output pipe. So
+// git gets its own process group and the timeout kills the group;
+// WaitDelay is the backstop for a child that escaped it.
+func boundGitCmd(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = gitWaitDelay
+}
+
+// gitWaitDelay is how long a finished git's output may stay held open by
+// a child (a seam for tests).
+var gitWaitDelay = 5 * time.Second
+
+// gitCmdErr is cmd's Wait error, except that a git that exited 0 while a
+// child still held its output (exec.ErrWaitDelay) succeeded.
+func gitCmdErr(cmd *exec.Cmd, err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return nil
+	}
+	return err
+}
 
 // runGitPush runs `git push` and returns its combined output with the
 // error, so callers log what git said instead of only that it failed.
 func runGitPush(root string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitPushTimeout)
+	timeout := gitNetworkTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "push")
 	cmd.Dir = root
-	// The kill reaches git only; a child it started (ssh, a hook) can
-	// keep the output pipe open. WaitDelay stops waiting for it.
-	cmd.WaitDelay = 5 * time.Second
+	boundGitCmd(cmd)
 	out, err := cmd.CombinedOutput()
-	if ctx.Err() == context.DeadlineExceeded {
-		return string(out), fmt.Errorf("git push timed out after %s", gitPushTimeout)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return string(out), gitTimeoutError("git push", timeout)
 	}
-	return string(out), err
+	return string(out), gitCmdErr(cmd, err)
 }
 
 // isNonFastForward recognizes the two strings git emits for a rejected push

@@ -207,8 +207,8 @@ func TestCheckUnpushedWorkRow(t *testing.T) {
 	}
 	// Pull-before-sync off (offline/air-gapped): sync does not retry, so
 	// old commits are expected and the row stays a warn.
-	if rows := checkUnpushedWork(repo, now, true); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Detail, "intentionally local") {
-		t.Fatalf("keep-local clone: got %+v, want one warn row saying the work is intentionally local", rows)
+	if rows := checkUnpushedWork(repo, now, true); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Detail, "does not retry old pushes") {
+		t.Fatalf("keep-local clone: got %+v, want one warn row saying sync does not retry old pushes", rows)
 	}
 	mustGit(t, repo, "branch", "--unset-upstream")
 	if rows := checkUnpushedWork(repo, now, false); len(rows) != 1 || rows[0].Status != statusWarn || !strings.Contains(rows[0].Fix, "git push -u origin main") {
@@ -275,7 +275,9 @@ func TestReportUnpushedWorkNotifiesOnlyWhenStuck(t *testing.T) {
 }
 
 // A push that hangs (dead VPN, captive portal) held the sync lock with no
-// end. A pre-push hook that sleeps stands in for the network.
+// end. A pre-push hook that sleeps stands in for the network; the kill
+// takes the hook's sleep with it (process group), so nothing outlives the
+// test and the call returns right at the timeout.
 func TestRunGitPushTimesOut(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("hook is a shell script")
@@ -283,21 +285,84 @@ func TestRunGitPushTimesOut(t *testing.T) {
 	repo := newUnpushedFixture(t)
 	commitAt(t, repo, time.Now())
 	hooks := t.TempDir()
-	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 20\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, repo, "config", "core.hooksPath", hooks)
-	orig := gitPushTimeout
-	t.Cleanup(func() { gitPushTimeout = orig })
-	gitPushTimeout = 500 * time.Millisecond
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "300ms")
 
 	start := time.Now()
 	_, err := runGitPush(repo)
-	if err == nil || !strings.Contains(err.Error(), "timed out") {
-		t.Fatalf("runGitPush = %v, want a timeout error", err)
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") || !strings.Contains(err.Error(), "SCRIBE_GIT_TIMEOUT") {
+		t.Fatalf("runGitPush = %v, want a timeout error naming SCRIBE_GIT_TIMEOUT", err)
 	}
-	if took := time.Since(start); took > 15*time.Second {
-		t.Fatalf("runGitPush took %s; the timeout did not bound it", took)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("runGitPush took %s; the group kill did not stop the hook", took)
+	}
+}
+
+// A push that succeeded while a child it started (here a hook's
+// background job) still holds the output pipe ends in exec.ErrWaitDelay;
+// git exited 0, so the push succeeded.
+func TestRunGitPushSucceedsDespiteHeldPipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hook is a shell script")
+	}
+	repo := newUnpushedFixture(t)
+	commitAt(t, repo, time.Now())
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 2 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "config", "core.hooksPath", hooks)
+	orig := gitWaitDelay
+	t.Cleanup(func() { gitWaitDelay = orig })
+	gitWaitDelay = 100 * time.Millisecond
+
+	if out, err := runGitPush(repo); err != nil {
+		t.Fatalf("runGitPush = %v (%s), want success", err, out)
+	}
+	if u, ok := unpushedWork(repo, time.Now()); !ok || u.Count != 0 {
+		t.Fatalf("after the push: got %+v ok=%v, want nothing unpushed", u, ok)
+	}
+}
+
+func TestGitNetworkTimeoutEnv(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{"", defaultGitNetworkTimeout},
+		{"15m", 15 * time.Minute},
+		{"bogus", defaultGitNetworkTimeout},
+		{"-1s", defaultGitNetworkTimeout},
+		{"0", defaultGitNetworkTimeout},
+	} {
+		t.Setenv("SCRIBE_GIT_TIMEOUT", tc.env)
+		if got := gitNetworkTimeout(); got != tc.want {
+			t.Errorf("SCRIBE_GIT_TIMEOUT=%q: got %s, want %s", tc.env, got, tc.want)
+		}
+	}
+}
+
+// always_pull_before_sync lives in the shared scribe.yaml, so on a team
+// KB one member turning it off must not silence everyone's alert.
+func TestUnpushedKeptLocal(t *testing.T) {
+	off, on := false, true
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		cfg  *ScribeConfig
+		want bool
+	}{
+		{"default", &ScribeConfig{}, false},
+		{"solo, pull on", &ScribeConfig{Sync: SyncConfig{AlwaysPullBeforeSync: &on}}, false},
+		{"solo, pull off", &ScribeConfig{Sync: SyncConfig{AlwaysPullBeforeSync: &off}}, true},
+		{"team, pull off", &ScribeConfig{Team: true, Sync: SyncConfig{AlwaysPullBeforeSync: &off}}, false},
+	} {
+		if got := unpushedKeptLocal(root, tc.cfg); got != tc.want {
+			t.Errorf("%s: unpushedKeptLocal = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -394,6 +459,13 @@ func TestSyncRunPushPendingWorkGate(t *testing.T) {
 	}
 	writeKBFile(t, kb, "scribe.yaml", off)
 	run("pull-before-sync off", &SyncCmd{}, 0)
+	// A team KB shares scribe.yaml: the setting does not stop the retry.
+	// The debounce keeps the team digest from being committed (and so
+	// pushed in commitPhase) on this run.
+	team := strings.Replace(off, "\nteam: false\n", "\nteam: true\n", 1)
+	team = strings.Replace(team, "\nsync:\n", "\nsync:\n  commit_debounce_minutes: 600\n", 1)
+	writeKBFile(t, kb, "scribe.yaml", team)
+	run("pull-before-sync off on a team KB", &SyncCmd{}, 1)
 }
 
 func TestNotifyUnpushedThrottle(t *testing.T) {
@@ -421,5 +493,100 @@ func TestNotifyUnpushedThrottle(t *testing.T) {
 	notifyUnpushedDaily("kb", stuck, now)
 	if _, err := os.Stat(unpushedNotifyStampPath()); !os.IsNotExist(err) {
 		t.Fatalf("failed notify wrote a stamp: %v", err)
+	}
+}
+
+// slowMergeOn makes the merge of rel during a rebase hang: the rebase has
+// begun (sentinel, reflog and "onto" written) when the timeout fires.
+func slowMergeOn(t *testing.T, repo, rel string) {
+	t.Helper()
+	info := strings.TrimSpace(mustGit(t, repo, "rev-parse", "--git-path", "info/attributes"))
+	if !filepath.IsAbs(info) {
+		info = filepath.Join(repo, info)
+	}
+	if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(info, []byte(rel+" merge=slow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, repo, "config", "merge.slow.driver", "sleep 5")
+}
+
+// A pull killed by its timeout mid-rebase aborts the rebase itself and
+// leaves no sentinel; the working tree is back to the local commit.
+func TestPullRebaseTimeoutAbortsRebase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process groups")
+	}
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel, "{}\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	slowMergeOn(t, clone, rel)
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "1s")
+
+	start := time.Now()
+	ok, _, err := pullRebase(clone)
+	if ok || err == nil || !strings.Contains(err.Error(), "git pull timed out after 1s") || !strings.Contains(err.Error(), "rebase was aborted") {
+		t.Fatalf("pullRebase = ok %v, err %v; want a timeout that aborted its rebase", ok, err)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("pullRebase took %s; the timeout did not stop the merge driver", took)
+	}
+	if rebaseInProgress(clone) {
+		t.Fatal("rebase still in progress after the timeout")
+	}
+	if p := scribePullSentinel(clone); fileExists(p) {
+		t.Fatalf("sentinel %s left behind", p)
+	}
+	if got := readKBFile(t, clone, rel); !strings.Contains(got, "b.md") {
+		t.Fatalf("local commit not restored: %q", got)
+	}
+}
+
+// When the abort fails, the sentinel stays. Once this process is gone the
+// next pull recognizes the rebase as an interrupted scribe pull, aborts
+// it, and pulls.
+func TestPullRebaseTimeoutLeavesRebaseForNextRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process groups")
+	}
+	const rel = "wiki/_absorb_log.json"
+	clone := setupCloneContentConflict(t, rel, "{}\n",
+		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
+	slowMergeOn(t, clone, rel)
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "1s")
+	orig := abortTimedOutRebase
+	t.Cleanup(func() { abortTimedOutRebase = orig })
+	abortTimedOutRebase = func(string) error { return errors.New("index.lock exists") }
+
+	ok, _, err := pullRebase(clone)
+	if ok || err == nil || !strings.Contains(err.Error(), "the next sync aborts it") {
+		t.Fatalf("pullRebase = ok %v, err %v; want a timeout naming the next sync", ok, err)
+	}
+	sentinel := scribePullSentinel(clone)
+	data, rerr := os.ReadFile(sentinel)
+	if rerr != nil || !rebaseInProgress(clone) {
+		t.Fatalf("want the rebase and the sentinel kept: sentinel err %v, rebase %v", rerr, rebaseInProgress(clone))
+	}
+	// This test process is the sentinel's pid and still alive; stand in a
+	// dead one, as after the sync exits.
+	var pid, startUnix int64
+	if _, err := fmt.Sscanf(string(data), "%d %d", &pid, &startUnix); err != nil {
+		t.Fatal(err)
+	}
+	writeSentinel(t, clone, deadPID(t), time.Unix(startUnix, 0))
+	if !scribePullInterrupted(clone) {
+		t.Fatal("the timed-out pull's rebase is not recognized as an interrupted scribe pull")
+	}
+
+	abortTimedOutRebase = orig
+	mustGit(t, clone, "config", "--unset", "merge.slow.driver")
+	t.Setenv("SCRIBE_GIT_TIMEOUT", "")
+	if ok, _, err := pullRebase(clone); !ok || err != nil {
+		t.Fatalf("next pull = ok %v, err %v; want it to abort the old rebase and pull", ok, err)
+	}
+	if got := readKBFile(t, clone, rel); rebaseInProgress(clone) || !strings.Contains(got, "a.md") || !strings.Contains(got, "b.md") {
+		t.Fatalf("next pull did not finish with both sides merged (rebase %v): %q", rebaseInProgress(clone), got)
 	}
 }

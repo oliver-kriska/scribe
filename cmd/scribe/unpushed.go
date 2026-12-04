@@ -71,6 +71,7 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 		if runCmd(root, "git", "rev-parse", "--verify", "-q", "refs/remotes/"+upShort+"^{commit}") != "" {
 			revs = []string{"refs/remotes/" + upShort + ".." + branch}
 		} else {
+			upShort = "origin" // no origin/<branch> yet
 			revs = []string{branch, "--not", "--remotes=origin"}
 		}
 	case upstream == "":
@@ -95,7 +96,13 @@ func unpushedWork(root string, now time.Time) (unpushed, bool) {
 	out, err := runCmdRaw(root, "git", append([]string{"log", "--no-show-signature", "--format=%at"}, revs...)...)
 	if err != nil {
 		res.Problem = "cannot read commits ahead of " + upShort + ": " + sanitizeLogLine(truncateBytes(gitErrText(err), 200))
-		res.Fix = "run `git log " + upShort + ".." + short + "` in the KB to see the error"
+		// The command that failed, with refs/ prefixes dropped: before the
+		// first push there is no origin/<branch> to name.
+		shown := make([]string, len(revs))
+		for i, r := range revs {
+			shown[i] = strings.NewReplacer("refs/heads/", "", "refs/remotes/", "").Replace(r)
+		}
+		res.Fix = "run `git log " + strings.Join(shown, " ") + "` in the KB to see the error"
 		return res, true
 	}
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -162,8 +169,8 @@ func currentBranchRef(root string) string {
 // and sync start together at wake, and the sync may push them a moment
 // later. FAIL needs a sync that ran after the work turned stuck and still
 // left it unpushed; until then the row is a warn, which the report skips.
-// keepLocal (sync.always_pull_before_sync: false, the offline/air-gapped
-// setting) caps the row at warn: sync does not retry pushes there, so old
+// keepLocal (unpushedKeptLocal: a solo KB with pull-before-sync off)
+// caps the row at warn: sync does not retry old pushes there, so old
 // commits are expected, not stuck.
 func checkUnpushedWork(root string, now time.Time, keepLocal bool) []check {
 	u, ok := unpushedWork(root, now)
@@ -182,7 +189,7 @@ func checkUnpushedWork(root string, now time.Time, keepLocal bool) []check {
 	}
 	if keepLocal {
 		row.Status = statusWarn
-		row.Detail += " — work intentionally local (sync.always_pull_before_sync: false)"
+		row.Detail += " — sync does not retry old pushes (sync.always_pull_before_sync: false)"
 		row.Fix = "push by hand when online (`git push`), or set sync.always_pull_before_sync: true so sync retries"
 		return []check{row}
 	}
@@ -247,6 +254,15 @@ func pushPendingWork(root string) {
 		return
 	}
 	logMsg("sync", "pushed")
+}
+
+// unpushedKeptLocal reports whether sync leaves older unpushed commits
+// alone: sync.always_pull_before_sync: false on a solo KB, the setting
+// for offline and air-gapped machines. Never on a team KB: the key lives
+// in the shared scribe.yaml, so one member's setting would silence every
+// member's unpushed alert. Sync and doctor both ask here.
+func unpushedKeptLocal(root string, cfg *ScribeConfig) bool {
+	return !pullBeforeSyncEnabled(cfg) && !teamKB(root, cfg)
 }
 
 // pushPendingWorkFn is a seam for tests of when sync retries the push.

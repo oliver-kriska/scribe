@@ -197,9 +197,9 @@ func (s *SyncCmd) Run() error {
 	if !s.DryRun {
 		// Commits from a run that could not push (offline, say) are
 		// retried here; commitPhase only pushes right after a new commit.
-		// Not when pull-before-sync is off: that is the setting for
-		// offline and air-gapped machines, whose work stays local.
-		keepLocal := !pullBeforeSyncEnabled(cfg)
+		// Not when a solo KB turns pull-before-sync off: that is the
+		// setting for offline and air-gapped machines.
+		keepLocal := unpushedKeptLocal(root, cfg)
 		if !s.pushTried && !keepLocal {
 			s.pushPendingAndCatchUp(root, cfg)
 		}

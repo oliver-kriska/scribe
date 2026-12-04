@@ -145,13 +145,20 @@ about half were false positives and are listed in the research note, not here.
   7.3.0, cosign-installer 4.1.4, sbom-action 0.24.4.
 
 - **`sync.always_pull_before_sync: false` now also keeps sync from
-  retrying old pushes** (follow-up to #164). That is the setting for
-  offline and air-gapped machines, so sync no longer retries the push of
-  older commits at the end of every run, sends no desktop alert, and the
-  `unpushed-work` doctor row stays `[warn]` ("work intentionally local")
-  instead of turning `[FAIL]` after 6 hours.
-- **`git push` is bounded to 5 minutes** (follow-up to #164). A hung
-  network (dead VPN, captive portal) could hold the sync lock with no end.
+  retrying old pushes on a solo KB** (follow-up to #164). That is the
+  setting for offline and air-gapped machines, so sync no longer retries
+  the push of older commits at the end of every run, sends no desktop
+  alert, and the `unpushed-work` doctor row stays `[warn]` ("sync does
+  not retry old pushes") instead of turning `[FAIL]` after 6 hours. New
+  commits are still pushed right after they are made. A team KB ignores
+  the setting here: it lives in the shared `scribe.yaml`, so one member
+  could otherwise silence everyone's alert.
+- **`git pull` and `git push` time out after 5 minutes** (follow-up to
+  #164). A hung network (dead VPN, captive portal) could hold the sync
+  lock with no end, first in the pull at the start of sync. The timeout
+  kills git's whole process group; a pull killed mid-rebase aborts its
+  rebase (or, if that fails, leaves it for the next sync to abort).
+  `SCRIBE_GIT_TIMEOUT` (a duration such as `15m`) changes the limit.
 - **`scribe sessions stats` names the sessions behind each
   `remine_skip` reason** (follow-up to #172). `--json` adds
   `remine_skip_ids` and `--ids` lists them in the table, at most 50 per
