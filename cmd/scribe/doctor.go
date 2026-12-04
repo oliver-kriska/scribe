@@ -89,6 +89,7 @@ func (c *DoctorCmd) Run() error {
 			all = append(all, checkCron(root)...)
 		case "state":
 			all = append(all, checkState(root, cfg)...)
+			all = append(all, checkUnpushedWork(root, time.Now())...)
 		case "freshness":
 			all = append(all, checkFreshness(root, time.Now())...)
 			all = append(all, checkQMDIndex(root, time.Now())...)
@@ -1410,15 +1411,41 @@ type runRecord struct {
 // A missing runs directory is not an error — doctor must work on fresh
 // checkouts before any scribe commands have been logged.
 func loadRunRecords(root string) (map[string]time.Time, error) {
+	result := map[string]time.Time{}
+	err := forEachRunRecord(root, func(r runRecord, ts time.Time) {
+		if !hasExclusiveModeFlag(r.Command, r.Args) {
+			if prev, ok := result[r.Command]; !ok || ts.After(prev) {
+				result[r.Command] = ts
+			}
+		}
+		// Flag-specific keys so modes like `sync --sessions` track separately.
+		for _, arg := range r.Args {
+			if strings.HasPrefix(arg, "--") {
+				key := r.Command + " " + arg
+				if prev, ok := result[key]; !ok || ts.After(prev) {
+					result[key] = ts
+				}
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// forEachRunRecord calls fn for every "ok" or "degraded" run record in
+// output/runs/*.jsonl, with its parsed timestamp. A missing runs directory
+// is no records, not an error.
+func forEachRunRecord(root string, fn func(r runRecord, ts time.Time)) error {
 	runsDir := filepath.Join(root, "output", "runs")
 	entries, err := os.ReadDir(runsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]time.Time{}, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
-	result := map[string]time.Time{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
 			continue
@@ -1445,20 +1472,7 @@ func loadRunRecords(root string) (map[string]time.Time, error) {
 			if err != nil {
 				continue
 			}
-			if !hasExclusiveModeFlag(r.Command, r.Args) {
-				if prev, ok := result[r.Command]; !ok || ts.After(prev) {
-					result[r.Command] = ts
-				}
-			}
-			// Flag-specific keys so modes like `sync --sessions` track separately.
-			for _, arg := range r.Args {
-				if strings.HasPrefix(arg, "--") {
-					key := r.Command + " " + arg
-					if prev, ok := result[key]; !ok || ts.After(prev) {
-						result[key] = ts
-					}
-				}
-			}
+			fn(r, ts)
 		}
 		if err := scanner.Err(); err != nil {
 			// Partial data only skews this one file's freshness reading;
@@ -1467,7 +1481,7 @@ func loadRunRecords(root string) (map[string]time.Time, error) {
 		}
 		_ = f.Close()
 	}
-	return result, nil
+	return nil
 }
 
 // hasExclusiveModeFlag reports whether args select a job that must not
