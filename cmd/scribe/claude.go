@@ -171,6 +171,9 @@ func claudeCommandEnv() []string {
 // to one line, goes first: the tail behind it is one long JSON line, and
 // run records and doctor truncate long before the result field.
 func claudeFailure(err error, env claudeResultEnvelope, envOK bool, tail string) error {
+	// The tail can echo a command line or env dump; mask credentials
+	// before it reaches cron logs and run records.
+	tail = redactSubprocessOutput(tail)
 	reason := strings.Join(strings.Fields(env.Result), " ")
 	if envOK && env.IsError && reason != "" {
 		return fmt.Errorf("claude -p: %w: %s\n%s", err, truncateBytes(reason, 300), tail)
