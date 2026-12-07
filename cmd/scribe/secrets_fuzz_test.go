@@ -119,6 +119,9 @@ func FuzzPrefilterEquivalence(f *testing.F) {
 	for _, tc := range secretPrefilterFoldCases() {
 		seeds = append(seeds, []byte(tc.line+"\n"))
 	}
+	for _, s := range secretRuleBranchSamples() {
+		seeds = append(seeds, []byte(s.line+"\n"))
+	}
 	for _, s := range seeds {
 		f.Add(s, false)
 		f.Add(s, true)

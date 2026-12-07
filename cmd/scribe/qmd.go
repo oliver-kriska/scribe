@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -213,7 +214,15 @@ func isExecutableFile(path string) bool {
 // runQMD execs qmd with its own directory prepended to PATH so the
 // `#!/usr/bin/env node` shebang resolves. Returns trimmed combined
 // output plus the error, matching runCmdErr's contract.
+//
+// Calls are serialized (qmdProcMu): qmd's bun:sqlite store sets no
+// busy_timeout, and a qmd that sees a changed index.yml writes its
+// store_config, so two overlapping qmd processes can fail with
+// SQLITE_BUSY. A read that fails that way would read as "qmd is
+// missing" or "no collection covers this KB".
 func runQMD(root string, args ...string) (string, error) {
+	qmdProcMu.Lock()
+	defer qmdProcMu.Unlock()
 	bin := resolveQMDBinary(root)
 	cmd := exec.Command(bin, args...) //nolint:noctx // sync wrapper, mirrors runCmdErr
 	if root != "" {
@@ -223,6 +232,9 @@ func runQMD(root string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
+
+// qmdProcMu keeps this process to one qmd at a time; see runQMD.
+var qmdProcMu sync.Mutex
 
 // qmdEnv returns env with the binary's directory prepended to PATH, and
 // the directories of any JS runtime (node, bun) that PATH still cannot
@@ -348,11 +360,30 @@ type qmdCollection struct {
 // collection at a different folder must not be reported as this KB's.
 // ok is false when qmd cannot be queried or no collection covers root.
 func qmdCollectionFor(root string) (qmdCollection, bool) {
+	l := lookupQMDCollection(root)
+	return l.Col, l.Found
+}
+
+// qmdLookup is one lookup of the qmd collection covering a KB. Err is
+// set when `qmd collection list` itself failed (qmd missing or
+// broken); Found is false with a nil Err when qmd answered but no
+// collection covers the KB.
+type qmdLookup struct {
+	Err   error
+	Col   qmdCollection
+	Found bool
+}
+
+// lookupQMDCollection runs the lookup behind qmdCollectionFor. doctor
+// runs it once and hands the result to both the freshness check and
+// the status block, which used to start qmd for it twice each.
+func lookupQMDCollection(root string) qmdLookup {
 	list, err := runQMD(root, "collection", "list")
 	if err != nil {
-		return qmdCollection{}, false
+		return qmdLookup{Err: err}
 	}
-	return qmdCollectionInList(root, list)
+	col, ok := qmdCollectionInList(root, list)
+	return qmdLookup{Col: col, Found: ok}
 }
 
 // qmdCollectionInList is qmdCollectionFor over a `qmd collection list`

@@ -84,12 +84,14 @@ type secretHit struct {
 // reBoundary is gitleaks' end-of-token guard; works per-line.
 const reBoundary = `(?:[\x60'"\s;]|\\[nr]|$)`
 
-// secretRules is the curated ruleset. Every new rule must list
-// Keywords: literals that each of its regex's alternation branches
-// requires, lower case for a (?i) rule (see secretRule.Keywords). A
-// rule with no fixed literal (a pure charset or entropy rule) gets no
-// Keywords and so always runs. TestSecretRuleKeywordsWellFormed and
-// TestSecretPrefilterSamples (add a sample for the new rule) hold this.
+// secretRules is the curated ruleset. Every rule must list Keywords:
+// literals such that each of its regex's alternation branches requires
+// at least one, lower case for a (?i) rule (see secretRule.Keywords).
+// TestSecretRuleKeywordsWellFormed fails a rule without them, so a
+// pattern with no fixed literal (a pure charset or entropy rule) does
+// not fit this table as it stands. Add a sample per alternation branch
+// to secretRuleBranchSamples, which fails when a branch's keyword is
+// missing or misspelled.
 var secretRules = []secretRule{
 	{
 		ID: "aws-access-key-id", Label: "AWS Access Key ID",

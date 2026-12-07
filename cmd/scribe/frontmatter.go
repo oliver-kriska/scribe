@@ -322,13 +322,18 @@ func extractTitleFast(content []byte) string {
 // readRegularFile is os.ReadFile that refuses symlinks. Use it for any
 // path that content from outside this process can place: raw/ and wiki/
 // in a team KB, and the README/CLAUDE.md of a project being extracted.
+// errNotRegularFile is readRegularFile's refusal: path is a symlink or
+// a special file. Callers that skip such files on purpose test for it
+// with errors.Is so they can tell a refusal from a failed read.
+var errNotRegularFile = errors.New("not a regular file (symlink or special) — refusing to read")
+
 func readRegularFile(path string) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file (symlink or special) — refusing to read", path)
+		return nil, fmt.Errorf("%s: %w", path, errNotRegularFile)
 	}
 	return os.ReadFile(path)
 }
@@ -430,15 +435,20 @@ func walkMarkdownPaths(root string, skipUnderscored bool, fn func(path string) e
 }
 
 // readFilesParallel reads paths on GOMAXPROCS workers and calls fn with
-// each file's index and content; files that cannot be read are skipped.
-// Reads go through readRegularFile, so a symlink (which could point out
-// of the KB) or a special file such as a FIFO (which would block the
-// read) is skipped rather than followed. fn runs concurrently, so it
-// must only write to state owned by index i.
-// doctor's whole-KB scans (secrets, conflict markers) read ~18k files
-// on a large KB, and one after another that read alone ate the
-// sub-second budget (#178).
-func readFilesParallel(paths []string, fn func(i int, content []byte)) {
+// each file's index and content. Reads go through readRegularFile, so a
+// symlink (which could point out of the KB) or a special file such as a
+// FIFO (which would block the read) is skipped on purpose rather than
+// followed. fn runs concurrently, so it must only write to state owned
+// by index i. doctor's whole-KB scans (secrets, conflict markers) read
+// ~18k files on a large KB, and one after another that read alone ate
+// the sub-second budget (#178).
+//
+// unreadable[i] is true when paths[i] should have been read but could
+// not be (permissions, EMFILE, a file removed mid-scan), so a caller
+// can say its scan was incomplete instead of reporting clean. A file
+// skipped on purpose is not unreadable.
+func readFilesParallel(paths []string, fn func(i int, content []byte)) (unreadable []bool) {
+	unreadable = make([]bool, len(paths))
 	workers := min(runtime.GOMAXPROCS(0), len(paths))
 	var next atomic.Int64
 	var wg sync.WaitGroup
@@ -451,6 +461,7 @@ func readFilesParallel(paths []string, fn func(i int, content []byte)) {
 				}
 				content, err := readRegularFile(paths[i])
 				if err != nil {
+					unreadable[i] = !errors.Is(err, errNotRegularFile)
 					continue
 				}
 				fn(i, content)
@@ -458,6 +469,7 @@ func readFilesParallel(paths []string, fn func(i int, content []byte)) {
 		})
 	}
 	wg.Wait()
+	return unreadable
 }
 
 // countLines counts lines in a byte slice.

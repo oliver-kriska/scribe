@@ -37,6 +37,13 @@ func (s *StatusCmd) Run() error {
 // include it as a section without reinventing the queries. Takes io.Writer
 // so tests can capture to a bytes.Buffer.
 func renderStatus(w io.Writer, root string) error {
+	return renderStatusWith(w, root, func() qmdLookup { return lookupQMDCollection(root) })
+}
+
+// renderStatusWith is renderStatus with the qmd lookup supplied, so
+// doctor can share one lookup between this block and its freshness
+// check instead of running qmd for it twice.
+func renderStatusWith(w io.Writer, root string, qmd func() qmdLookup) error {
 	cfg := loadConfig(root)
 
 	// The two slow probes start first and run while the rest is
@@ -48,7 +55,7 @@ func renderStatus(w io.Writer, root string) error {
 	var qmdOK bool
 	var slow sync.WaitGroup
 	slow.Go(func() { renderBacklog(&backlog, root, cfg) })
-	slow.Go(func() { qmdDetail, qmdOK = qmdCollectionStatus(root) })
+	slow.Go(func() { qmdDetail, qmdOK = qmdCollectionDetail(qmd()) })
 	defer slow.Wait() // an early return must not leave them running
 
 	fmt.Fprintln(w, "KB status")
@@ -371,15 +378,15 @@ func defaultStr(s, def string) string {
 	return s
 }
 
-// qmdCollectionStatus reports the qmd collection that indexes THIS KB —
+// qmdCollectionDetail renders the qmd collection that indexes THIS KB —
 // file count and freshness — or ("", false) when no collection maps to
 // this KB (so status prints "not indexed yet"). The old qmdIndexSize
 // reported the GLOBAL qmd store size, which on a multi-collection install
 // is every KB combined (issue #27 item 5). The collection is found by
-// path (qmdCollectionFor), so one registered under another name is still
-// this KB's.
-func qmdCollectionStatus(root string) (string, bool) {
-	col, ok := qmdCollectionFor(root)
+// path (lookupQMDCollection), so one registered under another name is
+// still this KB's.
+func qmdCollectionDetail(l qmdLookup) (string, bool) {
+	col, ok := l.Col, l.Found
 	if !ok {
 		return "", false
 	}

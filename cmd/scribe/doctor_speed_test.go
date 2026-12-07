@@ -6,14 +6,18 @@ package main
 // secrets_test.go) so no token-shaped literal sits in the repo.
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode"
 )
 
@@ -64,6 +68,64 @@ func hitRuleIDs(hits []secretHit) []string {
 		ids = append(ids, h.RuleID)
 	}
 	return ids
+}
+
+// secretRuleBranchSamples is one line per alternation branch of every
+// rule whose regex has branches, each paired with the rule it must
+// fire. A branch whose keyword is missing from (or misspelled in) the
+// rule's Keywords is filtered out before its regex runs, so its line
+// stops firing and TestSecretPrefilterBranchSamples fails. Values are
+// assembled at runtime so no complete token sits in the repo.
+func secretRuleBranchSamples() []struct{ rule, line string } {
+	r := strings.Repeat
+	type sample = struct{ rule, line string }
+	out := make([]sample, 0, 32)
+	for _, p := range []string{"AK" + "IA", "AS" + "IA", "AB" + "IA", "AC" + "CA", "A3" + "TX"} {
+		out = append(out, sample{"aws-access-key-id", "id " + p + r("QRST", 4) + " end"})
+	}
+	for _, p := range []string{"ghp", "gho", "ghu", "ghs", "ghr"} {
+		out = append(out, sample{"github-token", "t " + p + "_" + r("a1B2", 9) + " end"})
+	}
+	for _, p := range []string{"pat", "dt"} {
+		out = append(out, sample{"gitlab-token", "t " + "gl" + p + "-" + r("Ab3x", 6) + " end"})
+	}
+	for _, p := range []string{"p", "e"} {
+		out = append(out, sample{"slack-user-token", "t " + "xox" + p + "-" + r("1234567890-", 3) + r("Ab3x", 8) + " end"})
+	}
+	for _, kind := range []string{"sk", "rk"} {
+		for _, env := range []string{"test", "live", "prod"} {
+			out = append(out, sample{"stripe-secret-key", "k " + kind + "_" + env + "_" + "a1B2c3D4e5F6g7" + " end"})
+		}
+	}
+	marker := "T3Blb" + "kFJ"
+	out = append(out, sample{"openai-api-key", "k " + "sk-" + r("Ab3x", 5) + marker + r("Ab3x", 5) + " end"})
+	for _, scope := range []string{"proj", "svcacct", "admin"} {
+		mid := r("Ab3x", 14) + "Ab" // 58 chars
+		out = append(out, sample{"openai-api-key", "k " + "sk-" + scope + "-" + mid + marker + mid + " end"})
+	}
+	value := "x9K2mP8qL5nR" + "3vT7wY1zB6cD4"
+	for _, kw := range []string{"apikey", "api_key", "api-key", "secret", "token", "passwd", "password", "credential"} {
+		out = append(out, sample{"generic-credential-assignment", kw + " = " + value})
+	}
+	return out
+}
+
+// TestSecretPrefilterBranchSamples: every alternation branch of every
+// branched rule fires with the prefilter on, and agrees with the
+// unfiltered scan.
+func TestSecretPrefilterBranchSamples(t *testing.T) {
+	for _, s := range secretRuleBranchSamples() {
+		content := []byte(s.line + "\n")
+		fast := scanContentForSecretsWith(content, true, true)
+		slow := scanContentForSecretsWith(content, true, false)
+		if !slices.Contains(hitRuleIDs(slow), s.rule) {
+			t.Errorf("fixture %q does not fire %s even unfiltered (got %v); fix the sample", s.line, s.rule, hitRuleIDs(slow))
+			continue
+		}
+		if !reflect.DeepEqual(fast, slow) {
+			t.Errorf("rule %s, line %q: prefilter dropped a branch: %v vs unfiltered %v", s.rule, s.line, hitRuleIDs(fast), hitRuleIDs(slow))
+		}
+	}
 }
 
 // TestSecretRuleKeywordsWellFormed holds the prefilter's contract on the
@@ -303,21 +365,158 @@ func TestDoctorCorpusScanMatchesSeparateScans(t *testing.T) {
 		t.Fatalf("fixture too weak: %d secret findings %v, %d conflict hits %v", len(wantSecrets), wantSecrets, len(wantConflicts), wantConflicts)
 	}
 
-	gotSecrets, gotConflicts := doctorCorpusScan(repo, true, false)
-	if !reflect.DeepEqual(gotSecrets, wantSecrets) {
-		t.Errorf("secrets:\n got %v\nwant %v", gotSecrets, wantSecrets)
+	got := doctorCorpusScan(repo, true, false)
+	if !reflect.DeepEqual(got.secrets, wantSecrets) {
+		t.Errorf("secrets:\n got %v\nwant %v", got.secrets, wantSecrets)
 	}
-	if !reflect.DeepEqual(gotConflicts, wantConflicts) {
-		t.Errorf("conflicts:\n got %v\nwant %v", gotConflicts, wantConflicts)
+	if !reflect.DeepEqual(got.conflicts, wantConflicts) {
+		t.Errorf("conflicts:\n got %v\nwant %v", got.conflicts, wantConflicts)
+	}
+	// Symlinks are skipped on purpose, not counted as unreadable.
+	if got.secretsUnreadable != 0 || got.conflictsUnreadable != 0 {
+		t.Errorf("unreadable = %d/%d, want 0/0 (only symlinks were skipped)", got.secretsUnreadable, got.conflictsUnreadable)
 	}
 
 	// Solo KB: no secret scan, conflicts unchanged.
-	gotSecrets, gotConflicts = doctorCorpusScan(repo, false, false)
-	if gotSecrets != nil {
-		t.Errorf("secrets scanned while off: %v", gotSecrets)
+	got = doctorCorpusScan(repo, false, false)
+	if got.secrets != nil {
+		t.Errorf("secrets scanned while off: %v", got.secrets)
 	}
-	if !reflect.DeepEqual(gotConflicts, wantConflicts) {
-		t.Errorf("conflicts without secrets:\n got %v\nwant %v", gotConflicts, wantConflicts)
+	if !reflect.DeepEqual(got.conflicts, wantConflicts) {
+		t.Errorf("conflicts without secrets:\n got %v\nwant %v", got.conflicts, wantConflicts)
+	}
+}
+
+// TestDoctorRowsReportUnreadableFiles: a file the scans cannot read
+// must not leave secrets-in-articles and conflict-markers looking
+// clean; a symlink skipped on purpose must not count.
+func TestDoctorRowsReportUnreadableFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads mode-000 files")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root := t.TempDir()
+	writeKBFile(t, root, "scribe.yaml", "team: true\n")
+	writeKBFile(t, root, "wiki/ok.md", "fine\n")
+	writeKBFile(t, root, "wiki/locked.md", "key: "+fakeAWSKey()+"\n")
+	locked := filepath.Join(root, "wiki", "locked.md")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	if err := os.Symlink(filepath.Join(root, "wiki", "ok.md"), filepath.Join(root, "wiki", "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeKBFile(t, root, "raw/articles/real.md", "fine\n")
+	if err := os.Symlink(filepath.Join(root, "wiki", "ok.md"), filepath.Join(root, "raw", "articles", "link.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := doctorCorpusScan(root, true, false)
+	if res.secretsUnreadable != 1 || res.conflictsUnreadable != 1 {
+		t.Fatalf("unreadable = %d/%d, want 1/1 (the mode-000 file; symlinks do not count)", res.secretsUnreadable, res.conflictsUnreadable)
+	}
+
+	rows := map[string]check{}
+	for _, c := range checkState(root, loadConfig(root)) {
+		rows[c.Name] = c
+	}
+	for _, name := range []string{"secrets-in-articles", "conflict-markers"} {
+		c, ok := rows[name]
+		if !ok {
+			t.Errorf("%s row missing: an unreadable file must not read as clean", name)
+			continue
+		}
+		if c.Status != statusWarn || !strings.Contains(c.Detail, "1 file(s) unreadable") {
+			t.Errorf("%s = %+v, want a WARN naming 1 unreadable file", name, c)
+		}
+	}
+}
+
+// TestDoctorQMDCallsShareOneLookupAndNeverOverlap: doctor's freshness
+// check and status block share one `collection list`, and no two qmd
+// processes run at once (bun:sqlite has no busy_timeout).
+func TestDoctorQMDCallsShareOneLookupAndNeverOverlap(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root := qmdIndexKB(t)
+	dir := t.TempDir()
+	logFile, lockDir := filepath.Join(dir, "calls.log"), filepath.Join(dir, "running")
+	script := "#!/bin/sh\n" +
+		"if ! mkdir " + shellQuote(lockDir) + " 2>/dev/null; then echo OVERLAP >> " + shellQuote(logFile) + "; fi\n" +
+		"echo \"$1 $2\" >> " + shellQuote(logFile) + "\n" +
+		"sleep 0.1\n" +
+		"case \"$1 $2\" in\n" + qmdIndexScript(root, "1h ago", "") + "\nesac\n" +
+		"rmdir " + shellQuote(lockDir) + " 2>/dev/null\n"
+	if err := os.WriteFile(filepath.Join(dir, "qmd"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	qmd := sync.OnceValue(func() qmdLookup { return lookupQMDCollection(root) })
+	var status bytes.Buffer
+	var rows []check
+	var wg sync.WaitGroup
+	wg.Go(func() { rows = checkQMDIndexWith(root, time.Now(), qmd()) })
+	wg.Go(func() { _ = renderStatusWith(&status, root, qmd) })
+	// Unrelated qmd calls from other goroutines queue behind them too.
+	for range 3 {
+		wg.Go(func() { _, _ = runQMD(root, "ls", "kb/output") })
+	}
+	wg.Wait()
+
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if slices.Contains(calls, "OVERLAP") {
+		t.Errorf("two qmd processes ran at once: %v", calls)
+	}
+	if n := strings.Count(string(data), "collection list"); n != 1 {
+		t.Errorf("collection list ran %d times, want 1 shared lookup: %v", n, calls)
+	}
+	if len(rows) != 1 || rows[0].Status != statusOK {
+		t.Errorf("qmd index rows = %+v, want one OK row", rows)
+	}
+	if !strings.Contains(status.String(), "qmd collection:   kb") {
+		t.Errorf("status lost the collection line:\n%s", status.String())
+	}
+}
+
+// TestCheckQMDIndexSkipsGitWithoutAge: the git log behind the age check
+// only runs when there is an index age to compare it with, not when qmd
+// is missing, no collection matches, or the collection has no age.
+func TestCheckQMDIndexSkipsGitWithoutAge(t *testing.T) {
+	dir := t.TempDir()
+	gitLog := filepath.Join(dir, "git.log")
+	fakeGit := "#!/bin/sh\necho \"$*\" >> " + shellQuote(gitLog) + "\necho 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(fakeGit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "qmd"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := t.TempDir()
+	gitRan := func() bool {
+		_, err := os.Stat(gitLog)
+		return err == nil
+	}
+	for _, l := range []qmdLookup{
+		{Err: errors.New("qmd missing")},
+		{Found: false},
+		{Found: true, Col: qmdCollection{Name: "kb", Files: "3"}}, // no Updated
+	} {
+		_ = checkQMDIndexWith(root, time.Now(), l)
+		if gitRan() {
+			t.Fatalf("lookup %+v ran git log without an index age to compare", l)
+		}
+	}
+	_ = checkQMDIndexWith(root, time.Now(), qmdLookup{Found: true, Col: qmdCollection{Name: "kb", Updated: "1h ago"}})
+	if !gitRan() {
+		t.Error("git log did not run when the index age was known")
 	}
 }
 
@@ -380,7 +579,7 @@ func TestReadFilesParallel(t *testing.T) {
 	paths = append(paths, link)
 	got := make([]string, len(paths))
 	var calls atomic.Int64
-	readFilesParallel(paths, func(i int, content []byte) {
+	unreadable := readFilesParallel(paths, func(i int, content []byte) {
 		calls.Add(1)
 		got[i] = string(content)
 	})
@@ -397,6 +596,11 @@ func TestReadFilesParallel(t *testing.T) {
 	}
 	if got[201] != "" {
 		t.Errorf("symlink was followed, produced content %q", got[201])
+	}
+	for i, u := range unreadable {
+		if want := i == 200; u != want { // only the missing file failed
+			t.Errorf("unreadable[%d] = %v, want %v (a skipped symlink is not unreadable)", i, u, want)
+		}
 	}
 	readFilesParallel(nil, func(int, []byte) { t.Error("fn called for no paths") })
 }

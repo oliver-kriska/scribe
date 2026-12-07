@@ -80,6 +80,8 @@ func (c *DoctorCmd) Run() error {
 	// rendered into a buffer that is printed after the checks.
 	sectionOrder := []string{"deps", "config", "localmode", "convert", "cron", "state", "freshness", "errors", "telemetry", "contradictions", "stale", "vault"}
 	results := make([][]check, len(sectionOrder))
+	// One qmd lookup serves the freshness check and the status block.
+	qmd := sync.OnceValue(func() qmdLookup { return lookupQMDCollection(root) })
 	var statusBuf bytes.Buffer
 	wantStatus := !c.JSON && c.Section == ""
 	var wg sync.WaitGroup
@@ -87,10 +89,10 @@ func (c *DoctorCmd) Run() error {
 		if c.Section != "" && c.Section != name {
 			continue
 		}
-		wg.Go(func() { results[i] = c.runSection(name, root, cfg) })
+		wg.Go(func() { results[i] = c.runSection(name, root, cfg, qmd) })
 	}
 	if wantStatus {
-		wg.Go(func() { _ = renderStatus(&statusBuf, root) })
+		wg.Go(func() { _ = renderStatusWith(&statusBuf, root, qmd) })
 	}
 	wg.Wait()
 	var all []check
@@ -131,7 +133,7 @@ func (c *DoctorCmd) Run() error {
 // runSection runs one doctor section's checks. Run calls it from one
 // goroutine per section, so a section must not write state another
 // section reads.
-func (c *DoctorCmd) runSection(name, root string, cfg *ScribeConfig) []check {
+func (c *DoctorCmd) runSection(name, root string, cfg *ScribeConfig, qmd func() qmdLookup) []check {
 	switch name {
 	case "deps":
 		return checkDeps(cfg)
@@ -151,7 +153,7 @@ func (c *DoctorCmd) runSection(name, root string, cfg *ScribeConfig) []check {
 	case "freshness":
 		return concatChecks(
 			func() []check { return checkFreshness(root, time.Now()) },
-			func() []check { return checkQMDIndex(root, time.Now()) },
+			func() []check { return checkQMDIndexWith(root, time.Now(), qmd()) },
 			func() []check { return checkProviderMining(cfg, time.Now()) },
 		)
 	case "errors":
@@ -245,6 +247,8 @@ const launchdDefaultPATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 // cron run. `--version` touches no index, so it cannot contend with a
 // running sync for qmd's SQLite WAL. A var so tests can stub it.
 var qmdCronProbe = func(bin, cronPath string) error {
+	qmdProcMu.Lock() // one qmd at a time, like runQMD
+	defer qmdProcMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	home, err := os.UserHomeDir()
@@ -1220,14 +1224,13 @@ func checkState(root string, cfg *ScribeConfig) []check {
 	secretsOn := scanCfg != nil && scanCfg.Team && !scanCfg.SecretScan.Disable
 	team := teamKB(root, cfg)
 	var (
-		secretFound   []string
-		conflictFound []conflictHit
-		gitState      []check
-		teamVersions  []check
-		slow          sync.WaitGroup
+		corpus       corpusScan
+		gitState     []check
+		teamVersions []check
+		slow         sync.WaitGroup
 	)
 	slow.Go(func() {
-		secretFound, conflictFound = doctorCorpusScan(root, secretsOn, secretsOn && scanCfg.SecretScan.Generic)
+		corpus = doctorCorpusScan(root, secretsOn, secretsOn && scanCfg.SecretScan.Generic)
 	})
 	slow.Go(func() { gitState = gitStateChecks(root, cfg != nil && cfg.Team) })
 	if team {
@@ -1323,18 +1326,8 @@ func checkState(root string, cfg *ScribeConfig) []check {
 	// articles, so both run off one parallel read (doctorCorpusScan),
 	// started at the top of this function.
 	slow.Wait()
-	if secretsOn {
-		if findings := secretFound; len(findings) > 0 {
-			shown := findings
-			if len(shown) > 5 {
-				shown = append(append([]string{}, shown[:5]...), "…")
-			}
-			out = append(out, check{
-				Section: "state", Name: "secrets-in-articles", Status: statusWarn,
-				Detail: fmt.Sprintf("%d credential-shaped value(s) in KB articles: %s", len(findings), strings.Join(shown, ", ")),
-				Fix:    "rewrite the line (rotate the credential if real), or add 'scribe:allow' on the line for placeholders",
-			})
-		}
+	if ck, ok := secretsRow(corpus, secretsOn); ok {
+		out = append(out, ck)
 	}
 
 	// Stop-words hold scan: unlike the secret gate above, the stop-words
@@ -1355,19 +1348,8 @@ func checkState(root string, cfg *ScribeConfig) []check {
 	// Unresolved merge-conflict markers in articles — the hazard of team
 	// KBs with pull-before-sync: a botched merge lands "<<<<<<< HEAD"
 	// blocks that poison search and LLM context until resolved.
-	if hits := conflictFound; len(hits) > 0 {
-		names := make([]string, 0, len(hits))
-		for _, h := range hits {
-			names = append(names, fmt.Sprintf("%s:%d", h.Rel, h.Line))
-		}
-		if len(names) > 5 {
-			names = append(names[:5], "…")
-		}
-		out = append(out, check{
-			Section: "state", Name: "conflict-markers", Status: statusWarn,
-			Detail: fmt.Sprintf("%d file(s) contain unresolved git conflict markers: %s", len(hits), strings.Join(names, ", ")),
-			Fix:    "resolve the merge by hand (search the file for '<<<<<<<'), then commit",
-		})
+	if ck, ok := conflictMarkersRow(corpus); ok {
+		out = append(out, ck)
 	}
 
 	out = append(out, gitState...)
@@ -1479,7 +1461,10 @@ func manifestWorktreeEntries(m *Manifest) []manifestWorktreeEntry {
 // read once, and each scan sees exactly the files and order it would
 // alone. Reading ~18k articles twice was a fifth of doctor's run time
 // on a large KB (#178).
-func doctorCorpusScan(root string, secrets, includeGeneric bool) ([]string, []conflictHit) {
+//
+// Each scan also counts the files it could not read, so its doctor row
+// can say the scan was incomplete instead of reporting clean.
+func doctorCorpusScan(root string, secrets, includeGeneric bool) corpusScan {
 	var cPaths, sPaths []string
 	var listing sync.WaitGroup
 	listing.Go(func() { cPaths = conflictScanPaths(root) })
@@ -1515,7 +1500,7 @@ func doctorCorpusScan(root string, secrets, includeGeneric bool) ([]string, []co
 
 	secretHits := make([][]secretHit, len(sPaths))
 	lines := make([]int, len(cPaths))
-	readFilesParallel(all, func(i int, content []byte) {
+	unreadable := readFilesParallel(all, func(i int, content []byte) {
 		if i < len(sPaths) {
 			secretHits[i] = scanContentForSecrets(content, includeGeneric)
 		}
@@ -1523,11 +1508,110 @@ func doctorCorpusScan(root string, secrets, includeGeneric bool) ([]string, []co
 			lines[j] = firstConflictMarkerLine(content)
 		}
 	})
-	var findings []string
+	var res corpusScan
 	if secrets {
-		findings = secretFindings(root, sPaths, secretHits)
+		res.secrets = secretFindings(root, sPaths, secretHits)
+		for i := range sPaths {
+			if unreadable[i] {
+				res.secretsUnreadable++
+			}
+		}
 	}
-	return findings, conflictHits(root, cPaths, lines)
+	res.conflicts = conflictHits(root, cPaths, lines)
+	for _, i := range conflictAt {
+		if unreadable[i] {
+			res.conflictsUnreadable++
+		}
+	}
+	return res
+}
+
+// secretsRow is the secrets-in-articles row for a corpus scan; ok is
+// false when the row is omitted (secret scan off, or nothing found and
+// every file read). A scan that could not read some files warns even
+// with no findings: an unread file is not a clean one.
+func secretsRow(corpus corpusScan, secretsOn bool) (check, bool) {
+	if !secretsOn {
+		return check{}, false
+	}
+	findings, unreadable := corpus.secrets, corpus.secretsUnreadable
+	switch {
+	case len(findings) > 0:
+		shown := findings
+		if len(shown) > 5 {
+			shown = append(append([]string{}, shown[:5]...), "…")
+		}
+		fix := "rewrite the line (rotate the credential if real), or add 'scribe:allow' on the line for placeholders"
+		if unreadable > 0 {
+			fix += "; make the unreadable files readable and rerun doctor"
+		}
+		return check{
+			Section: "state", Name: "secrets-in-articles", Status: statusWarn,
+			Detail: fmt.Sprintf("%d credential-shaped value(s) in KB articles: %s", len(findings), strings.Join(shown, ", ")) + unreadableNote(unreadable),
+			Fix:    fix,
+		}, true
+	case unreadable > 0:
+		return check{
+			Section: "state", Name: "secrets-in-articles", Status: statusWarn,
+			Detail: "no credential-shaped values found" + unreadableNote(unreadable),
+			Fix:    unreadableFix,
+		}, true
+	}
+	return check{}, false
+}
+
+// conflictMarkersRow is the conflict-markers row for a corpus scan, on
+// the same terms as secretsRow.
+func conflictMarkersRow(corpus corpusScan) (check, bool) {
+	hits, unreadable := corpus.conflicts, corpus.conflictsUnreadable
+	switch {
+	case len(hits) > 0:
+		names := make([]string, 0, len(hits))
+		for _, h := range hits {
+			names = append(names, fmt.Sprintf("%s:%d", h.Rel, h.Line))
+		}
+		if len(names) > 5 {
+			names = append(names[:5], "…")
+		}
+		fix := "resolve the merge by hand (search the file for '<<<<<<<'), then commit"
+		if unreadable > 0 {
+			fix += "; make the unreadable files readable and rerun doctor"
+		}
+		return check{
+			Section: "state", Name: "conflict-markers", Status: statusWarn,
+			Detail: fmt.Sprintf("%d file(s) contain unresolved git conflict markers: %s", len(hits), strings.Join(names, ", ")) + unreadableNote(unreadable),
+			Fix:    fix,
+		}, true
+	case unreadable > 0:
+		return check{
+			Section: "state", Name: "conflict-markers", Status: statusWarn,
+			Detail: "no conflict markers found" + unreadableNote(unreadable),
+			Fix:    unreadableFix,
+		}, true
+	}
+	return check{}, false
+}
+
+// unreadableFix is the fix for a scan row whose only problem is files
+// it could not read.
+const unreadableFix = "make the unreadable files readable (permissions, open-file limit) and rerun doctor"
+
+// corpusScan is doctorCorpusScan's result: each scan's findings and how
+// many of its files could not be read.
+type corpusScan struct {
+	secrets             []string
+	secretsUnreadable   int
+	conflicts           []conflictHit
+	conflictsUnreadable int
+}
+
+// unreadableNote is the suffix a scan row gets when some of its files
+// could not be read; "" when all were.
+func unreadableNote(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d file(s) unreadable, not scanned", n)
 }
 
 // checkJSONFile reads a file and attempts to json.Unmarshal it. Missing or
@@ -2005,39 +2089,50 @@ const qmdIndexMaxLag = 48 * time.Hour
 // Read-only qmd calls (collection list/show, ls); none touch the index
 // for writing. Silent when qmd cannot be queried — deps already says why.
 func checkQMDIndex(root string, now time.Time) []check {
-	// The git log runs while qmd starts: both are subprocesses, and
-	// this section is on doctor's critical path (#178).
-	var (
-		lastCommit   time.Time
-		lastCommitOK bool
-		gitDone      sync.WaitGroup
-	)
-	gitDone.Go(func() { lastCommit, lastCommitOK = lastMarkdownCommit(root) })
-	defer gitDone.Wait()
-	list, err := runQMD(root, "collection", "list")
-	if err != nil {
+	return checkQMDIndexWith(root, now, lookupQMDCollection(root))
+}
+
+// checkQMDIndexWith is checkQMDIndex over a lookup the caller already
+// ran (doctor shares one with the status block).
+func checkQMDIndexWith(root string, now time.Time, l qmdLookup) []check {
+	if l.Err != nil {
 		return nil
 	}
 	const name = "qmd index"
-	col, ok := qmdCollectionInList(root, list)
-	if !ok {
+	col := l.Col
+	if !l.Found {
 		return []check{{
 			Section: "freshness", Name: name, Status: statusWarn,
 			Detail: "no qmd collection covers this KB — search cannot see it and every reindex indexes nothing",
 			Fix:    "qmd collection add " + shellQuote(root) + " --name " + shellQuote(filepath.Base(root)) + `, then add ignore: ["output/**"] under it in ~/.config/qmd/index.yml`,
 		}}
 	}
+
+	// The git log is only needed to judge the index's age, and runs
+	// while qmd lists output/: both are subprocesses on doctor's
+	// critical path (#178).
+	age, ageOK := parseQMDAge(col.Updated)
+	var (
+		lastCommit   time.Time
+		lastCommitOK bool
+		gitDone      sync.WaitGroup
+	)
+	if ageOK {
+		gitDone.Go(func() { lastCommit, lastCommitOK = lastMarkdownCommit(root) })
+	}
+	ls, lsErr := runQMD(root, "ls", col.Name+"/output")
+	gitDone.Wait()
+
 	var out []check
 	detail := col.Name
 	if col.Files != "" {
 		detail += " — " + col.Files + " files"
 	}
 	status, fix := statusOK, ""
-	if age, ok := parseQMDAge(col.Updated); ok {
+	if ageOK {
 		detail += ", updated " + col.Updated
-		gitDone.Wait()
-		if last, ok := lastCommit, lastCommitOK; ok {
-			if lag := last.Sub(now.Add(-age)); lag > qmdIndexMaxLag {
+		if lastCommitOK {
+			if lag := lastCommit.Sub(now.Add(-age)); lag > qmdIndexMaxLag {
 				status = statusWarn
 				detail += fmt.Sprintf(", %s behind the newest markdown commit", shortDuration(lag))
 				fix = "scribe sync --reindex; if it recurs, scheduled reindexes are failing — see `scribe doctor --section deps` and output/runs"
@@ -2046,7 +2141,7 @@ func checkQMDIndex(root string, now time.Time) []check {
 	}
 	out = append(out, check{Section: "freshness", Name: name, Status: status, Detail: detail, Fix: fix})
 
-	if ls, err := runQMD(root, "ls", col.Name+"/output"); err == nil {
+	if lsErr == nil {
 		prefix := "qmd://" + col.Name + "/output/"
 		if n := strings.Count(ls, prefix); n > 0 {
 			out = append(out, check{
