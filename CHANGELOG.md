@@ -4,6 +4,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-07
+
+A fix-up release: tools-mode re-absorb now runs the same overwrite guards
+as the JSON path, worktree and submodule KBs behave as git repos,
+`scribe doctor` is back under a second on large KBs, and a failed
+`claude -p` call masks credentials in the output it returns.
+
 ### Fixed
 
 - **Re-absorb in tools mode now keeps what the page owned (#159).** Tools
@@ -20,8 +27,8 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
   Re-absorb on either path also keeps `superseded_by` now, in whatever
   form it was written, so a superseded page keeps its pointer to its
-  successor. Pages pass 2 created are left
-  alone. A KB that is not a git work tree logs that the guards did not run.
+  successor. Pages pass 2 created are left alone. A KB that is not a git
+  work tree logs that the guards did not run.
 - **A KB checked out as a git worktree or submodule is treated as git
   (#177).** Its `.git` is a file, not a directory, so scribe used to
   treat it as a plain folder: it never pulled, never paused during a
