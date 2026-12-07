@@ -28,51 +28,18 @@ import (
 //  4. At most one hit per rule per content (dedupe contract), and every
 //     hit carries a non-empty RuleID + Label (no secret bytes — the hit
 //     struct has nowhere to put them, but the labels must be real).
-//  5. The keyword prefilter never changes a result.
 //
 // Run longer:
 //
 //	go test ./cmd/scribe -tags sqlite_fts5 -run '^$' -fuzz '^FuzzScanContentForSecrets$' -fuzztime 5m
 func FuzzScanContentForSecrets(f *testing.F) {
-	seeds := [][]byte{
-		// Real token shapes, assembled at runtime (secrets_test.go helpers).
-		[]byte("the key was " + fakeAWSKey() + " in the env\n"),
-		[]byte("export GH_TOKEN=" + fakeGitHubToken()),
-		[]byte("set it to " + fakeAnthropicKey() + " and run\n"),
-		[]byte("Authorization: Bearer " + fakeJWT() + "\n"),
-		[]byte("-----BEGIN RSA PRIVATE KEY-----\nMII...\n-----END RSA PRIVATE KEY-----\n"),
-		[]byte("conn: postgres://admin:s3cretPa55@db.internal:5432/app\n"),
-		// Allow markers.
-		[]byte("real-looking " + fakeAWSKey() + " <!-- scribe:allow -->\n"),
-		[]byte("real-looking " + fakeAWSKey() + " # gitleaks:allow\n"),
-		// Placeholders / stopwords that must never fire.
-		[]byte("use AKIAIOSFODNN7EXAMPLE in docs\n"),
-		[]byte("https://user:${DB_PASS}@host.example.com\n"),
-		[]byte("https://api:<your-token-here>@example.com\n"),
-		// Generic assignment (entropy-gated, opt-in).
-		[]byte(fakeGenericKeyLine),
-		[]byte("password = secretvaluewithoutanydigits\n"),
-		// Over-long single line (minified absorb shape) with a token head.
-		[]byte("prefix " + fakeAWSKey() + " " + strings.Repeat("x", 70000) + "\n"),
-		// Multi-line mix, no trailing newline, CRLF, empty lines.
-		[]byte("clean line\n\nkey: " + fakeAWSKey() + "\r\nlast line no newline"),
-		// Invalid UTF-8 around a token shape.
-		append(append([]byte{0xff, 0xfe, 0x00}, []byte(fakeGitHubToken())...), 0x80, 0xbf),
-		// Empty and whitespace-only.
-		[]byte(""), []byte("\n\n\n"), []byte("   \t  \n"),
-	}
+	seeds := secretScanFuzzSeeds()
 	for _, s := range seeds {
 		f.Add(s, false)
 		f.Add(s, true)
 	}
 	f.Fuzz(func(t *testing.T, content []byte, generic bool) {
 		hits := scanContentForSecrets(content, generic)
-
-		// 5. The keyword prefilter (#178) never changes a result: the
-		//    same content scanned with every regex on every line agrees.
-		if slow := scanContentForSecretsWith(content, generic, false); !reflect.DeepEqual(hits, slow) {
-			t.Fatalf("prefilter changed the result: %+v vs unfiltered %+v", hits, slow)
-		}
 
 		lines := strings.Split(string(content), "\n")
 		seenRule := make(map[string]bool, len(hits))
@@ -101,6 +68,66 @@ func FuzzScanContentForSecrets(f *testing.F) {
 		}
 		if got := scanContentForSecrets([]byte(strings.Join(marked, "\n")), generic); len(got) != 0 {
 			t.Fatalf("scribe:allow on every line did not suppress all findings: %+v", got)
+		}
+	})
+}
+
+// secretScanFuzzSeeds is the seed corpus of both fuzz targets below,
+// also replayed by TestSecretPrefilterExistingFixtures.
+func secretScanFuzzSeeds() [][]byte {
+	return [][]byte{
+		// Real token shapes, assembled at runtime (secrets_test.go helpers).
+		[]byte("the key was " + fakeAWSKey() + " in the env\n"),
+		[]byte("export GH_TOKEN=" + fakeGitHubToken()),
+		[]byte("set it to " + fakeAnthropicKey() + " and run\n"),
+		[]byte("Authorization: Bearer " + fakeJWT() + "\n"),
+		[]byte("-----BEGIN RSA PRIVATE KEY-----\nMII...\n-----END RSA PRIVATE KEY-----\n"),
+		[]byte("conn: postgres://admin:s3cretPa55@db.internal:5432/app\n"),
+		// Allow markers.
+		[]byte("real-looking " + fakeAWSKey() + " <!-- scribe:allow -->\n"),
+		[]byte("real-looking " + fakeAWSKey() + " # gitleaks:allow\n"),
+		// Placeholders / stopwords that must never fire.
+		[]byte("use AKIAIOSFODNN7EXAMPLE in docs\n"),
+		[]byte("https://user:${DB_PASS}@host.example.com\n"),
+		[]byte("https://api:<your-token-here>@example.com\n"),
+		// Generic assignment (entropy-gated, opt-in).
+		[]byte(fakeGenericKeyLine),
+		[]byte("password = secretvaluewithoutanydigits\n"),
+		// Over-long single line (minified absorb shape) with a token head.
+		[]byte("prefix " + fakeAWSKey() + " " + strings.Repeat("x", 70000) + "\n"),
+		// Multi-line mix, no trailing newline, CRLF, empty lines.
+		[]byte("clean line\n\nkey: " + fakeAWSKey() + "\r\nlast line no newline"),
+		// Invalid UTF-8 around a token shape.
+		append(append([]byte{0xff, 0xfe, 0x00}, []byte(fakeGitHubToken())...), 0x80, 0xbf),
+		// Empty and whitespace-only.
+		[]byte(""), []byte("\n\n\n"), []byte("   \t  \n"),
+	}
+}
+
+// FuzzPrefilterEquivalence checks the keyword prefilter (#178): for any
+// content, generic rule on or off, scanning with the prefilter returns
+// exactly what running every rule's regex on every line returns.
+//
+// Run longer:
+//
+//	go test ./cmd/scribe -tags sqlite_fts5 -run '^$' -fuzz '^FuzzPrefilterEquivalence$' -fuzztime 5m
+func FuzzPrefilterEquivalence(f *testing.F) {
+	seeds := secretScanFuzzSeeds()
+	for _, line := range secretRuleSamples() {
+		seeds = append(seeds, []byte(line+"\n"))
+	}
+	for _, tc := range secretPrefilterFoldCases() {
+		seeds = append(seeds, []byte(tc.line+"\n"))
+	}
+	for _, s := range seeds {
+		f.Add(s, false)
+		f.Add(s, true)
+	}
+	f.Fuzz(func(t *testing.T, content []byte, generic bool) {
+		fast := scanContentForSecretsWith(content, generic, true)
+		slow := scanContentForSecretsWith(content, generic, false)
+		if !reflect.DeepEqual(fast, slow) {
+			t.Fatalf("prefilter changed the result: %+v vs unfiltered %+v", fast, slow)
 		}
 	})
 }

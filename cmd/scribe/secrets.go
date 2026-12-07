@@ -84,6 +84,12 @@ type secretHit struct {
 // reBoundary is gitleaks' end-of-token guard; works per-line.
 const reBoundary = `(?:[\x60'"\s;]|\\[nr]|$)`
 
+// secretRules is the curated ruleset. Every new rule must list
+// Keywords: literals that each of its regex's alternation branches
+// requires, lower case for a (?i) rule (see secretRule.Keywords). A
+// rule with no fixed literal (a pure charset or entropy rule) gets no
+// Keywords and so always runs. TestSecretRuleKeywordsWellFormed and
+// TestSecretPrefilterSamples (add a sample for the new rule) hold this.
 var secretRules = []secretRule{
 	{
 		ID: "aws-access-key-id", Label: "AWS Access Key ID",
@@ -664,6 +670,12 @@ func secretScanPathExempt(cfg *ScribeConfig, rel string) bool {
 // dirs (notes/, scripts/, log.md) must show up here, not nag from the
 // gate while doctor stays green. Non-git KBs fall back to walking the
 // wiki dirs + raw/.
+//
+// Findings come in a fixed order: git's listing, then the walks. Files
+// are read in parallel (scanFilesForSecrets) but never through a
+// symlink: a link can point out of the KB, and the commit gate, which
+// scans the staged blob, sees a symlink's target path, never the file
+// it points to.
 func findSecretsInKB(root string, includeGeneric bool) []string {
 	paths := secretScanPaths(root)
 	return secretFindings(root, paths, scanFilesForSecrets(paths, includeGeneric))

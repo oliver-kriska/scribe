@@ -429,9 +429,12 @@ func walkMarkdownPaths(root string, skipUnderscored bool, fn func(path string) e
 	return skipped, nil
 }
 
-// readFilesParallel reads paths on every CPU and calls fn with each
-// file's index and content; files that cannot be read are skipped. fn
-// runs concurrently, so it must only write to state owned by index i.
+// readFilesParallel reads paths on GOMAXPROCS workers and calls fn with
+// each file's index and content; files that cannot be read are skipped.
+// Reads go through readRegularFile, so a symlink (which could point out
+// of the KB) or a special file such as a FIFO (which would block the
+// read) is skipped rather than followed. fn runs concurrently, so it
+// must only write to state owned by index i.
 // doctor's whole-KB scans (secrets, conflict markers) read ~18k files
 // on a large KB, and one after another that read alone ate the
 // sub-second budget (#178).
@@ -446,7 +449,7 @@ func readFilesParallel(paths []string, fn func(i int, content []byte)) {
 				if i >= len(paths) {
 					return
 				}
-				content, err := os.ReadFile(paths[i])
+				content, err := readRegularFile(paths[i])
 				if err != nil {
 					continue
 				}
