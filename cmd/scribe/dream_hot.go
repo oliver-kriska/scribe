@@ -186,6 +186,22 @@ func hotDomainSince(cfg *ScribeConfig, lastFull, lastHot, now time.Time) time.Ti
 	return anchor
 }
 
+// lastFullDream is the newest full dream this KB knows of. Local run
+// records alone are not enough on a team KB: the weekly dream runs once per
+// team, so the machine that skipped it never records one, and its hot pass
+// would count the teammate's dream churn and pay an LLM pass for it. A team
+// KB also takes the newest full-dream commit on the shared branch, the same
+// rule doctor's freshness check uses.
+func lastFullDream(root string, team bool, local, now time.Time) time.Time {
+	if !team {
+		return local
+	}
+	if c, ok := lastFullDreamCommit(root, now.Add(-fullDreamMaxGap), now); ok && c.When.After(local) {
+		return c.When
+	}
+	return local
+}
+
 // hotSkipIfFullWithin is gate 1 (§2.3): the hot pass must not run when
 // the full weekly dream just covered the whole KB. 24h matches the
 // daily hot cadence exactly.
@@ -200,6 +216,7 @@ const hotSkipIfFullWithin = 24 * time.Hour
 func runHotDream(root string, cfg *ScribeConfig, domainOverride string, dryRun bool) error {
 	now := time.Now()
 	lastFull, lastHot := dreamRunHistory(root)
+	lastFull = lastFullDream(root, cfg.Team, lastFull, now)
 
 	var domain string
 	var touches int
