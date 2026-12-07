@@ -22,6 +22,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   form it was written, so a superseded page keeps its pointer to its
   successor. Pages pass 2 created are left
   alone. A KB that is not a git work tree logs that the guards did not run.
+- **A KB checked out as a git worktree or submodule is treated as git
+  (#177).** Its `.git` is a file, not a directory, so scribe used to
+  treat it as a plain folder: it never pulled, never paused during a
+  rebase, never set up the merge driver, and doctor skipped its git rows.
+  A KB on a detached HEAD (a submodule after `git submodule update`)
+  now skips the pull instead of failing it on every sync, and its dream
+  lease stays local instead of failing to push.
 - **`scribe each` passes stdin to the child (#179).** An interactive
   `scribe each -- sync` ran git in scheduled mode, so credential prompts
   could not appear. Scheduled runs are unchanged.
