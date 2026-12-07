@@ -24,21 +24,32 @@ type conflictHit struct {
 // and can't be used as a signal on its own. One hit per file (first
 // marker), sorted by path.
 func findConflictMarkers(root string) []conflictHit {
-	var hits []conflictHit
-	seen := map[string]bool{}
-	record := func(path string, content []byte) error {
-		rel := relPath(root, path)
-		if seen[rel] {
-			return nil
-		}
-		if line := firstConflictMarkerLine(content); line > 0 {
-			seen[rel] = true
-			hits = append(hits, conflictHit{Rel: rel, Line: line})
-		}
-		return nil
-	}
+	paths := conflictScanPaths(root)
+	lines := make([]int, len(paths))
+	readFilesParallel(paths, func(i int, content []byte) {
+		lines[i] = firstConflictMarkerLine(content)
+	})
+	return conflictHits(root, paths, lines)
+}
 
-	_ = walkAllMarkdown(root, record)
+// conflictScanPaths lists the files findConflictMarkers scans, deduped
+// by KB-relative path. Listing first and reading in parallel (or, in
+// doctor, sharing one read with the secret scan) keeps the scan off
+// doctor's critical path (#178).
+func conflictScanPaths(root string) []string {
+	var paths []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		rel := relPath(root, path)
+		if !seen[rel] {
+			seen[rel] = true
+			paths = append(paths, path)
+		}
+	}
+	_, _ = walkMarkdownPaths(root, false, func(path string) error {
+		add(path)
+		return nil
+	})
 
 	// raw/articles isn't part of wikiDirs but pulled merges land there
 	// too (captured URLs, collected research).
@@ -50,13 +61,21 @@ func findConflictMarkers(root string) []conflictHit {
 		if !strings.HasSuffix(path, ".md") || strings.HasPrefix(info.Name(), ".") {
 			return nil
 		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return nil //nolint:nilerr // skip unreadable, continue walk
-		}
-		return record(path, content)
+		add(path)
+		return nil
 	})
+	return paths
+}
 
+// conflictHits turns per-file first-marker lines (indexed like paths, 0
+// for none) into hits sorted by path.
+func conflictHits(root string, paths []string, lines []int) []conflictHit {
+	var hits []conflictHit
+	for i, line := range lines {
+		if line > 0 {
+			hits = append(hits, conflictHit{Rel: relPath(root, paths[i]), Line: line})
+		}
+	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].Rel < hits[j].Rel })
 	return hits
 }
@@ -72,6 +91,11 @@ func findConflictMarkers(root string) []conflictHit {
 func firstConflictMarkerLine(content []byte) int {
 	openMarker := []byte("<<<<<<< ")
 	closeMarker := []byte(">>>>>>> ")
+	// Every marker line starts with one of the two markers, so content
+	// holding neither cannot have one; skip the line walk (#178).
+	if !bytes.Contains(content, openMarker) && !bytes.Contains(content, closeMarker) {
+		return 0
+	}
 	allow := []byte("scribe:allow")
 	inFence := false
 	lineNo := 1

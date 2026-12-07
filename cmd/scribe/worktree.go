@@ -24,8 +24,14 @@ import (
 // can differ per branch and are exactly the high-value handoffs — keep
 // being collected.
 func worktreeMainRoot(path string) string {
-	gitDir := runCmd(path, "git", "rev-parse", "--git-dir")
-	commonDir := runCmd(path, "git", "rev-parse", "--git-common-dir")
+	// One rev-parse answers both: it prints one line per flag, in order.
+	// doctor runs this for every manifest entry, so a second git process
+	// per project showed up in its budget (#178).
+	dirs := strings.Split(runCmd(path, "git", "rev-parse", "--git-dir", "--git-common-dir"), "\n")
+	if len(dirs) != 2 {
+		return ""
+	}
+	gitDir, commonDir := dirs[0], dirs[1]
 	if gitDir == "" || commonDir == "" || gitDir == commonDir {
 		return ""
 	}

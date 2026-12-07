@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Secret-scan gate for team KBs. Articles are LLM-written from session
@@ -60,6 +61,17 @@ type secretRule struct {
 	Group      int
 	MaxLine    int  // scan only the first MaxLine bytes of longer lines; 0 = 64KB default
 	Generic    bool // only active with secret_scan.generic: true
+	// Keywords is the literal prefilter (gitleaks' "keywords"): every
+	// match of Re contains at least one of these, so a line holding none
+	// of them cannot match and Re never runs on it. Without it every
+	// \b-anchored rule backtracks over every line of every article
+	// (#178: ~30 s per doctor run on a 17k-file KB). For a (?i) rule the
+	// keywords are compared against case-folded text and must be lower
+	// case; otherwise they are compared byte for byte. A rule with no
+	// keywords always runs. TestSecretRuleKeywords* hold the contract.
+	Keywords []string
+
+	foldKeywords bool // set in init from a leading (?i) in Re
 }
 
 // secretHit is one rule firing in one file. No secret bytes — ever.
@@ -75,111 +87,137 @@ const reBoundary = `(?:[\x60'"\s;]|\\[nr]|$)`
 var secretRules = []secretRule{
 	{
 		ID: "aws-access-key-id", Label: "AWS Access Key ID",
-		Re:    regexp.MustCompile(`\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`),
-		Allow: []*regexp.Regexp{regexp.MustCompile(`.+EXAMPLE$`)},
+		Keywords: []string{"A3T", "AKIA", "ASIA", "ABIA", "ACCA"},
+		Re:       regexp.MustCompile(`\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`),
+		Allow:    []*regexp.Regexp{regexp.MustCompile(`.+EXAMPLE$`)},
 	},
 	{
 		ID: "aws-secret-access-key", Label: "AWS Secret Access Key",
-		Re: regexp.MustCompile(`(?i)\baws_?(?:secret)?_?(?:access)?_?key(?:[ \t\w.-]{0,20})['"\x60]?\s*(?:=|:|=>)\s*['"\x60]?([A-Za-z0-9/+=]{40})` + reBoundary),
+		Keywords: []string{"aws"},
+		Re:       regexp.MustCompile(`(?i)\baws_?(?:secret)?_?(?:access)?_?key(?:[ \t\w.-]{0,20})['"\x60]?\s*(?:=|:|=>)\s*['"\x60]?([A-Za-z0-9/+=]{40})` + reBoundary),
 	},
 	{
 		ID: "aws-bedrock-api-key", Label: "AWS Bedrock API Key",
-		Re: regexp.MustCompile(`\b(ABSK[A-Za-z0-9+/]{109,269}={0,2})` + reBoundary),
+		Keywords: []string{"ABSK"},
+		Re:       regexp.MustCompile(`\b(ABSK[A-Za-z0-9+/]{109,269}={0,2})` + reBoundary),
 	},
 	{
 		ID: "gcp-api-key", Label: "Google API Key",
-		Re: regexp.MustCompile(`\b(AIza[\w-]{35})` + reBoundary),
+		Keywords: []string{"AIza"},
+		Re:       regexp.MustCompile(`\b(AIza[\w-]{35})` + reBoundary),
 	},
 	{
 		ID: "github-token", Label: "GitHub Token",
-		Re: regexp.MustCompile(`\b((?:ghp|gho|ghu|ghs|ghr)_[0-9a-zA-Z]{36})\b`),
+		Keywords: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_"},
+		Re:       regexp.MustCompile(`\b((?:ghp|gho|ghu|ghs|ghr)_[0-9a-zA-Z]{36})\b`),
 	},
 	{
 		ID: "github-fine-grained-pat", Label: "GitHub Fine-Grained PAT",
-		Re: regexp.MustCompile(`\b(github_pat_\w{82})\b`),
+		Keywords: []string{"github_pat_"},
+		Re:       regexp.MustCompile(`\b(github_pat_\w{82})\b`),
 	},
 	{
 		ID: "gitlab-token", Label: "GitLab Token",
-		Re: regexp.MustCompile(`\b(gl(?:pat|dt)-[0-9a-zA-Z_\-]{20,380})`),
+		Keywords: []string{"glpat-", "gldt-"},
+		Re:       regexp.MustCompile(`\b(gl(?:pat|dt)-[0-9a-zA-Z_\-]{20,380})`),
 	},
 	{
 		ID: "slack-bot-token", Label: "Slack Bot Token",
-		Re: regexp.MustCompile(`xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*`),
+		Keywords: []string{"xoxb-"},
+		Re:       regexp.MustCompile(`xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*`),
 	},
 	{
 		ID: "slack-user-token", Label: "Slack User Token",
-		Re: regexp.MustCompile(`xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}`),
+		Keywords: []string{"xoxp-", "xoxe-"},
+		Re:       regexp.MustCompile(`xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}`),
 	},
 	{
 		ID: "slack-app-token", Label: "Slack App Token",
-		Re: regexp.MustCompile(`(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+`),
+		Keywords: []string{"xapp-"},
+		Re:       regexp.MustCompile(`(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+`),
 	},
 	{
 		ID: "slack-webhook-url", Label: "Slack Webhook URL",
-		Re: regexp.MustCompile(`hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}`),
+		Keywords: []string{"hooks.slack.com/"},
+		Re:       regexp.MustCompile(`hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}`),
 	},
 	{
 		ID: "stripe-secret-key", Label: "Stripe Secret Key",
-		Re: regexp.MustCompile(`\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})` + reBoundary),
+		Keywords: []string{"_test_", "_live_", "_prod_"},
+		Re:       regexp.MustCompile(`\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})` + reBoundary),
 	},
 	{
 		ID: "openai-api-key", Label: "OpenAI API Key",
-		Re: regexp.MustCompile(`\b(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})` + reBoundary),
+		Keywords: []string{"T3BlbkFJ"},
+		Re:       regexp.MustCompile(`\b(sk-(?:proj|svcacct|admin)-(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})\b|sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20})` + reBoundary),
 	},
 	{
 		ID: "anthropic-api-key", Label: "Anthropic API Key",
-		Re: regexp.MustCompile(`\b(sk-ant-(?:api03|admin01)-[a-zA-Z0-9_\-]{93}AA)` + reBoundary),
+		Keywords: []string{"sk-ant-"},
+		Re:       regexp.MustCompile(`\b(sk-ant-(?:api03|admin01)-[a-zA-Z0-9_\-]{93}AA)` + reBoundary),
 	},
 	{
 		ID: "huggingface-token", Label: "Hugging Face Token",
-		Re: regexp.MustCompile(`\b(hf_[a-zA-Z]{34})` + reBoundary),
+		Keywords: []string{"hf_"},
+		Re:       regexp.MustCompile(`\b(hf_[a-zA-Z]{34})` + reBoundary),
 	},
 	{
 		ID: "groq-api-key", Label: "Groq API Key",
-		Re: regexp.MustCompile(`\b(gsk_[a-zA-Z0-9]{52})\b`),
+		Keywords: []string{"gsk_"},
+		Re:       regexp.MustCompile(`\b(gsk_[a-zA-Z0-9]{52})\b`),
 	},
 	{
 		ID: "xai-api-key", Label: "xAI API Key",
-		Re: regexp.MustCompile(`\b(xai-[0-9a-zA-Z_]{80})\b`),
+		Keywords: []string{"xai-"},
+		Re:       regexp.MustCompile(`\b(xai-[0-9a-zA-Z_]{80})\b`),
 	},
 	{
 		ID: "perplexity-api-key", Label: "Perplexity API Key",
-		Re: regexp.MustCompile(`\b(pplx-[a-zA-Z0-9]{48})(?:[\x60'"\s;]|\\[nr]|$|\b)`),
+		Keywords: []string{"pplx-"},
+		Re:       regexp.MustCompile(`\b(pplx-[a-zA-Z0-9]{48})(?:[\x60'"\s;]|\\[nr]|$|\b)`),
 	},
 	{
 		ID: "npm-access-token", Label: "npm Access Token",
-		Re: regexp.MustCompile(`(?i)\b(npm_[a-z0-9]{36})` + reBoundary),
+		Keywords: []string{"npm_"},
+		Re:       regexp.MustCompile(`(?i)\b(npm_[a-z0-9]{36})` + reBoundary),
 	},
 	{
 		ID: "pypi-upload-token", Label: "PyPI Upload Token",
-		Re: regexp.MustCompile(`pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}`),
+		Keywords: []string{"pypi-AgEIcHlwaS5vcmc"},
+		Re:       regexp.MustCompile(`pypi-AgEIcHlwaS5vcmc[\w-]{50,1000}`),
 	},
 	{
 		ID: "sendgrid-api-key", Label: "SendGrid API Key",
-		Re: regexp.MustCompile(`\b(SG\.[a-zA-Z0-9=_\-.]{66})` + reBoundary),
+		Keywords: []string{"SG."},
+		Re:       regexp.MustCompile(`\b(SG\.[a-zA-Z0-9=_\-.]{66})` + reBoundary),
 	},
 	{
 		ID: "twilio-api-key", Label: "Twilio API Key",
-		Re: regexp.MustCompile(`\bSK[0-9a-fA-F]{32}\b`),
+		Keywords: []string{"SK"},
+		Re:       regexp.MustCompile(`\bSK[0-9a-fA-F]{32}\b`),
 	},
 	{
 		ID: "private-key-pem", Label: "Private Key (PEM)",
-		Re: regexp.MustCompile(`(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----`),
+		Keywords: []string{"-----begin"},
+		Re:       regexp.MustCompile(`(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----`),
 	},
 	{
 		ID: "jwt", Label: "JSON Web Token",
-		Re: regexp.MustCompile(`\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?)` + reBoundary),
+		Keywords: []string{".ey"},
+		Re:       regexp.MustCompile(`\b(ey[a-zA-Z0-9]{17,}\.ey[a-zA-Z0-9/\\_-]{17,}\.(?:[a-zA-Z0-9/\\_-]{10,}={0,2})?)` + reBoundary),
 	},
 
 	// Tier 2 — contextual rules, guarded by placeholder filters and
 	// (for azure) an entropy floor, mirroring gitleaks' own guards.
 	{
 		ID: "url-userinfo-password", Label: "Password in URL",
-		Re:    regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]{1,15})://([^\s:/@'"\x60]{1,64}):([^\s@'"\x60]{3,})@[a-zA-Z0-9.%-]+`),
-		Group: 3, MaxLine: 2048,
+		Keywords: []string{"://"},
+		Re:       regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]{1,15})://([^\s:/@'"\x60]{1,64}):([^\s@'"\x60]{3,})@[a-zA-Z0-9.%-]+`),
+		Group:    3, MaxLine: 2048,
 	},
 	{
 		ID: "azure-ad-client-secret", Label: "Azure AD Client Secret",
+		Keywords:   []string{"Q~"},
 		Re:         regexp.MustCompile(`(?:^|[\\'"\x60\s>=:(,)])([a-zA-Z0-9_~.]{3}\dQ~[a-zA-Z0-9_~.-]{31,34})(?:$|[\\'"\x60\s<),])`),
 		MinEntropy: 3.0, MaxLine: 2048,
 	},
@@ -190,6 +228,7 @@ var secretRules = []secretRule{
 	// it worse — default off.
 	{
 		ID: "generic-credential-assignment", Label: "Generic Credential Assignment",
+		Keywords:   []string{"apikey", "api_key", "api-key", "secret", "token", "passwd", "password", "credential"},
 		Re:         regexp.MustCompile(`(?i)(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[\w .-]{0,20}[\s'"]{0,3}(?:=|:{1,2}=?|=>)[\s'"\x60=]{0,5}([\w.=+/-]{16,128})` + reBoundary),
 		Allow:      []*regexp.Regexp{regexp.MustCompile(`^[a-zA-Z_.-]+$`)}, // no digits → never a machine secret
 		MinEntropy: 3.5, MaxLine: 2048, Generic: true,
@@ -219,9 +258,22 @@ const defaultSecretMaxLine = 64 * 1024
 // the first offending line. The matched bytes never leave this
 // function.
 func scanContentForSecrets(content []byte, includeGeneric bool) []secretHit {
+	return scanContentForSecretsWith(content, includeGeneric, true)
+}
+
+// scanContentForSecretsWith is scanContentForSecrets with the keyword
+// prefilter switchable. Production always passes true; tests pass false
+// to prove the prefilter never changes a result.
+func scanContentForSecretsWith(content []byte, includeGeneric, prefilter bool) []secretHit {
+	active := activeSecretRules(content, includeGeneric, prefilter)
+	if active == nil {
+		return nil
+	}
+
 	var hits []secretHit
 	fired := map[string]bool{}
 	allowMarkers := [][]byte{[]byte("scribe:allow"), []byte("gitleaks:allow")}
+	var foldBuf []byte
 
 	lineNo := 0
 	for start := 0; start < len(content); {
@@ -248,13 +300,23 @@ func scanContentForSecrets(content []byte, includeGeneric bool) []secretHit {
 		if skip {
 			continue
 		}
+		var foldedLine []byte
 		for i := range secretRules {
 			r := &secretRules[i]
-			if r.Generic && !includeGeneric {
+			if !active[i] || fired[r.ID] {
 				continue
 			}
-			if fired[r.ID] {
-				continue
+			// Keywords are checked against the whole line, a superset of
+			// the truncated scanLine below, so the filter can only let
+			// through more than the regex would see, never less.
+			if prefilter && len(r.Keywords) > 0 {
+				if r.foldKeywords && foldedLine == nil {
+					foldBuf = foldForKeywords(line, foldBuf)
+					foldedLine = foldBuf
+				}
+				if !ruleKeywordsIn(r, line, foldedLine) {
+					continue
+				}
 			}
 			maxLine := r.MaxLine
 			if maxLine == 0 {
@@ -281,6 +343,93 @@ func scanContentForSecrets(content []byte, includeGeneric bool) []secretHit {
 		}
 	}
 	return hits
+}
+
+// activeSecretRules preselects rules per content: a rule whose
+// keywords appear nowhere in the content cannot match any of its lines.
+// Most articles leave no rule standing, and then no line is split or
+// matched at all. nil means no rule can fire.
+func activeSecretRules(content []byte, includeGeneric, prefilter bool) []bool {
+	active := make([]bool, len(secretRules))
+	anyActive := false
+	var folded []byte
+	for i := range secretRules {
+		r := &secretRules[i]
+		if r.Generic && !includeGeneric {
+			continue
+		}
+		if prefilter && len(r.Keywords) > 0 {
+			if r.foldKeywords && folded == nil {
+				folded = foldForKeywords(content, nil)
+			}
+			if !ruleKeywordsIn(r, content, folded) {
+				continue
+			}
+		}
+		active[i] = true
+		anyActive = true
+	}
+	if !anyActive {
+		return nil
+	}
+	return active
+}
+
+// ruleKeywordsIn reports whether text holds one of r's keywords: the
+// folded copy for a (?i) rule, the raw bytes otherwise.
+func ruleKeywordsIn(r *secretRule, raw, folded []byte) bool {
+	if r.foldKeywords {
+		return containsAnyKeyword(folded, r.Keywords)
+	}
+	return containsAnyKeyword(raw, r.Keywords)
+}
+
+// longS is U+017F LATIN SMALL LETTER LONG S. Go's (?i) matching uses
+// Unicode simple folding, under which "s" also matches "ſ" (and "k"
+// matches U+212A KELVIN SIGN). bytes.ToLower maps the Kelvin sign to
+// "k" but leaves "ſ" alone, so foldForKeywords maps it by hand.
+var longS = []byte("\xc5\xbf")
+
+// foldForKeywords lower-cases b for the keyword prefilter of (?i)
+// rules, so a keyword is found wherever the case-insensitive regex
+// could match it. ASCII input (nearly every article) is folded into
+// buf without allocating; anything else goes through bytes.ToLower.
+func foldForKeywords(b, buf []byte) []byte {
+	buf = buf[:0]
+	for _, c := range b {
+		if c >= utf8.RuneSelf {
+			l := bytes.ToLower(b)
+			if bytes.Contains(l, longS) {
+				l = bytes.ReplaceAll(l, longS, []byte("s"))
+			}
+			return l
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf = append(buf, c)
+	}
+	return buf
+}
+
+func containsAnyKeyword(hay []byte, keywords []string) bool {
+	for _, k := range keywords {
+		if bytes.Contains(hay, []byte(k)) {
+			return true
+		}
+	}
+	return false
+}
+
+// init derives each rule's keyword mode from its pattern: a rule whose
+// pattern starts with (?i) compares lower-cased keywords against folded
+// text. TestSecretRuleKeywordsWellFormed rejects a (?i) flag anywhere
+// else, so this prefix test cannot miss one.
+func init() {
+	for i := range secretRules {
+		r := &secretRules[i]
+		r.foldKeywords = strings.HasPrefix(r.Re.String(), "(?i)")
+	}
 }
 
 // secretFromMatch extracts the secret submatch for filtering.
@@ -516,18 +665,25 @@ func secretScanPathExempt(cfg *ScribeConfig, rel string) bool {
 // gate while doctor stays green. Non-git KBs fall back to walking the
 // wiki dirs + raw/.
 func findSecretsInKB(root string, includeGeneric bool) []string {
-	var findings []string
+	paths := secretScanPaths(root)
+	return secretFindings(root, paths, scanFilesForSecrets(paths, includeGeneric))
+}
+
+// secretScanPaths lists the files findSecretsInKB scans, deduped by
+// KB-relative path and in scan order. Collect first, read once: the
+// three sources overlap almost entirely (every tracked article is also
+// under a wiki dir), and the old record-after-read dedupe read most
+// files two or three times (#178).
+func secretScanPaths(root string) []string {
+	var paths []string
 	seen := map[string]bool{}
-	record := func(path string, content []byte) error {
+	add := func(path string) {
 		rel := relPath(root, path)
 		if seen[rel] {
-			return nil
+			return
 		}
 		seen[rel] = true
-		for _, h := range scanContentForSecrets(content, includeGeneric) {
-			findings = append(findings, rel+":"+strconv.Itoa(h.Line)+" ["+h.Label+"]")
-		}
-		return nil
+		paths = append(paths, path)
 	}
 	if isGitRepoRoot(root) {
 		// No pathspecs: list everything and filter in Go so the
@@ -539,25 +695,45 @@ func findSecretsInKB(root string, includeGeneric bool) []string {
 				if rel == "" || !isGateTextFile(rel) {
 					continue
 				}
-				content, rerr := os.ReadFile(filepath.Join(root, rel))
-				if rerr != nil {
-					continue
-				}
-				_ = record(filepath.Join(root, rel), content)
+				add(filepath.Join(root, rel))
 			}
 		}
 	}
-	_ = walkAllMarkdown(root, record)
+	_, _ = walkMarkdownPaths(root, false, func(path string) error {
+		add(path)
+		return nil
+	})
 	rawDir := filepath.Join(root, "raw")
 	_ = filepath.Walk(rawDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".md") {
 			return nil //nolint:nilerr // skip unreadable, continue walk
 		}
-		content, rerr := os.ReadFile(path)
-		if rerr != nil {
-			return nil //nolint:nilerr // skip unreadable, continue walk
-		}
-		return record(path, content)
+		add(path)
+		return nil
 	})
+	return paths
+}
+
+// secretFindings renders per-file hits (indexed like paths) as doctor's
+// "rel:line [label]" findings, in path order.
+func secretFindings(root string, paths []string, hits [][]secretHit) []string {
+	var findings []string
+	for i, path := range paths {
+		rel := relPath(root, path)
+		for _, h := range hits[i] {
+			findings = append(findings, rel+":"+strconv.Itoa(h.Line)+" ["+h.Label+"]")
+		}
+	}
 	return findings
+}
+
+// scanFilesForSecrets reads and scans paths in parallel, returning each
+// file's hits at its own index so callers keep a stable order. A file
+// that cannot be read has no hits, as before.
+func scanFilesForSecrets(paths []string, includeGeneric bool) [][]secretHit {
+	hits := make([][]secretHit, len(paths))
+	readFilesParallel(paths, func(i int, content []byte) {
+		hits[i] = scanContentForSecrets(content, includeGeneric)
+	})
+	return hits
 }

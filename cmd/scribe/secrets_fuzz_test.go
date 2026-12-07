@@ -13,6 +13,7 @@ package main
 // no user paths.
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,7 @@ import (
 //  4. At most one hit per rule per content (dedupe contract), and every
 //     hit carries a non-empty RuleID + Label (no secret bytes — the hit
 //     struct has nowhere to put them, but the labels must be real).
+//  5. The keyword prefilter never changes a result.
 //
 // Run longer:
 //
@@ -65,6 +67,12 @@ func FuzzScanContentForSecrets(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, content []byte, generic bool) {
 		hits := scanContentForSecrets(content, generic)
+
+		// 5. The keyword prefilter (#178) never changes a result: the
+		//    same content scanned with every regex on every line agrees.
+		if slow := scanContentForSecretsWith(content, generic, false); !reflect.DeepEqual(hits, slow) {
+			t.Fatalf("prefilter changed the result: %+v vs unfiltered %+v", hits, slow)
+		}
 
 		lines := strings.Split(string(content), "\n")
 		seenRule := make(map[string]bool, len(hits))

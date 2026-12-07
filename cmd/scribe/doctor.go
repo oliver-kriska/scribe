@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -70,41 +72,30 @@ func (c *DoctorCmd) Run() error {
 	}
 	cfg := loadConfig(root)
 
+	// Sections are independent read-only probes, and most of their time
+	// is spent waiting on subprocesses (git, launchctl, qmd, a login
+	// shell) or the disk, so they run concurrently and are reported in
+	// the fixed order below. One after another they summed past the
+	// sub-second budget (#178). The status scoreboard joins them,
+	// rendered into a buffer that is printed after the checks.
 	sectionOrder := []string{"deps", "config", "localmode", "convert", "cron", "state", "freshness", "errors", "telemetry", "contradictions", "stale", "vault"}
-	var all []check
-	for _, name := range sectionOrder {
+	results := make([][]check, len(sectionOrder))
+	var statusBuf bytes.Buffer
+	wantStatus := !c.JSON && c.Section == ""
+	var wg sync.WaitGroup
+	for i, name := range sectionOrder {
 		if c.Section != "" && c.Section != name {
 			continue
 		}
-		switch name {
-		case "deps":
-			all = append(all, checkDeps(cfg)...)
-		case "config":
-			all = append(all, checkConfig(root, cfg)...)
-		case "localmode":
-			all = append(all, checkLocalMode(cfg)...)
-		case "convert":
-			all = append(all, checkConvert()...)
-		case "cron":
-			all = append(all, checkCron(root)...)
-		case "state":
-			all = append(all, checkState(root, cfg)...)
-			all = append(all, checkUnpushedWork(root, time.Now(), unpushedKeptLocal(root, cfg))...)
-		case "freshness":
-			all = append(all, checkFreshness(root, time.Now())...)
-			all = append(all, checkQMDIndex(root, time.Now())...)
-			all = append(all, checkProviderMining(cfg, time.Now())...)
-		case "errors":
-			all = append(all, checkRecentErrors(root, time.Now(), c.ErrorWindow)...)
-		case "telemetry":
-			all = append(all, checkTelemetry(root, time.Now())...)
-		case "contradictions":
-			all = append(all, checkContradictions(root)...)
-		case "stale":
-			all = append(all, checkStale(root)...)
-		case "vault":
-			all = append(all, checkVaultScaffolding(root)...)
-		}
+		wg.Go(func() { results[i] = c.runSection(name, root, cfg) })
+	}
+	if wantStatus {
+		wg.Go(func() { _ = renderStatus(&statusBuf, root) })
+	}
+	wg.Wait()
+	var all []check
+	for _, r := range results {
+		all = append(all, r...)
 	}
 
 	if c.WriteAttention {
@@ -119,9 +110,9 @@ func (c *DoctorCmd) Run() error {
 		// Append the status scoreboard in text mode (skipped under --section
 		// filters so section-targeted runs stay focused; skipped under --json
 		// so the JSON shape stays stable).
-		if c.Section == "" {
+		if wantStatus {
 			fmt.Println()
-			_ = renderStatus(os.Stdout, root)
+			_, _ = os.Stdout.Write(statusBuf.Bytes())
 		}
 	}
 
@@ -135,6 +126,62 @@ func (c *DoctorCmd) Run() error {
 		return fmt.Errorf("%d check(s) failed — see output above", fails)
 	}
 	return nil
+}
+
+// runSection runs one doctor section's checks. Run calls it from one
+// goroutine per section, so a section must not write state another
+// section reads.
+func (c *DoctorCmd) runSection(name, root string, cfg *ScribeConfig) []check {
+	switch name {
+	case "deps":
+		return checkDeps(cfg)
+	case "config":
+		return checkConfig(root, cfg)
+	case "localmode":
+		return checkLocalMode(cfg)
+	case "convert":
+		return checkConvert()
+	case "cron":
+		return checkCron(root)
+	case "state":
+		return concatChecks(
+			func() []check { return checkState(root, cfg) },
+			func() []check { return checkUnpushedWork(root, time.Now(), unpushedKeptLocal(root, cfg)) },
+		)
+	case "freshness":
+		return concatChecks(
+			func() []check { return checkFreshness(root, time.Now()) },
+			func() []check { return checkQMDIndex(root, time.Now()) },
+			func() []check { return checkProviderMining(cfg, time.Now()) },
+		)
+	case "errors":
+		return checkRecentErrors(root, time.Now(), c.ErrorWindow)
+	case "telemetry":
+		return checkTelemetry(root, time.Now())
+	case "contradictions":
+		return checkContradictions(root)
+	case "stale":
+		return checkStale(root)
+	case "vault":
+		return checkVaultScaffolding(root)
+	}
+	return nil
+}
+
+// concatChecks runs independent probes concurrently and concatenates
+// their checks in argument order, as if they had run one after another.
+func concatChecks(probes ...func() []check) []check {
+	results := make([][]check, len(probes))
+	var wg sync.WaitGroup
+	for i, probe := range probes {
+		wg.Go(func() { results[i] = probe() })
+	}
+	wg.Wait()
+	var out []check
+	for _, r := range results {
+		out = append(out, r...)
+	}
+	return out
 }
 
 // ---- Dependencies ----
@@ -1166,6 +1213,28 @@ func gitStateChecks(root string, team bool) []check {
 func checkState(root string, cfg *ScribeConfig) []check {
 	var out []check
 
+	// The slow probes (a read of every article; git subprocesses) start
+	// now and run while the cheap rows are gathered; each row still
+	// lands in its usual place below (#178).
+	scanCfg := loadConfig(root)
+	secretsOn := scanCfg != nil && scanCfg.Team && !scanCfg.SecretScan.Disable
+	team := teamKB(root, cfg)
+	var (
+		secretFound   []string
+		conflictFound []conflictHit
+		gitState      []check
+		teamVersions  []check
+		slow          sync.WaitGroup
+	)
+	slow.Go(func() {
+		secretFound, conflictFound = doctorCorpusScan(root, secretsOn, secretsOn && scanCfg.SecretScan.Generic)
+	})
+	slow.Go(func() { gitState = gitStateChecks(root, cfg != nil && cfg.Team) })
+	if team {
+		slow.Go(func() { teamVersions = checkTeamVersions(root) })
+	}
+	defer slow.Wait() // every return path waits for its probes
+
 	if m, err := loadManifest(root); err == nil {
 		out = append(out, check{
 			Section: "state", Name: "scripts/projects.json", Status: statusOK,
@@ -1211,14 +1280,10 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		// worktree folding: they duplicate the main repo's extraction
 		// (one project per ticket branch). New discoveries fold
 		// automatically; existing entries need a manual ignore.
-		var worktreeProjects []string
-		for _, entry := range m.Projects {
-			if entry == nil || !dirExists(entry.Path) {
-				continue
-			}
-			if main := worktreeMainRoot(entry.Path); main != "" {
-				worktreeProjects = append(worktreeProjects, fmt.Sprintf("%s (worktree of %s)", entry.Name, main))
-			}
+		wts := manifestWorktreeEntries(m)
+		worktreeProjects := make([]string, 0, len(wts))
+		for _, wp := range wts {
+			worktreeProjects = append(worktreeProjects, fmt.Sprintf("%s (worktree of %s)", wp.name, wp.main))
 		}
 		if len(worktreeProjects) > 0 {
 			sort.Strings(worktreeProjects)
@@ -1253,8 +1318,13 @@ func checkState(root string, cfg *ScribeConfig) []check {
 	// the repo before the gate existed (or via another member's
 	// disabled gate). Lines are rule label + file:line — never the
 	// matched text.
-	if cfg := loadConfig(root); cfg != nil && cfg.Team && !cfg.SecretScan.Disable {
-		if findings := findSecretsInKB(root, cfg.SecretScan.Generic); len(findings) > 0 {
+	//
+	// The secret scan and the conflict-marker scan below read the same
+	// articles, so both run off one parallel read (doctorCorpusScan),
+	// started at the top of this function.
+	slow.Wait()
+	if secretsOn {
+		if findings := secretFound; len(findings) > 0 {
 			shown := findings
 			if len(shown) > 5 {
 				shown = append(append([]string{}, shown[:5]...), "…")
@@ -1285,7 +1355,7 @@ func checkState(root string, cfg *ScribeConfig) []check {
 	// Unresolved merge-conflict markers in articles — the hazard of team
 	// KBs with pull-before-sync: a botched merge lands "<<<<<<< HEAD"
 	// blocks that poison search and LLM context until resolved.
-	if hits := findConflictMarkers(root); len(hits) > 0 {
+	if hits := conflictFound; len(hits) > 0 {
 		names := make([]string, 0, len(hits))
 		for _, h := range hits {
 			names = append(names, fmt.Sprintf("%s:%d", h.Rel, h.Line))
@@ -1300,7 +1370,7 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		})
 	}
 
-	out = append(out, gitStateChecks(root, cfg != nil && cfg.Team)...)
+	out = append(out, gitState...)
 
 	// scribe.yaml scaffolded before an option existed never mentions it —
 	// no migration needed (absent keys default safely), but the user
@@ -1363,10 +1433,101 @@ func checkState(root string, cfg *ScribeConfig) []check {
 		}
 	}
 
-	if teamKB(root, cfg) {
-		out = append(out, checkTeamVersions(root)...)
+	if team {
+		out = append(out, teamVersions...)
 	}
 	return out
+}
+
+// manifestWorktreeEntry is a manifest project whose path is a linked
+// git worktree of main.
+type manifestWorktreeEntry struct{ name, main string }
+
+// manifestWorktreeEntries runs worktreeMainRoot over every manifest
+// entry that exists on disk. Each probe is a git subprocess, so they run
+// a few at a time: one after another they cost doctor half a second on
+// a 57-project manifest (#178). Order is not meaningful; the caller
+// sorts.
+func manifestWorktreeEntries(m *Manifest) []manifestWorktreeEntry {
+	var (
+		mu  sync.Mutex
+		out []manifestWorktreeEntry
+		wg  sync.WaitGroup
+	)
+	sem := make(chan struct{}, 8)
+	for _, entry := range m.Projects {
+		if entry == nil || !dirExists(entry.Path) {
+			continue
+		}
+		name, path := entry.Name, entry.Path
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if main := worktreeMainRoot(path); main != "" {
+				mu.Lock()
+				out = append(out, manifestWorktreeEntry{name: name, main: main})
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return out
+}
+
+// doctorCorpusScan is findSecretsInKB (when secrets is set) and
+// findConflictMarkers in one pass: every file either scan covers is
+// read once, and each scan sees exactly the files and order it would
+// alone. Reading ~18k articles twice was a fifth of doctor's run time
+// on a large KB (#178).
+func doctorCorpusScan(root string, secrets, includeGeneric bool) ([]string, []conflictHit) {
+	var cPaths, sPaths []string
+	var listing sync.WaitGroup
+	listing.Go(func() { cPaths = conflictScanPaths(root) })
+	if secrets {
+		listing.Go(func() { sPaths = secretScanPaths(root) })
+	}
+	listing.Wait()
+	// all = sPaths, then any conflict path the secret scan does not
+	// cover. Index maps tie each read back to each scan's own list.
+	all := append([]string(nil), sPaths...)
+	at := make(map[string]int, len(sPaths)+len(cPaths))
+	for i, p := range sPaths {
+		at[relPath(root, p)] = i
+	}
+	conflictAt := make([]int, len(cPaths))
+	for j, p := range cPaths {
+		rel := relPath(root, p)
+		i, ok := at[rel]
+		if !ok {
+			i = len(all)
+			all = append(all, p)
+			at[rel] = i
+		}
+		conflictAt[j] = i
+	}
+	conflictOf := make([]int, len(all))
+	for i := range conflictOf {
+		conflictOf[i] = -1
+	}
+	for j, i := range conflictAt {
+		conflictOf[i] = j
+	}
+
+	secretHits := make([][]secretHit, len(sPaths))
+	lines := make([]int, len(cPaths))
+	readFilesParallel(all, func(i int, content []byte) {
+		if i < len(sPaths) {
+			secretHits[i] = scanContentForSecrets(content, includeGeneric)
+		}
+		if j := conflictOf[i]; j >= 0 {
+			lines[j] = firstConflictMarkerLine(content)
+		}
+	})
+	var findings []string
+	if secrets {
+		findings = secretFindings(root, sPaths, secretHits)
+	}
+	return findings, conflictHits(root, cPaths, lines)
 }
 
 // checkJSONFile reads a file and attempts to json.Unmarshal it. Missing or
@@ -1844,11 +2005,21 @@ const qmdIndexMaxLag = 48 * time.Hour
 // Read-only qmd calls (collection list/show, ls); none touch the index
 // for writing. Silent when qmd cannot be queried — deps already says why.
 func checkQMDIndex(root string, now time.Time) []check {
-	if _, err := runQMD(root, "collection", "list"); err != nil {
+	// The git log runs while qmd starts: both are subprocesses, and
+	// this section is on doctor's critical path (#178).
+	var (
+		lastCommit   time.Time
+		lastCommitOK bool
+		gitDone      sync.WaitGroup
+	)
+	gitDone.Go(func() { lastCommit, lastCommitOK = lastMarkdownCommit(root) })
+	defer gitDone.Wait()
+	list, err := runQMD(root, "collection", "list")
+	if err != nil {
 		return nil
 	}
 	const name = "qmd index"
-	col, ok := qmdCollectionFor(root)
+	col, ok := qmdCollectionInList(root, list)
 	if !ok {
 		return []check{{
 			Section: "freshness", Name: name, Status: statusWarn,
@@ -1864,7 +2035,8 @@ func checkQMDIndex(root string, now time.Time) []check {
 	status, fix := statusOK, ""
 	if age, ok := parseQMDAge(col.Updated); ok {
 		detail += ", updated " + col.Updated
-		if last, ok := lastMarkdownCommit(root); ok {
+		gitDone.Wait()
+		if last, ok := lastCommit, lastCommitOK; ok {
 			if lag := last.Sub(now.Add(-age)); lag > qmdIndexMaxLag {
 				status = statusWarn
 				detail += fmt.Sprintf(", %s behind the newest markdown commit", shortDuration(lag))

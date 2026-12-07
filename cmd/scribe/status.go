@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,6 +38,18 @@ func (s *StatusCmd) Run() error {
 // so tests can capture to a bytes.Buffer.
 func renderStatus(w io.Writer, root string) error {
 	cfg := loadConfig(root)
+
+	// The two slow probes start first and run while the rest is
+	// gathered: the backlog waits on a git diff per changed project (a
+	// large one takes a third of a second) and the qmd lookup starts qmd
+	// twice. Run back to back they were most of a doctor run (#178).
+	var backlog bytes.Buffer
+	var qmdDetail string
+	var qmdOK bool
+	var slow sync.WaitGroup
+	slow.Go(func() { renderBacklog(&backlog, root, cfg) })
+	slow.Go(func() { qmdDetail, qmdOK = qmdCollectionStatus(root) })
+	defer slow.Wait() // an early return must not leave them running
 
 	fmt.Fprintln(w, "KB status")
 	fmt.Fprintln(w, "─────────")
@@ -88,7 +102,8 @@ func renderStatus(w io.Writer, root string) error {
 	fmt.Fprintln(w)
 
 	// --- backlog: projects + sessions ---
-	renderBacklog(w, root, cfg)
+	slow.Wait()
+	_, _ = w.Write(backlog.Bytes())
 
 	// --- pending approvals (cron-invisible otherwise) ---
 	if m, err := loadManifest(root); err == nil {
@@ -133,7 +148,7 @@ func renderStatus(w io.Writer, root string) error {
 
 	// --- qmd collection (this KB) ---
 	fmt.Fprintln(w)
-	if detail, ok := qmdCollectionStatus(root); ok {
+	if detail, ok := qmdDetail, qmdOK; ok {
 		fmt.Fprintf(w, "  qmd collection:   %s\n", detail)
 	} else {
 		fmt.Fprintln(w, "  qmd collection:   none covers this KB — register one: qmd collection add <kb> --name <name>")
@@ -453,38 +468,52 @@ func renderBacklog(w io.Writer, root string, cfg *ScribeConfig) {
 
 	// Projects.
 	if manifest, err := loadManifest(root); err == nil {
-		total := 0
-		needing := 0
-		capped := 0
+		// Each project costs one or two git subprocesses, so they run a
+		// few at a time; one after another they were half a second of
+		// every doctor run on a 57-project manifest (#178).
+		var (
+			total, needing, capped int
+			mu                     sync.Mutex
+			wg                     sync.WaitGroup
+		)
+		sem := make(chan struct{}, 8)
 		for _, entry := range manifest.Projects {
 			if !dirExists(entry.Path) {
 				continue
 			}
 			total++
-			var needs bool
-			switch {
-			case entry.LastSHA == "":
-				needs = true
-			case hasGit(entry.Path):
-				cur := gitSHA(entry.Path)
-				needs = cur != "" && cur != entry.LastSHA
-			default:
-				// Non-git projects: stat-walk fallback, conservative.
-				needs = entry.LastExtracted == ""
-			}
-			if !needs {
-				continue
-			}
-			// Same size gate sync applies: a project over
-			// sync.max_extract_files is skipped every run until the user
-			// runs `scribe deep`, so it's held, not pending.
-			if cfg.Sync.MaxExtractFiles > 0 &&
-				exceedsExtractFileCap(cfg, len(gitChangedFiles(entry.Path, entry.LastSHA, extractScanPatterns))) {
-				capped++
-			} else {
-				needing++
-			}
+			wg.Go(func() {
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				var needs bool
+				switch {
+				case entry.LastSHA == "":
+					needs = true
+				case hasGit(entry.Path):
+					cur := gitSHA(entry.Path)
+					needs = cur != "" && cur != entry.LastSHA
+				default:
+					// Non-git projects: stat-walk fallback, conservative.
+					needs = entry.LastExtracted == ""
+				}
+				if !needs {
+					return
+				}
+				// Same size gate sync applies: a project over
+				// sync.max_extract_files is skipped every run until the user
+				// runs `scribe deep`, so it's held, not pending.
+				held := cfg.Sync.MaxExtractFiles > 0 &&
+					exceedsExtractFileCap(cfg, len(gitChangedFiles(entry.Path, entry.LastSHA, extractScanPatterns)))
+				mu.Lock()
+				defer mu.Unlock()
+				if held {
+					capped++
+				} else {
+					needing++
+				}
+			})
 		}
+		wg.Wait()
 		if total > 0 {
 			rows = append(rows, backlog{
 				label:    "projects (extract):",

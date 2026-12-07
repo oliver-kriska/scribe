@@ -352,6 +352,13 @@ func qmdCollectionFor(root string) (qmdCollection, bool) {
 	if err != nil {
 		return qmdCollection{}, false
 	}
+	return qmdCollectionInList(root, list)
+}
+
+// qmdCollectionInList is qmdCollectionFor over a `qmd collection list`
+// output the caller already has, so a caller that needed the list
+// anyway does not start qmd a second time for it.
+func qmdCollectionInList(root, list string) (qmdCollection, bool) {
 	names := qmdCollectionNames(list)
 	base := filepath.Base(root)
 	if i := slices.Index(names, base); i > 0 {

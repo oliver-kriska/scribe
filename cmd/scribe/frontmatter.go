@@ -7,9 +7,13 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
 )
@@ -364,48 +368,93 @@ func walkMarkdown(root string, skipUnderscored bool, fn func(path string, conten
 // silently under-counting.
 func walkMarkdownCounting(root string, skipUnderscored bool, fn func(path string, content []byte) error) (int, error) {
 	skipped := 0
+	walkSkipped, err := walkMarkdownPaths(root, skipUnderscored, func(path string) error {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			skipped++
+			return nil //nolint:nilerr // count unreadable, continue walk
+		}
+		return fn(path, content)
+	})
+	return skipped + walkSkipped, err
+}
+
+// walkMarkdownPaths is the walk behind walkMarkdown without the read:
+// it hands fn each markdown path walkMarkdown would read, in the same
+// order, and counts the directories it could not list. Callers that
+// read in bulk (findSecretsInKB) use it to dedupe paths before paying
+// for the read.
+func walkMarkdownPaths(root string, skipUnderscored bool, fn func(path string) error) (int, error) {
+	skipped := 0
 	for _, dir := range wikiDirs {
 		dirPath := filepath.Join(root, dir)
 		if _, err := os.Stat(dirPath); os.IsNotExist(err) {
 			continue
 		}
-		err := filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
+		// WalkDir, not Walk: it takes file types from the directory
+		// listing instead of an lstat per file, which on a 17k-article
+		// KB is most of the walk's cost (#178). Like Walk it does not
+		// follow symlinks, including a symlinked dirPath itself.
+		err := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				skipped++
 				return nil //nolint:nilerr // count unreadable, continue walk
 			}
-			if info.IsDir() {
+			if d.IsDir() {
 				return nil
 			}
-			// Walk uses Lstat, so a symlinked file shows up here with its
-			// link mode; ReadFile would follow it out of the KB.
-			if info.Mode()&os.ModeSymlink != 0 {
+			// A symlinked file shows up here with its link type;
+			// ReadFile would follow it out of the KB.
+			if d.Type()&fs.ModeSymlink != 0 {
 				return nil
 			}
 			if !strings.HasSuffix(path, ".md") {
 				return nil
 			}
-			if skipFiles[info.Name()] {
+			if skipFiles[d.Name()] {
 				return nil
 			}
-			if strings.HasPrefix(info.Name(), ".") {
+			if strings.HasPrefix(d.Name(), ".") {
 				return nil
 			}
-			if skipUnderscored && strings.HasPrefix(info.Name(), "_") {
+			if skipUnderscored && strings.HasPrefix(d.Name(), "_") {
 				return nil
 			}
-			content, err := os.ReadFile(path)
-			if err != nil {
-				skipped++
-				return nil //nolint:nilerr // count unreadable, continue walk
-			}
-			return fn(path, content)
+			return fn(path)
 		})
 		if err != nil {
 			return skipped, err
 		}
 	}
 	return skipped, nil
+}
+
+// readFilesParallel reads paths on every CPU and calls fn with each
+// file's index and content; files that cannot be read are skipped. fn
+// runs concurrently, so it must only write to state owned by index i.
+// doctor's whole-KB scans (secrets, conflict markers) read ~18k files
+// on a large KB, and one after another that read alone ate the
+// sub-second budget (#178).
+func readFilesParallel(paths []string, fn func(i int, content []byte)) {
+	workers := min(runtime.GOMAXPROCS(0), len(paths))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(paths) {
+					return
+				}
+				content, err := os.ReadFile(paths[i])
+				if err != nil {
+					continue
+				}
+				fn(i, content)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // countLines counts lines in a byte slice.
