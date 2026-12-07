@@ -1213,7 +1213,9 @@ and for `scribe digest`; dream does not read it.
 - **The weekly dream runs once per team.** After its pull, a full `scribe dream`
   skips (run record `skipped`, exit 0) when the shared branch already has a
   `dream: <date> (N files)` commit that changed KB content, from any machine,
-  in the last 2 days; `scribe dream --force` runs anyway. `scribe doctor`
+  in the last 2 days; `scribe dream --force` runs anyway. This machine's own
+  earlier dream counts too, so rerunning a full dream within 2 days also needs
+  `--force`. `scribe doctor`
   counts that commit as a fresh dream on every machine. The nightly
   `dream --hot` stays per machine, but counts the teammate's full dream as
   the last one, so it does not re-consolidate that dream's churn.

@@ -10,7 +10,8 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   machine** (#175). The lease only stopped two dreams overlapping, so each
   machine ran its own full pass. After its pull, a full `scribe dream` now
   skips when the shared branch has a full-dream commit from any machine in
-  the last 2 days (`--force` overrides), and `scribe doctor` counts that
+  the last 2 days (`--force` overrides; this counts the machine's own
+  earlier dream too, so a manual rerun needs it), and `scribe doctor` counts that
   commit as a fresh dream instead of warning. The 2-day window plus the
   weekly slot leaves a day of slack under doctor's 10-day dream budget, so a
   skip never makes a working team read as stale. Only a dream commit that

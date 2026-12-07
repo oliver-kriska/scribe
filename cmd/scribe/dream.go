@@ -85,7 +85,9 @@ func (d *DreamCmd) Run() error {
 		// Once per team, not once per machine: skip when the shared
 		// branch already has a recent full dream. Checked before the
 		// lease so a skip writes no lease commits.
+		pulled := false
 		if !d.Force {
+			pulled = true
 			if _, _, err := pullRebase(root); err != nil {
 				logMsg("dream", "team dream check pull failed: %s (checking local history)", err)
 			}
@@ -94,7 +96,7 @@ func (d *DreamCmd) Run() error {
 				return skipRun(reason)
 			}
 		}
-		acquired, holder := acquireDreamLease(root, time.Now())
+		acquired, holder := acquireDreamLeaseAfter(root, time.Now(), pulled)
 		if !acquired {
 			logMsg("dream", "dream lease held by %s — skipping this cycle", holder)
 			return skipRun("dream lease held by " + holder)

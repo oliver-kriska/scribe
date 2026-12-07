@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,8 +233,18 @@ func TestDreamSkipsWhenTeammateDreamed(t *testing.T) {
 	gitRun(t, cloneA, "commit", "-q", "--no-gpg-sign", "-m", "dream: 2026-12-01 (122 files)")
 	gitRun(t, cloneA, "push", "-q", "origin", "HEAD:main")
 
+	// If the skip ever regressed, the dream would go on to call the LLM and
+	// take the shared /tmp lock a real cron dream uses: stub both out.
+	writeKBFile(t, cloneB, "scribe.local.yaml", "lock_dir: "+t.TempDir()+"\n")
+	installStubClaude(t, &stubClaude{Script: func(claudeCall) (string, error) {
+		t.Error("a skipped dream called claude -p")
+		return "", errors.New("stub: no LLM in this test")
+	}})
+	installStubLLM(t, &stubLLM{DefaultErr: errors.New("stub: no LLM in this test")})
+	t.Setenv("SCRIBE_SKIP_REINDEX", "1")
 	t.Setenv("SCRIBE_KB", cloneB)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	err := (&DreamCmd{}).Run()
 	reason, skipped := runSkipReason(err)
 	if !skipped {
@@ -244,6 +255,61 @@ func TestDreamSkipsWhenTeammateDreamed(t *testing.T) {
 	}
 	if readDreamLease(cloneB) != nil {
 		t.Error("a skipped dream must not write a lease claim")
+	}
+}
+
+// A KB that is a plain subdirectory of another checkout must not read the
+// parent repository's dream commits (isGitRepoRoot, as every KB-root git
+// check since #177).
+func TestLastFullDreamCommitNeedsRepoRoot(t *testing.T) {
+	now := time.Now()
+	repo := initTestGitRepo(t, "Carol")
+	// The parent repo has a dream-shaped commit under kb/wiki/, which is
+	// wiki/ as seen from the subdirectory KB.
+	commitWithDates(t, repo, "dream: 2026-12-01 (5 files)", "kb/wiki/page.md", now.Add(-time.Hour), now.Add(-time.Hour))
+	sub := filepath.Join(repo, "kb")
+	if !strings.Contains(gitOut(t, sub, "log", "--format=%s", "--", "wiki/"), "dream: 2026-12-01") {
+		t.Fatal("fixture: git log in the subdirectory should see the parent's commit")
+	}
+	if c, ok := lastFullDreamCommit(sub, now.Add(-teamDreamWindow), now); ok {
+		t.Errorf("a subdirectory KB read the parent repo's dream commit: %+v", c)
+	}
+}
+
+// The full dream already pulled for its team check; the lease must not
+// pull again (with the remote down, that is a second network timeout).
+func TestDreamLeaseAfterPullDoesNotPullAgain(t *testing.T) {
+	cloneA, cloneB, origin := setupLeaseTeam(t)
+	// B pushes to a copy of the remote taken before A's push, so its lease
+	// push succeeds and the lease never takes the lost-race path (which
+	// pulls by design). Only the up-front pull can bring A's commit in.
+	pushTo := filepath.Join(t.TempDir(), "push.git")
+	gitRun(t, t.TempDir(), "clone", "-q", "--bare", origin, pushTo)
+	gitRun(t, cloneB, "config", "remote.origin.pushurl", pushTo)
+	appendTestLine(t, cloneA, "wiki/page.md", "teammate work")
+	gitRun(t, cloneA, "add", "wiki/page.md")
+	gitRun(t, cloneA, "commit", "-q", "--no-gpg-sign", "-m", "sync: teammate")
+	gitRun(t, cloneA, "push", "-q", "origin", "HEAD:main")
+
+	before := strings.TrimSpace(gitOut(t, cloneB, "rev-parse", "HEAD"))
+	acquired, _ := acquireDreamLeaseAfter(cloneB, time.Now(), true)
+	if !acquired {
+		t.Fatal("want the lease")
+	}
+	subjects := gitOut(t, cloneB, "log", "--format=%s")
+	if strings.Contains(subjects, "sync: teammate") {
+		t.Errorf("acquireDreamLeaseAfter(pulled=true) pulled again; log:\n%s", subjects)
+	}
+	if !strings.Contains(gitOut(t, cloneB, "log", "--format=%H"), before) {
+		t.Errorf("history lost the pre-lease HEAD %s", before)
+	}
+	// Control: without a prior pull, the lease pulls A's commit in.
+	releaseDreamLease(cloneB)
+	if acquired, _ := acquireDreamLeaseAfter(cloneB, time.Now(), false); !acquired {
+		t.Fatal("want the lease again")
+	}
+	if !strings.Contains(gitOut(t, cloneB, "log", "--format=%s"), "sync: teammate") {
+		t.Error("control: acquireDreamLeaseAfter(pulled=false) did not pull")
 	}
 }
 

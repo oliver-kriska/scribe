@@ -107,9 +107,18 @@ func hostnameShort() string {
 // design: with the remote unreachable both machines may dream once,
 // which only costs a duplicate consolidation pass.
 func acquireDreamLease(root string, now time.Time) (bool, string) {
+	return acquireDreamLeaseAfter(root, now, false)
+}
+
+// acquireDreamLeaseAfter is acquireDreamLease for a caller that already
+// pulled this run (the full dream's team check): a second pull would only
+// repeat a network timeout when the remote is down.
+func acquireDreamLeaseAfter(root string, now time.Time, pulled bool) (bool, string) {
 	// pullRebase does not pull on a detached HEAD; it returns no error.
-	if _, _, err := pullRebase(root); err != nil {
-		logMsg("dream", "lease pull skipped: %s (continuing)", err)
+	if !pulled {
+		if _, _, err := pullRebase(root); err != nil {
+			logMsg("dream", "lease pull skipped: %s (continuing)", err)
+		}
 	}
 
 	host := hostnameShort()
@@ -269,8 +278,13 @@ const teamDreamClockSkew = time.Hour
 // committer date, which is never earlier than the author date, so it is a
 // safe pre-filter; the author date decides. Any git error (non-git root,
 // broken repo) reports none: fail-open costs at most one extra dream, the
-// behavior before this check existed.
+// behavior before this check existed. A root that is not its own
+// repository (a plain subdirectory of another checkout) reports none
+// rather than reading the parent repository's history.
 func lastFullDreamCommit(root string, since, now time.Time) (fullDreamCommit, bool) {
+	if !isGitRepoRoot(root) {
+		return fullDreamCommit{}, false
+	}
 	paths := fullDreamCommitPaths()
 	args := make([]string, 0, 9+len(paths))
 	args = append(args, "log", "-n", "20", "-E",
@@ -306,10 +320,13 @@ func lastFullDreamCommit(root string, since, now time.Time) (fullDreamCommit, bo
 // teamDreamSkipReason reports whether a full dream already ran on the
 // shared branch inside teamDreamWindow. Call it after a pull. Best-effort
 // like the lease: a dream whose push failed is invisible to teammates.
+// This machine's own earlier dream counts too (the rule is once per team),
+// so the reason names the commit's author rather than calling it a
+// teammate's.
 func teamDreamSkipReason(root string, now time.Time) (string, bool) {
 	c, ok := lastFullDreamCommit(root, now.Add(-teamDreamWindow), now)
 	if !ok {
 		return "", false
 	}
-	return fmt.Sprintf("full dream already ran %s by %s", c.When.Format("2006-01-02"), c.Author), true
+	return fmt.Sprintf("full dream already ran %s on the shared branch (commit by %s)", c.When.Format("2006-01-02"), c.Author), true
 }
