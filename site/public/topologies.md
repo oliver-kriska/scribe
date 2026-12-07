@@ -51,7 +51,7 @@ is missing:
 | Guarantee | Mechanism | Without it |
 |---|---|---|
 | Per-machine project manifest | `scripts/projects.json` gitignored | It stays committed while holding machine-local absolute paths, extracted SHAs and approval decisions. Every `sync --discover` rewrites it with the other machine's view. |
-| One weekly consolidation | `scripts/dream-lease.json`, host + contributor keyed, 6h expiry, stealable | Both run `dream` at once. `lock_dir` is machine-local and cannot see across machines. |
+| One weekly consolidation | `scripts/dream-lease.json`, host + contributor keyed, 6h expiry, stealable; a full `dream` also skips when the shared branch already has a full dream from the last 2 days | Both run `dream` at once, and each machine runs its own weekly pass. `lock_dir` is machine-local and cannot see across machines. |
 | Config trust lock | per-machine snapshot of sensitive keys | A pushed change to source filters, ingestion dirs, capture, the credential gate, or LLM routing applies to every machine silently. |
 | Secret-scan commit gate | credential-shaped values held back from commits | Articles carrying a real-looking token commit straight into shared history. |
 | Merge driver | `.gitattributes` maps KB files to `merge=scribe` | Two machines editing one article stop every later pull until a person merges it. |

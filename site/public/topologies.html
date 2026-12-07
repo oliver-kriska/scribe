@@ -307,9 +307,11 @@ view.</td>
 <tr>
 <td>One weekly consolidation</td>
 <td><code>scripts/dream-lease.json</code>, host + contributor keyed, 6h
-expiry, stealable</td>
-<td>Both run <code>dream</code> at once. <code>lock_dir</code> is
-machine-local and cannot see across machines.</td>
+expiry, stealable; a full <code>dream</code> also skips when the shared
+branch already has a full dream from the last 2 days</td>
+<td>Both run <code>dream</code> at once, and each machine runs its own
+weekly pass. <code>lock_dir</code> is machine-local and cannot see
+across machines.</td>
 </tr>
 <tr>
 <td>Config trust lock</td>
