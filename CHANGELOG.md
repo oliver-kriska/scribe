@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.2] — 2026-12-07
+
+`absorb.carry_sections: on` is now safe to turn on: it re-adds the
+sections a re-absorb dropped only when the rewrite threw most of the page
+away.
+
 ### Changed
 
 - **`absorb.carry_sections: on` only re-adds sections when a rewrite
