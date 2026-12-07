@@ -4,6 +4,11 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.3] — 2026-12-07
+
+Team KBs run the weekly full dream once per team instead of once per
+machine. Thanks to @louis-byers for the fix and the two-machine check.
+
 ### Fixed
 
 - **Team KBs run the weekly full dream once per team, not once per
