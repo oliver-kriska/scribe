@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 )
 
 func overwritePage(t *testing.T, oldPage, newPage string) string {
 	t.Helper()
-	return overwritePageMode(t, oldPage, newPage, carrySectionsOn)
+	// always: these tests pin the carry mechanics, not the shrink gate
+	// (TestOverwriteSectionCarryShrinkGate covers that).
+	return overwritePageMode(t, oldPage, newPage, carrySectionsAlways)
 }
 
 func overwritePageMode(t *testing.T, oldPage, newPage, mode string) string {
@@ -161,8 +165,124 @@ func TestOverwriteOldCarriesDoNotStarveNewLosses(t *testing.T) {
 	}
 }
 
+// gateLost is a section every gate test drops; gateFiller pads a page.
+const gateLost = "Three incidents traced to the replica pool exhausting under burst load from the nightly importer job."
+
+func gateFiller(word string, n int) string {
+	var b strings.Builder
+	for j := range n {
+		b.WriteString(word + strings.Repeat("q", j%7) + " ")
+	}
+	return b.String()
+}
+
+func overwriteWithGate(t *testing.T, oldPage, newPage, mode string, gate float64) string {
+	t.Helper()
+	root := t.TempDir()
+	writeTestArticle(t, root, "patterns/q.md", oldPage)
+	env := WikiActionEnvelope{Actions: []WikiAction{{Op: "create", Path: "patterns/q.md", Content: newPage}}}
+	if _, err := applyWikiActions(root, env, ApplyOptions{AllowOverwrite: true, CarrySections: mode, CarryMinShrink: gate}); err != nil {
+		t.Fatal(err)
+	}
+	return readBack(t, root, "patterns/q.md")
+}
+
+// carry_sections: on writes dropped sections back only when the rewrite
+// shrank the body past the gate (#160): a stub rewrite loses content, a
+// same-length rewrite reworks it.
+func TestOverwriteSectionCarryShrinkGate(t *testing.T) {
+	oldPage := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Evidence\n\n" + gateLost + "\n\n## Background\n\n" + gateFiller("oldbg", 60) + "\n"
+	stub := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\nA short stub.\n"
+	sameLen := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Overview\n\n" + gateFiller("newov", 75) + "\n"
+	if s := bodyShrink(oldPage, sameLen); s > 0.2 {
+		t.Fatalf("fixture: same-length rewrite shrank %.2f", s)
+	}
+	for _, tc := range []struct {
+		name, newPage, mode string
+		gate                float64
+		want                bool
+	}{
+		{"stub rewrite, on", stub, carrySectionsOn, 0, true},
+		{"same-length rewrite, on", sameLen, carrySectionsOn, 0, false},
+		{"same-length rewrite, always", sameLen, carrySectionsAlways, 0, true},
+		{"stub rewrite, report", stub, carrySectionsReport, 0, false},
+		{"stub rewrite, on, gate 0.99", stub, carrySectionsOn, 0.99, false},
+		{"stub rewrite, on, gate 7 falls back to the default", stub, carrySectionsOn, 7, true},
+		{"stub rewrite, on, negative gate falls back to the default", stub, carrySectionsOn, -0.3, true},
+		{"same-length rewrite, on, gate 0.01", sameLen, carrySectionsOn, 0.01, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := overwriteWithGate(t, oldPage, tc.newPage, tc.mode, tc.gate)
+			if has := strings.Contains(got, gateLost); has != tc.want {
+				t.Errorf("carried = %v, want %v:\n%s", has, tc.want, got)
+			}
+		})
+	}
+}
+
+// report logs the shrink figure and the gate beside each "would carry",
+// so the gate can be tuned from real sync logs.
+func TestOverwriteReportLogsShrink(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	oldPage := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Evidence\n\n" + gateLost + "\n\n## Background\n\n" + gateFiller("oldbg", 60) + "\n"
+	overwriteWithGate(t, oldPage, "---\ntitle: Q\n"+carryHead+"---\n# Q\n\nA short stub.\n", carrySectionsReport, 0)
+	grown := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Overview\n\n" + gateFiller("newov", 120) + "\n"
+	overwriteWithGate(t, oldPage, grown, carrySectionsReport, 0)
+	logs := buf.String()
+	for _, want := range []string{
+		"would carry (absorb.carry_sections: report) 2 section(s) the overwrite dropped (body shrank 97%; carry_sections: on needs 50%)",
+		"would leave out (carry_sections: on) 2 dropped section(s) (body did not shrink; carry_sections: on needs 50%)",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("missing %q in logs:\n%s", want, logs)
+		}
+	}
+	if strings.Contains(logs, "shrank 0%") {
+		t.Errorf("a body that grew should not log a shrink:\n%s", logs)
+	}
+}
+
+// A section an earlier overwrite carried passed the gate once; a later
+// rewrite that drops it again keeps it even below the gate, or it would be
+// lost for good one rewrite later.
+func TestOverwritePriorCarrySurvivesGate(t *testing.T) {
+	oldPage := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Overview\n\n" + gateFiller("keep", 60) +
+		"\n\n## Evidence\n\n" + carriedMarker + "2026-11-10 -->\n" + gateLost + "\n"
+	newPage := "---\ntitle: Q\n" + carryHead + "---\n# Q\n\n## Overview\n\n" + gateFiller("kept", 62) + "\n"
+	got := overwriteWithGate(t, oldPage, newPage, carrySectionsOn, 0)
+	if !strings.Contains(got, gateLost) || strings.Count(got, carriedMarker) != 1 {
+		t.Errorf("an earlier carry was dropped under the gate:\n%s", got)
+	}
+}
+
+func TestBodyShrink(t *testing.T) {
+	page := func(body string) string { return "---\ntitle: Q\n" + carryHead + "---\n" + body }
+	half := gateFiller("w", 40)
+	full := half + half
+	carried := "\n\n## Carried\n\n" + carriedMarker + "2026-11-10 -->\n" + gateFiller("c", 200) + "\n"
+	for _, tc := range []struct {
+		name, old, new string
+		lo, hi         float64
+	}{
+		{"half", page(full), page(half), 0.45, 0.55},
+		{"grew", page(half), page(full), 0, 0},
+		{"unchanged", page(full), page(full), 0, 0},
+		{"no frontmatter", full, half, 0, 0},
+		// An earlier carry in the old body doesn't count toward its length.
+		{"old carry ignored", page(full + carried), page(full), 0, 0.01},
+		{"emptied", page(full), page(""), 1, 1},
+	} {
+		if got := bodyShrink(tc.old, tc.new); got < tc.lo || got > tc.hi {
+			t.Errorf("%s: bodyShrink = %.3f, want [%.2f, %.2f]", tc.name, got, tc.lo, tc.hi)
+		}
+	}
+}
+
 func TestNormalizeCarrySections(t *testing.T) {
-	for in, want := range map[string]string{"": "report", "ON": "on", "\toff\n": "off", "true": "report", "yes": "report", "Report": "report"} {
+	for in, want := range map[string]string{"": "report", "ON": "on", "\toff\n": "off", "Always": "always", "true": "report", "yes": "report", "Report": "report"} {
 		if got := normalizeCarrySections(in); got != want {
 			t.Errorf("normalizeCarrySections(%q) = %q, want %q", in, got, want)
 		}

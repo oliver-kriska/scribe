@@ -24,6 +24,15 @@ const (
 	// carrySectionMaxBytes caps how much old body text one overwrite may
 	// re-add, so a page that keeps being regenerated can't grow unbounded.
 	carrySectionMaxBytes = 8000
+	// carrySectionMinShrink is the default gate for carry_sections: on.
+	// Sections are carried only when the overwrite shrank the page body by
+	// at least this share (issue #160). Real losses cluster on stub
+	// rewrites that throw most of a page away; stale and already-merged
+	// sections come from rewrites that keep the page's length and rework
+	// its content. In a blind 30-section sample from a real KB, 19 of
+	// the 20 dropped sections above 0.5 were real losses; 1 of the 10
+	// between 0.3 and 0.5 was.
+	carrySectionMinShrink = 0.5
 	// carrySectionMinBytes skips trivial sections (an empty heading, a
 	// one-line stub) that aren't worth resurrecting.
 	carrySectionMinBytes = 80
@@ -45,24 +54,41 @@ var carriedScalarKeys = []string{"status", "superseded_by", "contributor", "inde
 // Section-carry modes (absorb.carry_sections in scribe.yaml).
 const (
 	carrySectionsReport = "report" // log what would be re-added; write nothing (default)
-	carrySectionsOn     = "on"
+	carrySectionsOn     = "on"     // write them when the body shrank past the gate
+	carrySectionsAlways = "always" // write them on every overwrite (no gate)
 	carrySectionsOff    = "off"
 )
 
-var warnCarrySectionsOnce sync.Once
+var warnCarrySectionsOnce, warnCarryGateOnce sync.Once
+
+// carryGate is absorb.carry_sections_min_shrink resolved: unset (0) means
+// carrySectionMinShrink, and anything outside (0, 1] (a negative, NaN, or
+// 30 meant as 30%) falls back to it with a one-time warning.
+func carryGate(v float64) float64 {
+	if v == 0 {
+		return carrySectionMinShrink
+	}
+	if !(v > 0 && v <= 1) {
+		warnCarryGateOnce.Do(func() {
+			logMsg("envelope", "absorb.carry_sections_min_shrink: %v is not a share in (0, 1]; using %v", v, carrySectionMinShrink)
+		})
+		return carrySectionMinShrink
+	}
+	return v
+}
 
 // normalizeCarrySections lowercases the mode and maps anything other than
-// on/off to report, warning once so "On" or "true" doesn't silently mean
-// report to someone who thinks they enabled it.
+// on/always/off to report, warning once so "On" or "true" doesn't silently
+// mean report to someone who thinks they enabled it.
 func normalizeCarrySections(v string) string {
 	switch m := strings.ToLower(strings.TrimSpace(v)); m {
 	case "", carrySectionsReport:
 		return carrySectionsReport
-	case carrySectionsOn, carrySectionsOff:
+	case carrySectionsOn, carrySectionsAlways, carrySectionsOff:
 		return m
 	default:
 		warnCarrySectionsOnce.Do(func() {
-			logMsg("envelope", "absorb.carry_sections: %q is not report, on or off; using report", v)
+			logMsg("envelope", "absorb.carry_sections: %q is not report, on, always or off; using report", v)
 		})
 		return carrySectionsReport
 	}
@@ -103,12 +129,53 @@ func carryOverwriteFrom(who string, existing []byte, content string, opts ApplyO
 	// undo the compaction and duplicate the archive.
 	mode := normalizeCarrySections(opts.CarrySections)
 	if !old.Rolling && mode != carrySectionsOff {
-		carried := carrySectionsOnOverwrite(who, string(existing), content, mode == carrySectionsReport)
-		if mode == carrySectionsOn {
+		gate := carryGate(opts.CarryMinShrink)
+		shrink := bodyShrink(string(existing), content)
+		sc := sectionCarry{
+			write:    mode != carrySectionsReport,
+			carryNew: mode == carrySectionsAlways || shrink >= gate,
+		}
+		sc.note = "(body did not shrink"
+		if shrink > 0 {
+			sc.note = fmt.Sprintf("(body shrank %.0f%%", shrink*100)
+		}
+		if mode != carrySectionsAlways {
+			sc.note += fmt.Sprintf("; carry_sections: on needs %.0f%%", gate*100)
+		}
+		sc.note += ")"
+		carried := carrySectionsOnOverwrite(who, string(existing), content, sc)
+		if sc.write {
 			content = carried
 		}
 	}
 	return content
+}
+
+// bodyShrink is how much of the old page body the new one dropped:
+// 1 - len(new)/len(old), over the bodies without frontmatter and without
+// sections an earlier overwrite carried (they would make a page that keeps
+// getting regenerated look less shrunk each time). 0 when the body grew or
+// either side has no readable frontmatter.
+func bodyShrink(existing, content string) float64 {
+	measure := func(page string) int {
+		span, err := frontmatterSpan(page)
+		if err != nil {
+			return -1
+		}
+		body := page[span.BodyStart:]
+		n := len(strings.TrimSpace(body))
+		for _, s := range splitH2Sections(body) {
+			if strings.Contains(s.raw, carriedMarker) {
+				n -= len(s.raw)
+			}
+		}
+		return max(n, 0)
+	}
+	oldN, newN := measure(existing), measure(content)
+	if oldN <= 0 || newN < 0 || newN >= oldN {
+		return 0
+	}
+	return 1 - float64(newN)/float64(oldN)
 }
 
 // carryTitleOnOverwrite keeps the existing title, because [[links]]
@@ -192,6 +259,19 @@ func carryScalarsOnOverwrite(who string, existing []byte, content string) string
 	return content
 }
 
+// sectionCarry says what carrySectionsOnOverwrite does with what it finds.
+type sectionCarry struct {
+	// write: the caller writes the result, so carries log "kept";
+	// otherwise (report mode) they log "would carry".
+	write bool
+	// carryNew: sections this overwrite newly dropped pass the gate.
+	// Sections an earlier overwrite carried always do: they passed the
+	// gate once, and dropping them again would lose them for good.
+	carryNew bool
+	// note follows each log line (the body-shrink figure).
+	note string
+}
+
 // carrySectionsOnOverwrite re-adds `## ` sections of the old body that the
 // new body drops and does not cover. A section counts as covered, and is
 // not re-added, when its heading survives or at least
@@ -201,9 +281,9 @@ func carryScalarsOnOverwrite(who string, existing []byte, content string) string
 // trailing Sources / See Also / References block. Sections carried by an
 // earlier overwrite and newly dropped ones each get their own
 // carrySectionMaxBytes budget, so old carries can't starve new losses.
-// Every carry and every skip-for-cap is logged; reportOnly logs "would
-// carry" and the caller discards the result.
-func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) string {
+// Every carry, every section held back by the gate and every
+// skip-for-cap is logged.
+func carrySectionsOnOverwrite(who, existing, content string, sc sectionCarry) string {
 	oldSpan, err := frontmatterSpan(existing)
 	if err != nil {
 		return content
@@ -220,7 +300,7 @@ func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) st
 	newGrams := wordTrigrams(newBody)
 	today := time.Now().UTC().Format(time.DateOnly)
 	var add strings.Builder
-	var carried, capped []string
+	var carried, capped, held []string
 	budget := map[bool]int{} // previously carried? → bytes used
 	for _, s := range splitH2Sections(existing[oldSpan.BodyStart:]) {
 		text := strings.TrimSpace(s.body)
@@ -232,6 +312,10 @@ func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) st
 			continue
 		}
 		prior := strings.Contains(s.raw, carriedMarker)
+		if !prior && !sc.carryNew {
+			held = append(held, s.heading)
+			continue
+		}
 		if budget[prior]+len(s.raw) > carrySectionMaxBytes {
 			capped = append(capped, s.heading)
 			continue
@@ -245,8 +329,15 @@ func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) st
 		carried = append(carried, s.heading)
 	}
 	verb := "kept"
-	if reportOnly {
+	if !sc.write {
 		verb = "would carry (absorb.carry_sections: report)"
+	}
+	if len(held) > 0 {
+		heldVerb := "left out"
+		if !sc.write {
+			heldVerb = "would leave out (carry_sections: on)"
+		}
+		logMsg("envelope", "%s: %s %d dropped section(s) %s: %v", who, heldVerb, len(held), sc.note, held)
 	}
 	if len(capped) > 0 {
 		logMsg("envelope", "%s: %d dropped section(s) over the %d-byte carry cap were not %s: %v", who, len(capped), carrySectionMaxBytes, verb, capped)
@@ -254,7 +345,7 @@ func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) st
 	if len(carried) == 0 {
 		return content
 	}
-	logMsg("envelope", "%s: %s %d section(s) the overwrite dropped: %v", who, verb, len(carried), carried)
+	logMsg("envelope", "%s: %s %d section(s) the overwrite dropped %s: %v", who, verb, len(carried), sc.note, carried)
 	return insertBeforeTrailer(content, add.String())
 }
 

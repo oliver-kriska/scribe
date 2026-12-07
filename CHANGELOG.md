@@ -4,6 +4,25 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- **`absorb.carry_sections: on` only re-adds sections when a rewrite
+  shrank the page (#160).** A re-absorb rewrite that keeps a page's length
+  and drops a section has usually merged or corrected it; one that throws
+  most of the page away has usually lost it. `on` now carries dropped
+  `##` sections only when the new body is at least
+  `absorb.carry_sections_min_shrink` (default 0.5) shorter than the old
+  one, frontmatter and earlier carries excluded. Sections an earlier
+  overwrite carried stay, whatever the shrink. The old unconditional
+  behaviour is `carry_sections: always`. `report` (still the default)
+  logs the shrink figure beside each "would carry" and says whether `on`
+  would write them, so the gate can be tuned from sync logs.
+
+  On the reference KB, a blind classification of 30 dropped sections
+  found 19 of the 20 above the gate were real losses (1 stale), against
+  1 of the 10 between 30% and 50% shrink (6 already merged, 2 stale,
+  1 unclear).
+
 ## [0.7.1] — 2026-12-07
 
 A fix-up release: tools-mode re-absorb now runs the same overwrite guards

@@ -248,8 +248,11 @@ type ApplyOptions struct {
 	// invented one.
 	StampDates bool
 	// CarrySections is the pass-2 section-carry mode on overwrite
-	// (carryOnOverwrite): "report" (default when empty), "on" or "off".
-	CarrySections string
+	// (carryOnOverwrite): "report" (default when empty), "on", "always"
+	// or "off". CarryMinShrink is the body-shrink gate "on" applies
+	// (0 = carrySectionMinShrink).
+	CarrySections  string
+	CarryMinShrink float64
 	// ValidFactIDs: the set of fact IDs the facts pass produced for the
 	// source article. Brackets not in this set are stripped. Only
 	// consulted when SanitizeContent is true. nil ⇒ strip ALL [cNN-fM]

@@ -434,8 +434,11 @@ session_mine:
 
 absorb:
   # Re-absorb regenerates a page from its source. report (default) logs the
-  # `## ` sections the new page dropped; on re-adds them; off skips the check.
+  # `## ` sections the new page dropped; on re-adds them when the rewrite
+  # shrank the body by at least carry_sections_min_shrink (a stub rewrite);
+  # always re-adds them on every rewrite; off skips the check.
   carry_sections: report
+  carry_sections_min_shrink: 0.5
 ```
 
 ### Pull integrations (Pinboard)

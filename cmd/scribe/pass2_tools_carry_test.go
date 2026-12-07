@@ -80,12 +80,12 @@ func TestCarryToolsPass2Overwrites_MatchesEnvelopePath(t *testing.T) {
 			fresh := filepath.Join(root, "patterns", "fresh.md")
 			writeFile(t, fresh, "---\ntitle: Fresh\n---\n\nNew page.\n")
 
-			if n := carryToolsPass2Overwrites(snap, toolsCarrySrc, ApplyOptions{CarrySections: carrySectionsOn}); n != 1 {
+			if n := carryToolsPass2Overwrites(snap, toolsCarrySrc, ApplyOptions{CarrySections: carrySectionsAlways}); n != 1 {
 				t.Fatalf("changed %d page(s), want 1", n)
 			}
 			got := readFile(t, page)
 			// Same result the envelope path produces for the same pair.
-			want := carryOverwriteFrom("x", []byte(toolsCarryOld), toolsCarryNew, ApplyOptions{CarrySections: carrySectionsOn})
+			want := carryOverwriteFrom("x", []byte(toolsCarryOld), toolsCarryNew, ApplyOptions{CarrySections: carrySectionsAlways})
 			if got != want {
 				t.Fatalf("tools-mode result differs from envelope path\n--- got\n%s\n--- want\n%s", got, want)
 			}

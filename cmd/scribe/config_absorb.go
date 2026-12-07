@@ -46,11 +46,16 @@ type AbsorbConfig struct {
 	MaxSinglePassChars int `yaml:"max_single_pass_chars"`
 	// CarrySections: when re-absorb overwrites a page, re-add `##` sections
 	// the new page dropped and doesn't cover elsewhere. "report" (default)
-	// only logs what would be carried; "on" writes them; "off" skips the
-	// check. A 2026-11-10 hand-classified sample was 10 real losses, 4
-	// already merged, 2 stale, 4 unclear out of 20, so it stays opt-in.
-	CarrySections string              `yaml:"carry_sections"`
-	Contextualize ContextualizeConfig `yaml:"contextualize"`
+	// only logs what would be carried; "on" writes them when the rewrite
+	// shrank the body by at least CarrySectionsMinShrink (a stub rewrite);
+	// "always" writes them on every overwrite; "off" skips the check.
+	// Ungated, a 2026-11-10 hand-classified sample was 10 real losses, 4
+	// already merged, 2 stale, 4 unclear out of 20 (issue #160).
+	CarrySections string `yaml:"carry_sections"`
+	// CarrySectionsMinShrink is the "on" gate, a share of the old body
+	// (0.5 = the new body is at most half as long). 0 = the default.
+	CarrySectionsMinShrink float64             `yaml:"carry_sections_min_shrink"`
+	Contextualize          ContextualizeConfig `yaml:"contextualize"`
 
 	// ChapterAware turns on the Phase 3A.5 chapter-iteration path:
 	// when a raw article has a TOC sidecar with at least

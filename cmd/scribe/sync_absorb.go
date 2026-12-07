@@ -288,6 +288,7 @@ func (s *SyncCmd) absorbSinglePass(root, rawFile string) error {
 		RemapUnknownTopToWiki: true,
 		SanitizeContent:       true,
 		CarrySections:         cfg.Absorb.CarrySections,
+		CarryMinShrink:        cfg.Absorb.CarrySectionsMinShrink,
 	})
 	if err != nil {
 		return fmt.Errorf("absorb-single: apply actions: %w", err)
@@ -403,8 +404,10 @@ type pass2Run struct {
 	rawBody     string // inlined raw article body (json mode only)
 	planJSON    string // inlined plan JSON (json mode only)
 	mergedFacts *MergedFacts
-	// carrySections is absorb.carry_sections (see carryOnOverwrite).
-	carrySections string
+	// carrySections is absorb.carry_sections and carryMinShrink its gate
+	// (see carryOverwriteFrom).
+	carrySections  string
+	carryMinShrink float64
 }
 
 // preparePass2 resolves the pass-2 settings from config + the parsed plan.
@@ -438,8 +441,9 @@ func (s *SyncCmd) preparePass2(ctx context.Context, root, rawFile, rawName, plan
 		// path through llmProviderGenerator instead of `claude -p`. The
 		// inlined-everything prompt + envelope executor live in
 		// prompts/absorb-pass2-json.md and wiki_actions.go respectively.
-		jsonMode:      strings.EqualFold(cfg.Absorb.Pass2Mode, "json"),
-		carrySections: cfg.Absorb.CarrySections,
+		jsonMode:       strings.EqualFold(cfg.Absorb.Pass2Mode, "json"),
+		carrySections:  cfg.Absorb.CarrySections,
+		carryMinShrink: cfg.Absorb.CarrySectionsMinShrink,
 	}
 
 	if run.jsonMode {
@@ -511,7 +515,7 @@ func (s *SyncCmd) runPass2(ctx context.Context, run pass2Run, plan absorbPlan) e
 	// run after every entity is done, rate-limited or not (issue #159).
 	if !run.jsonMode {
 		snap := snapshotToolsPass2(run.root)
-		defer carryToolsPass2Overwrites(snap, run.rawFile, ApplyOptions{CarrySections: run.carrySections})
+		defer carryToolsPass2Overwrites(snap, run.rawFile, ApplyOptions{CarrySections: run.carrySections, CarryMinShrink: run.carryMinShrink})
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -728,6 +732,7 @@ func (s *SyncCmd) runPass2JSONEntity(gctx context.Context, run pass2Run, ent abs
 		SanitizeContent:       true,
 		ValidFactIDs:          validIDs,
 		CarrySections:         run.carrySections,
+		CarryMinShrink:        run.carryMinShrink,
 	})
 	if err != nil {
 		logPhaseDegraded("sync", "absorb entity", "pass2 entity %q dropped, apply actions: %v", ent.Label, err)
