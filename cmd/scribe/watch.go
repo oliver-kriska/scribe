@@ -161,7 +161,7 @@ func (w *WatchCmd) scan(roots []string, dbPath string) {
 	db.SetMaxOpenConns(1)
 
 	providerClause := ""
-	args := []any{w.LookbackMin, w.MinMessages}
+	args := []any{fmt.Sprintf("-%d minutes", w.LookbackMin), w.MinMessages}
 	switch w.Provider {
 	case "any":
 		// no filter
@@ -176,7 +176,7 @@ func (w *WatchCmd) scan(roots []string, dbPath string) {
 	query := fmt.Sprintf(`
 		SELECT s.session_id, s.message_count, COALESCE(s.provider, 'claude')
 		FROM sessions s
-		WHERE s.updated_at >= datetime('now', '-' || ? || ' minutes')
+		WHERE s.updated_at >= datetime('now', ?)
 		  AND s.message_count >= ?
 		  AND COALESCE(s.summary, '') NOT LIKE 'You are working in%%'
 		  %s

@@ -177,12 +177,15 @@ func scopedClaudeSessionIDs(db *sql.DB, root string, sinceDays int) ([]int64, er
 	if err != nil {
 		return nil, err
 	}
+	// The whole "-N days" modifier is built here and bound as one
+	// parameter, so the query text is a constant with no SQL-side joins.
+	since := fmt.Sprintf("-%d days", sinceDays)
 	//nolint:noctx // CLI top-level, no context in scope
 	rows, err := db.Query(`
 		SELECT s.id, COALESCE(s.project_path, '')
 		FROM sessions s
 		WHERE COALESCE(s.provider, 'claude') = 'claude'
-		  AND s.updated_at >= datetime('now', '-' || ? || ' days')`, sinceDays)
+		  AND s.updated_at >= datetime('now', ?)`, since)
 	if err != nil {
 		return nil, fmt.Errorf("query scoped sessions: %w", err)
 	}
