@@ -124,7 +124,7 @@ func (c *PromoteCmd) Run() error {
 		fmt.Println("      they render as missing pages until those articles are promoted or written there")
 	}
 
-	if !c.NoGit && hasGit(target) {
+	if !c.NoGit && isGitRepoRoot(target) {
 		// Stage and commit ONLY the promoted file (pathspec commit, like
 		// commitDreamLease) — gitAddWiki would sweep whatever else is
 		// dirty in the target (a sync mid-flight, hand edits) into the

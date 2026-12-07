@@ -104,6 +104,7 @@ func hostnameShort() string {
 // design: with the remote unreachable both machines may dream once,
 // which only costs a duplicate consolidation pass.
 func acquireDreamLease(root string, now time.Time) (bool, string) {
+	// pullRebase does not pull on a detached HEAD; it returns no error.
 	if _, _, err := pullRebase(root); err != nil {
 		logMsg("dream", "lease pull skipped: %s (continuing)", err)
 	}
@@ -122,6 +123,15 @@ func acquireDreamLease(root string, now time.Time) (bool, string) {
 	}
 	if err := writeDreamLease(root, claim); err != nil {
 		logMsg("dream", "lease write failed: %v — proceeding without coordination", err)
+		return true, ""
+	}
+	// A detached HEAD (a submodule after git submodule update) can neither
+	// commit nor push the claim, and git push would fail twice (claim and
+	// retry) on every dream. Teammates cannot see the claim either way, so
+	// treat it like a KB with no remote: the claim stays local, and the
+	// cycle runs.
+	if leaseHeadDetached(root) {
+		logMsg("dream", "lease not shared: %s; the claim stays on this machine, so a teammate may dream this window too", detachedHeadReason)
 		return true, ""
 	}
 	commitDreamLease(root, "dream: lease claim by "+host)
@@ -169,14 +179,28 @@ func releaseDreamLease(root string) {
 		logMsg("dream", "lease release failed: %v", err)
 		return
 	}
+	if leaseHeadDetached(root) {
+		return // acquireDreamLease already said the lease stays local
+	}
 	commitDreamLease(root, "dream: lease release by "+lease.Host)
+}
+
+// leaseHeadDetached reports a git KB on a detached HEAD, where the lease
+// can be neither committed nor pushed. A git that cannot answer reads as
+// attached, so the commit path reports git's own error.
+func leaseHeadDetached(root string) bool {
+	if !isGitRepoRoot(root) {
+		return false
+	}
+	detached, err := headDetached(root)
+	return err == nil && detached
 }
 
 // commitDreamLease commits ONLY the lease file (pathspec commit), so a
 // claim never sweeps up unrelated staged work. Failures log and move
 // on — the lease is coordination, not correctness.
 func commitDreamLease(root string, msg string) {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return
 	}
 	if err := commitBlocked(root); err != nil {

@@ -242,3 +242,40 @@ func TestReleaseDreamLease(t *testing.T) {
 		t.Errorf("foreign lease was touched by release: %+v", got)
 	}
 }
+
+// A detached HEAD (a submodule KB after git submodule update) cannot
+// commit or push the claim. Like a KB with no remote, the claim stays
+// local and the cycle runs: one log line, no push attempts, nothing
+// reaches the remote.
+func TestAcquireDreamLease_DetachedHeadStaysLocal(t *testing.T) {
+	kb := newTeamKBWithRemote(t)
+	mustGit(t, kb, "checkout", "-q", "--detach")
+	remoteBefore := mustGit(t, kb, "ls-remote", "origin", "main")
+	headBefore := gitSHA(kb)
+
+	logs := captureSlog(t)
+	acquired, holder := acquireDreamLease(kb, time.Now())
+	if !acquired || holder != "" {
+		t.Fatalf("detached acquire = (%v, %q), want (true, \"\") as with no remote", acquired, holder)
+	}
+	if lease := readDreamLease(kb); lease == nil || lease.Host != hostnameShort() {
+		t.Errorf("local claim not written: %+v", lease)
+	}
+	releaseDreamLease(kb)
+
+	out := logs.String()
+	if n := strings.Count(out, "lease not shared"); n != 1 {
+		t.Errorf("want one 'lease not shared' line, got %d:\n%s", n, out)
+	}
+	for _, noise := range []string{"push failed", "lease push retry failed", "lease commit skipped", "lease pull skipped"} {
+		if strings.Contains(out, noise) {
+			t.Errorf("detached lease logged %q:\n%s", noise, out)
+		}
+	}
+	if gitSHA(kb) != headBefore {
+		t.Error("a commit was made on the detached HEAD")
+	}
+	if got := mustGit(t, kb, "ls-remote", "origin", "main"); got != remoteBefore {
+		t.Errorf("remote moved: %q -> %q", remoteBefore, got)
+	}
+}

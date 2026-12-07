@@ -1148,7 +1148,7 @@ func foreignScribeAgents(agentsDir, binary, root string, own map[string]bool) []
 // and unmerged-path rows.
 func gitStateChecks(root string, team bool) []check {
 	var out []check
-	if hasGit(root) {
+	if isGitRepoRoot(root) {
 		out = append(out, attentionReportCheck(repoFileTracked(root, attentionReportFile), gitRemoteURL(root) != ""))
 	}
 	if ck, ok := mergeDriverCheck(root, team); ok {

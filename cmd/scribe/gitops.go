@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,12 +133,13 @@ func gitIsDirty(repoPath string) bool {
 
 // pullRebase runs `git pull --rebase --autostash` in repoPath. Returns
 // (ok, pulled_anything, err). Non-fatal by design for sync's preflight:
-// if the KB isn't a git repo, has no remote, or the pull fails (offline,
-// auth, conflict), we log and let the caller continue. "pulled_anything"
+// if the KB isn't a git repo, has no remote, is on a detached HEAD, or the
+// pull fails (offline, auth, conflict), we log and let the caller
+// continue. "pulled_anything"
 // is a cheap HEAD-changed check so callers can decide whether a reindex
 // is warranted.
 func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
-	if !hasGit(repoPath) {
+	if !isGitRepoRoot(repoPath) {
 		return false, false, nil
 	}
 	if gitRemoteURL(repoPath) == "" {
@@ -182,6 +184,20 @@ func pullRebase(repoPath string) (ok bool, pulled bool, err error) {
 		if out, aErr := runCmdErr(repoPath, "git", "rebase", "--abort"); aErr != nil {
 			return false, false, fmt.Errorf("aborting the rebase an interrupted scribe pull left failed: %s", redactGitOutput(out))
 		}
+	}
+	// A detached HEAD (a submodule after git submodule update, say) has
+	// no branch to pull into: git pull would fail on every run, marking
+	// each sync degraded after a pointless fetch. Not pulling is the
+	// answer; sync's checkDetachedHead and doctor's unmerged-paths row
+	// already say why. Checked after the rebase cases, since a rebase
+	// detaches HEAD too. The merge driver is still set (a local config
+	// write), or doctor's merge-driver row would warn forever on a KB
+	// that stays detached, with a fix (run scribe sync) that never fixes it.
+	if detached, dErr := headDetached(repoPath); dErr == nil && detached {
+		if mErr := ensureMergeDriver(repoPath); mErr != nil {
+			logMsg("git", "merge driver not configured (git falls back to its built-in merge): %v", mErr)
+		}
+		return false, false, nil
 	}
 	// The sentinel stays when scribe dies mid-pull: interactively, a
 	// Ctrl-C reaches git and scribe alike (same process group), and git
@@ -634,7 +650,7 @@ func stagingBlockedByConflicts(root string) bool {
 // left half-done (MERGE_HEAD), or a detached HEAD. Read-only: git is run
 // with --no-optional-locks, so it never refreshes the index.
 func unmergedPathsCheck(root string) (check, bool) {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return check{}, false
 	}
 	row := check{Section: "state", Name: "unmerged-paths", Status: statusFail}
@@ -676,7 +692,7 @@ func unmergedPathsCheck(root string) (check, bool) {
 // rebaseInProgressCheck is the doctor row for a stopped rebase; read-only
 // and two rev-parse calls. ok is false when no rebase is in progress.
 func rebaseInProgressCheck(root string) (check, bool) {
-	if !hasGit(root) || !rebaseInProgress(root) {
+	if !isGitRepoRoot(root) || !rebaseInProgress(root) {
 		return check{}, false
 	}
 	row := check{
@@ -1330,7 +1346,7 @@ func pullBeforePushFailed(rerr error) string {
 	var stopped *gitStoppedError
 	switch {
 	case rerr == nil:
-		return "pull --rebase did not run (no remote or not a repository); push not retried"
+		return "pull --rebase did not run (no remote, not a repository, or HEAD not on a branch); push not retried"
 	case errors.As(rerr, &stopped):
 		return fmt.Sprintf("pull --rebase stopped: %v; push not retried, the next sync tries again", rerr)
 	case strings.Contains(rerr.Error(), "needs manual resolution"), strings.Contains(rerr.Error(), "rebase is already in progress"):
@@ -1394,9 +1410,65 @@ func findFiles(root string, patterns []string) []string {
 	return files
 }
 
-// hasGit returns true if path contains a .git directory.
+// hasGit returns true if path contains a .git directory: a main checkout.
+// A linked worktree or a submodule checkout (whose .git is a gitfile) reads
+// as false, on purpose: project discovery and extraction fold worktrees
+// into their main checkout. A check on the KB root wants isGitRepoRoot.
 func hasGit(path string) bool {
 	return dirExists(filepath.Join(path, ".git"))
+}
+
+// gitfileMaxBytes bounds the read of a .git file: one "gitdir: <path>"
+// line, so PATH_MAX plus the prefix is plenty.
+const gitfileMaxBytes = 8 << 10
+
+// isGitRepoRoot reports whether path is the top of a git checkout of any
+// kind: its .git is a directory (a main checkout), or a gitfile, the
+// regular file "gitdir: <dir>" that a linked worktree (git worktree add)
+// and a submodule checkout carry instead, naming a git dir that exists.
+// Every check on the KB root uses it, so a KB checked out either way
+// pulls, pauses during a rebase and gets the merge driver (issue #177).
+// A stat and one small read, no subprocess, so doctor's budget holds. A
+// subdirectory of a checkout is not a root (insideGitWorkTree answers
+// that).
+func isGitRepoRoot(path string) bool {
+	dotGit := filepath.Join(path, ".git")
+	fi, err := os.Stat(dotGit)
+	if err != nil {
+		return false
+	}
+	if fi.IsDir() {
+		return true
+	}
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(dotGit)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, gitfileMaxBytes))
+	if err != nil {
+		return false
+	}
+	line, _, _ := strings.Cut(string(head), "\n")
+	dir, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if !ok {
+		return false
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return false
+	}
+	if !filepath.IsAbs(dir) {
+		// Not filepath.Join: it cleans "kb/../.git/modules/kb" lexically,
+		// which is wrong when path is reached through a symlink (~/kb ->
+		// super/kb). The kernel resolves ".." after the symlink, as git
+		// does.
+		dir = path + string(filepath.Separator) + dir
+	}
+	return dirExists(dir)
 }
 
 // insideGitWorkTree reports whether git treats path as part of a work

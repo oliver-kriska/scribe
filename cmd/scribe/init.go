@@ -1068,7 +1068,7 @@ func installUserConfig(root string, check, yes, bound bool) error {
 // initMergeDriver sets merge.scribe.driver in the KB's .git/config and,
 // for a team KB, adds the merge=scribe lines to .gitattributes.
 func initMergeDriver(root string, team bool) {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return
 	}
 	fmt.Println("\nMerge driver:")

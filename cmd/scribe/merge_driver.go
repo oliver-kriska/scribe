@@ -741,7 +741,7 @@ func mergeDriverCommandFor(binary string) string {
 // when it is missing or stale. Without .gitattributes lines that name
 // merge=scribe the setting is inert, so it is safe on any KB.
 func ensureMergeDriver(root string) error {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return nil
 	}
 	want := mergeDriverCommand()
@@ -862,7 +862,7 @@ func logGitattributesKeptOnce(root string, kept []string) {
 // KBs and for any KB whose .gitattributes names merge=scribe. Doctor only
 // reports: sync sets the driver before every pull, and init sets it too.
 func mergeDriverCheck(root string, team bool) (check, bool) {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return check{}, false
 	}
 	// readWithinKB: a pushed symlink (to /dev/zero, say) must not hang

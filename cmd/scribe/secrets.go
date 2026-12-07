@@ -529,7 +529,7 @@ func findSecretsInKB(root string, includeGeneric bool) []string {
 		}
 		return nil
 	}
-	if hasGit(root) {
+	if isGitRepoRoot(root) {
 		// No pathspecs: list everything and filter in Go so the
 		// extension/dotenv rule lives in exactly one place
 		// (isGateTextFile), same as stagedTextFiles.

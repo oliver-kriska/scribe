@@ -472,7 +472,7 @@ func repoFileTracked(root, rel string) bool {
 		return tracked
 	}
 	tracked := false
-	if hasGit(root) {
+	if isGitRepoRoot(root) {
 		_, err := runCmdErr(root, "git", "ls-files", "--error-unmatch", "--", rel)
 		tracked = err == nil
 	}

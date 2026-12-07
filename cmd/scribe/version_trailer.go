@@ -225,7 +225,7 @@ func teamVersionCheck(versions []committerVersion, binaryVersion, selfEmail stri
 // checkTeamVersions reads recent commit trailers. It emits no row without
 // git, without recent commits, or when git cannot report trailers.
 func checkTeamVersions(root string) []check {
-	if !hasGit(root) {
+	if !isGitRepoRoot(root) {
 		return nil
 	}
 	// -z ends each record with NUL; --no-show-signature keeps a user's

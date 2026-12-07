@@ -343,7 +343,7 @@ func findHeldStopWordsInKB(root string, cfg *ScribeConfig) []string {
 		}
 		return nil
 	}
-	if hasGit(root) {
+	if isGitRepoRoot(root) {
 		if out, err := runCmdRaw(root, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"); err == nil {
 			for rel := range strings.SplitSeq(string(out), "\x00") {
 				if rel == "" {
