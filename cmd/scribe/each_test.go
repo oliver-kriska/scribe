@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -78,5 +79,21 @@ func TestEachCmd_KongPassthrough(t *testing.T) {
 	// effectiveArgs strips the `--` kong's passthrough preserves.
 	if got := strings.Join(cli.Each.effectiveArgs(), " "); got != "sync --max 2" {
 		t.Errorf("effectiveArgs = %q, want 'sync --max 2'", got)
+	}
+}
+
+// TestEachCommand_InheritsStdio pins issue #179: the child must inherit
+// stdin, or an interactive `scribe each -- sync` sees no terminal and
+// runs git in scheduled mode (no credential prompts).
+func TestEachCommand_InheritsStdio(t *testing.T) {
+	cmd := eachCommand(t.TempDir(), []string{"sync"})
+	if cmd.Stdin != os.Stdin {
+		t.Errorf("each child Stdin = %v, want os.Stdin", cmd.Stdin)
+	}
+	if cmd.Stdout != os.Stdout || cmd.Stderr != os.Stderr {
+		t.Error("each child must inherit stdout and stderr")
+	}
+	if got := strings.Join(cmd.Args[1:], " "); !strings.HasSuffix(got, " sync") || !strings.HasPrefix(got, "-C ") {
+		t.Errorf("each child args = %q, want -C <root> sync", got)
 	}
 }

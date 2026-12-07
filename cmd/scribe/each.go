@@ -44,9 +44,18 @@ type EachCmd struct {
 }
 
 // eachRunner executes one scribe subcommand against a KB root. Indirected
-// so tests can stub it; the default re-execs this binary with -C <root> and
-// inherits stdio so child logs stream to the launchd log.
+// so tests can stub it; the default re-execs this binary with -C <root>.
 var eachRunner = func(root string, args []string) error {
+	return eachCommand(root, args).Run()
+}
+
+// eachCommand builds the child for one KB. It inherits all three stdio
+// streams: stdout/stderr so child logs stream to the launchd log, and
+// stdin so an interactive `scribe each -- sync` keeps a terminal and the
+// child's git runs in interactive mode (credential prompts, Ctrl-C) rather
+// than the scheduled one (issue #179). Under launchd stdin is /dev/null
+// either way. KBs run one at a time, so only one child holds the terminal.
+func eachCommand(root string, args []string) *exec.Cmd {
 	exe, _ := os.Executable()
 	if exe == "" {
 		exe = "scribe"
@@ -54,10 +63,11 @@ var eachRunner = func(root string, args []string) error {
 	full := append([]string{"-C", root}, args...)
 	cmd := exec.CommandContext(context.Background(), exe, full...)
 	cmd.Dir = root
+	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
-	return cmd.Run()
+	return cmd
 }
 
 // effectiveArgs drops the leading `--` that kong's passthrough keeps from
