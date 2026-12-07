@@ -507,6 +507,13 @@ func (s *SyncCmd) runPass2(ctx context.Context, run pass2Run, plan absorbPlan) e
 		return m
 	}
 
+	// Tools mode: the model writes pages itself, so the overwrite guards
+	// run after every entity is done, rate-limited or not (issue #159).
+	if !run.jsonMode {
+		snap := snapshotToolsPass2(run.root)
+		defer carryToolsPass2Overwrites(snap, run.rawFile, ApplyOptions{CarrySections: run.carrySections})
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(run.parallel)
 

@@ -4,6 +4,28 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **Re-absorb in tools mode now keeps what the page owned (#159).** Tools
+  mode, the default `absorb.pass2_mode`, has the model write pages
+  itself, so the overwrite guards never ran there. They now run after
+  pass 2, on every page the model rewrote from the source (its `sources:`
+  names the raw article), against its pre-pass content: HEAD, or the
+  uncommitted version an earlier absorb in the same sync left. A change
+  another writer made during the pass, such as `lint --fix` or your own
+  edit, is left alone. On rewritten pages:
+  - kept: related links, title (the new one becomes an alias), and status
+    and other owned fields;
+  - `absorb.carry_sections` acts as it does on the JSON path.
+
+  Re-absorb on either path also keeps `superseded_by` now, in whatever
+  form it was written, so a superseded page keeps its pointer to its
+  successor. Pages pass 2 created are left
+  alone. A KB that is not a git work tree logs that the guards did not run.
+- **`scribe each` passes stdin to the child (#179).** An interactive
+  `scribe each -- sync` ran git in scheduled mode, so credential prompts
+  could not appear. Scheduled runs are unchanged.
+
 ## [0.7.0] — 2026-12-04
 
 This release is largely the work of @louis-byers: 12 merged pull

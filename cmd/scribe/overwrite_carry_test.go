@@ -168,3 +168,39 @@ func TestNormalizeCarrySections(t *testing.T) {
 		}
 	}
 }
+
+// superseded_by rides along with a carried or kept "superseded" status,
+// and is dropped when the rewrite sets a different status of its own.
+func TestCarryScalars_SupersededByFollowsStatus(t *testing.T) {
+	old := "---\ntitle: A\nstatus: superseded\nsuperseded_by: \"[[B]]\"\n---\n\nbody\n"
+	for _, tc := range []struct {
+		name, newPage string
+		want          bool
+	}{
+		{"status omitted", "---\ntitle: A\n---\n\nnew\n", true},
+		{"status kept", "---\ntitle: A\nstatus: superseded\n---\n\nnew\n", true},
+		{"status changed", "---\ntitle: A\nstatus: active\n---\n\nnew\n", false},
+	} {
+		got := carryScalarsOnOverwrite("t", []byte(old), tc.newPage)
+		if has := strings.Contains(got, "superseded_by"); has != tc.want {
+			t.Errorf("%s: superseded_by present=%v, want %v:\n%s", tc.name, has, tc.want, got)
+		}
+	}
+}
+
+// superseded_by survives in every form scribe or a person writes it: a
+// quoted scalar, the list relations add writes, and unquoted [[X]] (a
+// nested list to YAML).
+func TestCarryScalars_SupersededByListForms(t *testing.T) {
+	for _, form := range []string{`"[[B]]"`, `["[[B]]"]`, `[[B]]`} {
+		old := "---\ntitle: A\nstatus: superseded\nsuperseded_by: " + form + "\n---\n\nbody\n"
+		got := carryScalarsOnOverwrite("t", []byte(old), "---\ntitle: A\n---\n\nnew\n")
+		if !strings.Contains(got, "superseded_by: "+form+"\n") || !strings.Contains(got, "status: superseded") {
+			t.Errorf("form %s not carried:\n%s", form, got)
+		}
+		var m map[string]any
+		if !decodeFrontmatterMap(got, &m) {
+			t.Errorf("form %s: result frontmatter does not parse:\n%s", form, got)
+		}
+	}
+}

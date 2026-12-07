@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +35,12 @@ const (
 )
 
 // carriedScalarKeys are frontmatter keys the regenerated page usually
-// omits but that other writers own: status (a dream supersede must
-// survive re-absorb), contributor (provenance), index_tier and authority
-// (tier write / lint). Each is restored only when the new page lacks it.
-var carriedScalarKeys = []string{"status", "contributor", "index_tier", "authority"}
+// omits but that other writers own: status and superseded_by (a dream
+// supersede must survive re-absorb whole, not as a "superseded" page
+// with no pointer to its successor), contributor (provenance), index_tier
+// and authority (tier write / lint). Each is restored only when the new
+// page lacks it.
+var carriedScalarKeys = []string{"status", "superseded_by", "contributor", "index_tier", "authority"}
 
 // Section-carry modes (absorb.carry_sections in scribe.yaml).
 const (
@@ -65,33 +68,42 @@ func normalizeCarrySections(v string) string {
 	}
 }
 
-// carryOnOverwrite applies every overwrite guard. abs is the page being
-// replaced; content is the model's new page. A fresh create (no file at
-// abs) passes through untouched. Title, related and scalar carry always
-// run; section carry follows opts.CarrySections. In a dry run every log
-// line says "would".
+// carryOnOverwrite applies every overwrite guard to envelope action i.
+// abs is the page being replaced; content is the model's new page. A
+// fresh create (no file at abs) passes through untouched. In a dry run
+// every log line says "would".
 func carryOnOverwrite(i int, abs, content string, opts ApplyOptions) string {
 	existing, err := os.ReadFile(abs)
 	if err != nil {
 		return content
 	}
+	who := fmt.Sprintf("action[%d] create %s", i, filepath.Base(abs))
+	if opts.DryRun {
+		who += " (dry run, would)"
+	}
+	return carryOverwriteFrom(who, existing, content, opts)
+}
+
+// carryOverwriteFrom applies every overwrite guard given the replaced
+// page's bytes. It is shared by the envelope path (carryOnOverwrite,
+// before the write) and the tools-mode pass-2 post-pass
+// (carryToolsModeOverwrites, after the model wrote the file itself). who
+// prefixes every log line. Title, related and scalar carry always run;
+// section carry follows opts.CarrySections.
+func carryOverwriteFrom(who string, existing []byte, content string, opts ApplyOptions) string {
 	old, err := parseFrontmatter(existing)
 	if err != nil || old == nil {
 		return content
 	}
-	name := filepath.Base(abs)
-	if opts.DryRun {
-		name += " (dry run, would)"
-	}
-	content = carryRelatedOnOverwrite(i, abs, name, content)
-	content = carryTitleOnOverwrite(i, name, old, content)
-	content = carryScalarsOnOverwrite(i, name, existing, content)
+	content = carryRelatedOnOverwrite(who, existing, content)
+	content = carryTitleOnOverwrite(who, old, content)
+	content = carryScalarsOnOverwrite(who, existing, content)
 	// Rolling pages (learnings, decisions-log) shed old entries on purpose:
 	// rolling compaction moves them to an archive file. Re-adding them would
 	// undo the compaction and duplicate the archive.
 	mode := normalizeCarrySections(opts.CarrySections)
 	if !old.Rolling && mode != carrySectionsOff {
-		carried := carrySectionsOnOverwrite(i, name, string(existing), content, mode == carrySectionsReport)
+		carried := carrySectionsOnOverwrite(who, string(existing), content, mode == carrySectionsReport)
 		if mode == carrySectionsOn {
 			content = carried
 		}
@@ -104,7 +116,7 @@ func carryOnOverwrite(i int, abs, content string, opts ApplyOptions) string {
 // (link --fix-broken then strips them from the linking pages). The new
 // title is kept as an alias, so links written against it resolve too, and
 // a body H1 that repeated the new title is renamed with it.
-func carryTitleOnOverwrite(i int, name string, old *Frontmatter, content string) string {
+func carryTitleOnOverwrite(who string, old *Frontmatter, content string) string {
 	oldTitle := strings.TrimSpace(old.Title)
 	fm, err := parseFrontmatter([]byte(content))
 	if oldTitle == "" || err != nil || fm == nil {
@@ -132,27 +144,50 @@ func carryTitleOnOverwrite(i int, name string, old *Frontmatter, content string)
 			content = content[:span.BodyStart] + body[:at] + "# " + oldTitle + "\n" + body[at+len(h1):]
 		}
 	}
-	logMsg("envelope", "action[%d] create %s: kept title %q (new title %q kept as an alias)", i, name, oldTitle, newTitle)
+	logMsg("envelope", "%s: kept title %q (new title %q kept as an alias)", who, oldTitle, newTitle)
 	return content
 }
 
 // carryScalarsOnOverwrite restores carriedScalarKeys the new page omits.
-func carryScalarsOnOverwrite(i int, name string, existing []byte, content string) string {
+func carryScalarsOnOverwrite(who string, existing []byte, content string) string {
 	var oldMap, newMap map[string]any
 	if !decodeFrontmatterMap(string(existing), &oldMap) || !decodeFrontmatterMap(content, &newMap) {
 		return content
 	}
+	// superseded_by only makes sense on a page that is still superseded:
+	// a rewrite that sets its own status (say, active) drops the pointer.
+	finalStatus, _ := newMap["status"].(string)
+	if _, has := newMap["status"]; !has {
+		finalStatus, _ = oldMap["status"].(string)
+	}
 	var kept []string
 	for _, key := range carriedScalarKeys {
+		if _, has := newMap[key]; has {
+			continue
+		}
+		if key == "superseded_by" {
+			// Written as a scalar by hand, as a list by relations add /
+			// check --fix (["[[X]]"]), or unquoted [[X]], which YAML reads
+			// as a nested list. Copy the old lines verbatim so every form
+			// survives.
+			if !hasRelationTarget(oldMap[key]) || !strings.EqualFold(strings.TrimSpace(finalStatus), "superseded") {
+				continue
+			}
+			if next, ok := copyFrontmatterKey(content, string(existing), key); ok {
+				content = next
+				kept = append(kept, key)
+			}
+			continue
+		}
 		v, ok := oldMap[key].(string)
-		if _, has := newMap[key]; has || !ok || strings.TrimSpace(v) == "" {
+		if !ok || strings.TrimSpace(v) == "" {
 			continue
 		}
 		content = setFrontmatterScalar(content, key, yamlScalar(v))
 		kept = append(kept, key)
 	}
 	if len(kept) > 0 {
-		logMsg("envelope", "action[%d] create %s: kept frontmatter %v the overwrite omitted", i, name, kept)
+		logMsg("envelope", "%s: kept frontmatter %v the overwrite omitted", who, kept)
 	}
 	return content
 }
@@ -168,7 +203,7 @@ func carryScalarsOnOverwrite(i int, name string, existing []byte, content string
 // carrySectionMaxBytes budget, so old carries can't starve new losses.
 // Every carry and every skip-for-cap is logged; reportOnly logs "would
 // carry" and the caller discards the result.
-func carrySectionsOnOverwrite(i int, name, existing, content string, reportOnly bool) string {
+func carrySectionsOnOverwrite(who, existing, content string, reportOnly bool) string {
 	oldSpan, err := frontmatterSpan(existing)
 	if err != nil {
 		return content
@@ -214,12 +249,12 @@ func carrySectionsOnOverwrite(i int, name, existing, content string, reportOnly 
 		verb = "would carry (absorb.carry_sections: report)"
 	}
 	if len(capped) > 0 {
-		logMsg("envelope", "action[%d] create %s: %d dropped section(s) over the %d-byte carry cap were not %s: %v", i, name, len(capped), carrySectionMaxBytes, verb, capped)
+		logMsg("envelope", "%s: %d dropped section(s) over the %d-byte carry cap were not %s: %v", who, len(capped), carrySectionMaxBytes, verb, capped)
 	}
 	if len(carried) == 0 {
 		return content
 	}
-	logMsg("envelope", "action[%d] create %s: %s %d section(s) the overwrite dropped: %v", i, name, verb, len(carried), carried)
+	logMsg("envelope", "%s: %s %d section(s) the overwrite dropped: %v", who, verb, len(carried), carried)
 	return insertBeforeTrailer(content, add.String())
 }
 
@@ -378,4 +413,33 @@ func setFrontmatterList(content, key string, values []string) string {
 	out = append(out, line)
 	out = append(out, lines[end:]...)
 	return content[:span.YAMLStart] + strings.Join(out, "\n") + content[span.YAMLEnd:]
+}
+
+// copyFrontmatterKey copies key's lines (its line plus any block-list
+// continuation) from existing's frontmatter to the end of content's.
+// ok=false when either frontmatter is unreadable or existing lacks key.
+func copyFrontmatterKey(content, existing, key string) (string, bool) {
+	oldSpan, err := frontmatterSpan(existing)
+	if err != nil {
+		return content, false
+	}
+	oldLines := strings.Split(existing[oldSpan.YAMLStart:oldSpan.YAMLEnd], "\n")
+	ks, ke := frontmatterKeyRegion(oldLines, key)
+	if ks < 0 {
+		return content, false
+	}
+	span, err := frontmatterSpan(content)
+	if err != nil {
+		return content, false
+	}
+	lines := strings.Split(content[span.YAMLStart:span.YAMLEnd], "\n")
+	at := len(lines)
+	if at > 0 && lines[at-1] == "" {
+		at--
+	}
+	out := make([]string, 0, len(lines)+ke-ks)
+	out = append(out, lines[:at]...)
+	out = append(out, oldLines[ks:ke]...)
+	out = append(out, lines[at:]...)
+	return content[:span.YAMLStart] + strings.Join(out, "\n") + content[span.YAMLEnd:], true
 }
