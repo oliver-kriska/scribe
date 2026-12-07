@@ -29,6 +29,18 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   A KB on a detached HEAD (a submodule after `git submodule update`)
   now skips the pull instead of failing it on every sync, and its dream
   lease stays local instead of failing to push.
+- **`scribe doctor` is fast again on large KBs (#178).** On a 17k-article
+  KB it took 32–51 s; it now takes about 0.7 s.
+  - Most of that time went to the team-mode secrets scan. Each secret rule
+    now lists the literal strings every match must contain, and its regex
+    runs only on lines that contain one. Results are identical, as checked
+    by equivalence tests and a fuzz target.
+  - Files are read once, in parallel, and sections run concurrently while
+    output keeps its usual order. qmd calls still run one at a time.
+  - The secrets and conflict-marker rows now say when a file could not be
+    read, and they skip symlinks instead of following them out of the KB.
+
+  The commit gate and stop-word scan share the faster scanner.
 - **`scribe each` passes stdin to the child (#179).** An interactive
   `scribe each -- sync` ran git in scheduled mode, so credential prompts
   could not appear. Scheduled runs are unchanged.
