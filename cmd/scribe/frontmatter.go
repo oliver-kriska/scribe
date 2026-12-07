@@ -444,9 +444,11 @@ func walkMarkdownPaths(root string, skipUnderscored bool, fn func(path string) e
 // the sub-second budget (#178).
 //
 // unreadable[i] is true when paths[i] should have been read but could
-// not be (permissions, EMFILE, a file removed mid-scan), so a caller
-// can say its scan was incomplete instead of reporting clean. A file
-// skipped on purpose is not unreadable.
+// not be (permissions, EMFILE), so a caller can say its scan was
+// incomplete instead of reporting clean. A file skipped on purpose is
+// not unreadable, and neither is a missing one: git ls-files --cached
+// still lists a tracked file deleted in the working tree until the
+// deletion is committed, and a missing file has no content to scan.
 func readFilesParallel(paths []string, fn func(i int, content []byte)) (unreadable []bool) {
 	unreadable = make([]bool, len(paths))
 	workers := min(runtime.GOMAXPROCS(0), len(paths))
@@ -461,7 +463,7 @@ func readFilesParallel(paths []string, fn func(i int, content []byte)) (unreadab
 				}
 				content, err := readRegularFile(paths[i])
 				if err != nil {
-					unreadable[i] = !errors.Is(err, errNotRegularFile)
+					unreadable[i] = !errors.Is(err, errNotRegularFile) && !errors.Is(err, fs.ErrNotExist)
 					continue
 				}
 				fn(i, content)

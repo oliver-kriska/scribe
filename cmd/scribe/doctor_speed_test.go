@@ -598,8 +598,8 @@ func TestReadFilesParallel(t *testing.T) {
 		t.Errorf("symlink was followed, produced content %q", got[201])
 	}
 	for i, u := range unreadable {
-		if want := i == 200; u != want { // only the missing file failed
-			t.Errorf("unreadable[%d] = %v, want %v (a skipped symlink is not unreadable)", i, u, want)
+		if u { // a missing file and a skipped symlink are both not unreadable
+			t.Errorf("unreadable[%d] = true, want false", i)
 		}
 	}
 	readFilesParallel(nil, func(int, []byte) { t.Error("fn called for no paths") })
@@ -624,5 +624,20 @@ func TestConcatChecksKeepsArgumentOrder(t *testing.T) {
 	}
 	if want := []string{"a", "b", "c", "d", "e"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("got %v, want %v", names, want)
+	}
+}
+
+// A tracked file deleted in the working tree (still in git ls-files
+// --cached until the deletion is committed) is not "unreadable": a
+// healthy KB mid-edit must not warn.
+func TestReadFilesParallel_MissingIsNotUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "a.md")
+	if err := os.WriteFile(present, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := readFilesParallel([]string{present, filepath.Join(dir, "gone.md")}, func(int, []byte) {})
+	if got[0] || got[1] {
+		t.Errorf("unreadable = %v, want [false false]", got)
 	}
 }
