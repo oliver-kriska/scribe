@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -215,26 +216,25 @@ func computeAdoptionWindow(db *sql.DB, root string, days int) (adoptionWindowRes
 		return result, err
 	}
 
-	// Every value is a bound parameter; only the "?" list is built. See
-	// the file-level comment for why 'assistant' (adoptionMessageType) is
-	// the only type that can carry a tool_use block. Well under SQLite's
-	// 32766-variable limit: ids are one window's scoped sessions.
-	args := make([]any, 0, len(ids)+2)
-	for _, id := range ids {
-		args = append(args, id)
+	// The query text is a constant and every value is bound: the id list
+	// travels as one JSON array that json_each expands, so no SQL is built
+	// at runtime and SQLite's variable limit never applies. See the
+	// file-level comment for why 'assistant' (adoptionMessageType) is the
+	// only type that can carry a tool_use block.
+	idList, err := json.Marshal(ids)
+	if err != nil {
+		return result, fmt.Errorf("encode session ids: %w", err)
 	}
-	args = append(args, adoptionMessageType, adoptionSequenceCap)
-	//nolint:gosec // G202: only the "?" list is concatenated; every value is bound
-	query := `
+	const query = `
 		SELECT m.session_id, COALESCE(m.content, ''), COALESCE(m.text_content, '')
 		FROM messages m
-		WHERE m.session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
+		WHERE m.session_id IN (SELECT value FROM json_each(?))
 		  AND m.type = ?
 		  AND COALESCE(m.sequence, 0) <= ?
 		ORDER BY m.session_id ASC, m.sequence ASC, m.id ASC`
 
 	//nolint:noctx // CLI top-level, no context in scope
-	rows, err := db.Query(query, args...)
+	rows, err := db.Query(query, string(idList), adoptionMessageType, adoptionSequenceCap)
 	if err != nil {
 		return result, fmt.Errorf("query tool rows: %w", err)
 	}

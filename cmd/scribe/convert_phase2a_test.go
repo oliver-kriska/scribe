@@ -269,8 +269,8 @@ func TestUVAssetMap_CoversThisPlatform(t *testing.T) {
 	// (linux/ppc64, etc.), this test fails loudly so the platform map
 	// gets updated alongside the rest of the change.
 	target := runtime.GOOS + "/" + runtime.GOARCH
-	if _, ok := uvAssetName[target]; !ok {
-		t.Skipf("no pinned uv asset for %s — extend uvAssetName/uvSHA256 to add support", target)
+	if _, ok := uvDownloadURL[target]; !ok {
+		t.Skipf("no pinned uv asset for %s — extend uvDownloadURL/uvSHA256 to add support", target)
 	}
 	if _, ok := uvSHA256[target]; !ok {
 		t.Errorf("uvSHA256 missing entry for %s", target)

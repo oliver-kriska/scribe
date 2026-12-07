@@ -314,7 +314,7 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 	if isRateLimited(stderrStr) {
 		entry.OK = false
 		entry.ErrKind = "rate_limit"
-		return tailLines(combined, 5), ErrRateLimit
+		return redactClaudeOutput(tailLines(combined, 5)), ErrRateLimit
 	}
 
 	if err != nil {
@@ -340,7 +340,8 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 			StderrTail:  tailLines(stderrStr, 50),
 			StdoutTail:  tailLines(stdoutStr, 50),
 		})
-		return tailLines(combined, 15), claudeFailure(err, env, envOK, tailLines(combined, 15))
+		tail := tailLines(combined, 15)
+		return redactClaudeOutput(tail), claudeFailure(err, env, envOK, tail)
 	}
 
 	// Try to parse the JSON envelope. claude -p --output-format json
@@ -354,7 +355,7 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 			entry.OK = false
 			if isRateLimitSubtype(env.Subtype) {
 				entry.ErrKind = "rate_limit"
-				return env.Result, ErrRateLimit
+				return redactClaudeOutput(env.Result), ErrRateLimit
 			}
 			entry.ErrKind = "other"
 			appendErrorRecord(root, ErrorRecord{
@@ -368,7 +369,7 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 				StderrTail:  tailLines(stderrStr, 50),
 				StdoutTail:  tailLines(stdoutStr, 50),
 			})
-			return env.Result, claudeEnvelopeError(env)
+			return redactClaudeOutput(env.Result), claudeEnvelopeError(env)
 		}
 
 		entry.OK = true

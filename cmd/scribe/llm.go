@@ -206,7 +206,7 @@ func (a *anthropicProvider) Generate(ctx context.Context, prompt string) (string
 	if isRateLimited(stderrStr) {
 		entry.OK = false
 		entry.ErrKind = "rate_limit"
-		return tailLines(combined, 5), ErrRateLimit
+		return redactClaudeOutput(tailLines(combined, 5)), ErrRateLimit
 	}
 	if err != nil {
 		entry.OK = false
@@ -236,7 +236,7 @@ func (a *anthropicProvider) Generate(ctx context.Context, prompt string) (string
 			StdoutTail:  tailLines(stdoutStr, 50),
 		})
 		tail := tailLines(combined, 15)
-		return tail, claudeFailure(err, env, envOK, tail)
+		return redactClaudeOutput(tail), claudeFailure(err, env, envOK, tail)
 	}
 
 	if envOK {
@@ -244,7 +244,7 @@ func (a *anthropicProvider) Generate(ctx context.Context, prompt string) (string
 			entry.OK = false
 			if isRateLimitSubtype(env.Subtype) {
 				entry.ErrKind = "rate_limit"
-				return env.Result, ErrRateLimit
+				return redactClaudeOutput(env.Result), ErrRateLimit
 			}
 			entry.ErrKind = "other"
 			// The CLI exited 0 and reported the failure inside the
@@ -267,7 +267,7 @@ func (a *anthropicProvider) Generate(ctx context.Context, prompt string) (string
 			// env.Result carries the API's own message ("API Error: 400
 			// model: String should have at least 1 character"); the
 			// subtype alone ("error_during_execution") names no cause.
-			return env.Result, claudeEnvelopeError(env)
+			return redactClaudeOutput(env.Result), claudeEnvelopeError(env)
 		}
 		entry.OK = true
 		return strings.TrimSpace(env.Result), nil

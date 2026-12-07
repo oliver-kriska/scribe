@@ -186,17 +186,16 @@ func readErrorRecords(t *testing.T, root string) string {
 }
 
 // A failed claude -p, exit 1 or exit 0 with is_error, must not carry the
-// configured token or any other credential in its error or error record.
+// configured token or any other credential in its error, its error record
+// or the output string returned next to the error.
 func TestClaudeCalls_FailureRedactsSecrets(t *testing.T) {
 	for _, exitCode := range []string{"1", "0"} {
-		run := map[string]func(root string) error{
-			"realRunClaude": func(root string) error {
-				_, err := realRunClaude(context.Background(), root, "prompt", "haiku", nil, 30*time.Second)
-				return err
+		run := map[string]func(root string) (string, error){
+			"realRunClaude": func(root string) (string, error) {
+				return realRunClaude(context.Background(), root, "prompt", "haiku", nil, 30*time.Second)
 			},
-			"Generate": func(root string) error {
-				_, err := (&anthropicProvider{model: "haiku", root: root}).Generate(context.Background(), "prompt")
-				return err
+			"Generate": func(root string) (string, error) {
+				return (&anthropicProvider{model: "haiku", root: root}).Generate(context.Background(), "prompt")
 			},
 		}
 		for name, call := range run {
@@ -207,11 +206,12 @@ func TestClaudeCalls_FailureRedactsSecrets(t *testing.T) {
 				t.Setenv("SCRIBE_CLAUDE_TOKEN", "")
 				installFailingClaude(t, exitCode)
 
-				err := call(root)
+				out, err := call(root)
 				if err == nil {
 					t.Fatal("want an error from the failing claude shim")
 				}
 				assertNoClaudeSecrets(t, "error", err.Error())
+				assertNoClaudeSecrets(t, "output", out)
 				if !strings.Contains(err.Error(), "Failed to authenticate") {
 					t.Errorf("error does not name the reason: %q", err.Error())
 				}

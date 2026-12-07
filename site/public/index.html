@@ -4159,14 +4159,14 @@ scribe doctor <span class="flag">--section</span> telemetry
   function appendMarkup(parent, markup) {
     let last = 0;
     for (const m of markup.matchAll(RUN_RE)) {
-      if (m.index > last) parent.append(markup.slice(last, m.index));
+      if (m.index > last) parent.appendChild(document.createTextNode(markup.slice(last, m.index)));
       const run = document.createElement('span');
       run.className = m[1];
       run.textContent = m[2];
-      parent.append(run);
+      parent.appendChild(run);
       last = m.index + m[0].length;
     }
-    if (last < markup.length) parent.append(markup.slice(last));
+    if (last < markup.length) parent.appendChild(document.createTextNode(markup.slice(last)));
   }
 
   function el(html) {
@@ -4190,7 +4190,8 @@ scribe doctor <span class="flag">--section</span> telemetry
     buf.className = 'cmd-buf';
     const caret = document.createElement('span');
     caret.className = 'caret';
-    promptLine.append(buf, caret);
+    promptLine.appendChild(buf);
+    promptLine.appendChild(caret);
     term.appendChild(promptLine);
 
     for (let i = 0; i < cmd.length; i++) {

@@ -58,11 +58,16 @@ var uvSHA256 = map[string]string{
 	"linux/arm64":  "eee8dd658d20e5ac85fec9c2326b6cbc9d83a1eef09ef07433e58698ac849591",
 }
 
-var uvAssetName = map[string]string{
-	"darwin/arm64": "uv-aarch64-apple-darwin.tar.gz",
-	"darwin/amd64": "uv-x86_64-apple-darwin.tar.gz",
-	"linux/amd64":  "uv-x86_64-unknown-linux-gnu.tar.gz",
-	"linux/arm64":  "uv-aarch64-unknown-linux-gnu.tar.gz",
+// uvReleaseBase is the pinned release's download directory.
+const uvReleaseBase = "https://github.com/astral-sh/uv/releases/download/" + uvVersion + "/"
+
+// uvDownloadURL is the full, compile-time-constant URL per OS/arch. Nothing
+// read at runtime goes into it.
+var uvDownloadURL = map[string]string{
+	"darwin/arm64": uvReleaseBase + "uv-aarch64-apple-darwin.tar.gz",
+	"darwin/amd64": uvReleaseBase + "uv-x86_64-apple-darwin.tar.gz",
+	"linux/amd64":  uvReleaseBase + "uv-x86_64-unknown-linux-gnu.tar.gz",
+	"linux/arm64":  uvReleaseBase + "uv-aarch64-unknown-linux-gnu.tar.gz",
 }
 
 func (c *InstallToolsCmd) Run() error {
@@ -128,7 +133,7 @@ func ensureUV(force bool) (string, error) {
 // silently block first launch.
 func downloadUV() (string, error) {
 	target := runtime.GOOS + "/" + runtime.GOARCH
-	asset, ok := uvAssetName[target]
+	url, ok := uvDownloadURL[target]
 	if !ok {
 		return "", fmt.Errorf("uv: no pinned binary for %s — install uv manually then re-run", target)
 	}
@@ -146,7 +151,6 @@ func downloadUV() (string, error) {
 		return "", fmt.Errorf("mkdir %s: %w", binDir, err)
 	}
 
-	url := fmt.Sprintf("https://github.com/astral-sh/uv/releases/download/%s/%s", uvVersion, asset)
 	fmt.Printf("scribe: fetching uv %s for %s ...\n", uvVersion, target)
 
 	tarball, err := httpGetVerified(url, expectedSHA)

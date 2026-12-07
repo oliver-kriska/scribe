@@ -45,6 +45,17 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   `scribe each -- sync` ran git in scheduled mode, so credential prompts
   could not appear. Scheduled runs are unchanged.
 
+### Security
+
+- A failed `claude -p` call (`realRunClaude`, `anthropicProvider.Generate`)
+  now masks credentials in the output it returns next to the error, as it
+  already did in the error itself. Current callers discard that output; this
+  closes the gap before one logs it.
+- Three spots rewritten so SAST scanners have nothing to match:
+  - the adoption query is a constant and passes the session ids as one JSON array (`json_each`), so no SQL is built at runtime;
+  - the uv download URLs are compile-time constants;
+  - the site's demo terminal adds text with `createTextNode`, not `append`.
+
 ## [0.7.0] — 2026-12-04
 
 This release is largely the work of @louis-byers: 12 merged pull
