@@ -49,6 +49,16 @@ func TestNormalizeConfidence(t *testing.T) {
 		{`"High"`, "high", true},
 		{`high"`, "high", true},
 		{"moderate", "medium", true},
+		{"medium-high", "medium", true}, // a range rounds down
+		{"Medium-High", "medium", true},
+		{"high-medium", "medium", true},
+		{"low to medium", "low", true},
+		{"medium/high", "medium", true},
+		{"low_moderate", "low", true},
+		{"medium high", "medium", true},
+		{"high-high", "high", true},
+		{"medium-certain", "", false},
+		{"low-medium-high", "", false},
 		{"7", "", false},    // a 1–10 score? a percent? ambiguous
 		{"-0.1", "", false}, // out of range
 		{"NaN", "", false},

@@ -25,7 +25,8 @@ import (
 //   - add missing created: <today> (only when file mtime unavailable)
 //   - reformat 2026/04/20 or 2026.04.20 → 2026-04-20 in created/updated,
 //     and drop a lone stray quote (2026-04-20" → 2026-04-20)
-//   - map confidence: 0.85 / 85% / moderate / High onto high|medium|low
+//   - map confidence: 0.85 / 85% / moderate / High onto high|medium|low,
+//     and a range (medium-high, low to medium) onto its lower level
 //     (>= 0.8 high, >= 0.5 medium, else low)
 //   - clamp a future created/updated to today (a past one may be real)
 //   - strip trailing whitespace on every line
@@ -858,9 +859,40 @@ func balancedQuotes(s string) bool {
 // confidenceSynonyms are the non-enum words models write for medium.
 var confidenceSynonyms = map[string]string{"moderate": "medium", "med": "medium", "mid": "medium"}
 
+// confidenceLevel resolves one word to a valid level, through the synonyms.
+func confidenceLevel(w string) (string, bool) {
+	if validConfidence[w] {
+		return w, true
+	}
+	m, ok := confidenceSynonyms[w]
+	return m, ok
+}
+
+// confidenceRange maps a two-level range a model wrote ("medium-high",
+// "low to medium", "medium/high") to its lower level: the page claims at
+// least that much, so rounding down never overstates it.
+func confidenceRange(v string) (string, bool) {
+	parts := strings.FieldsFunc(strings.ReplaceAll(v, " to ", "-"), func(r rune) bool {
+		return r == '-' || r == '_' || r == '/' || r == ' '
+	})
+	if len(parts) != 2 {
+		return "", false
+	}
+	a, okA := confidenceLevel(parts[0])
+	b, okB := confidenceLevel(parts[1])
+	if !okA || !okB {
+		return "", false
+	}
+	if confidenceRank(b) < confidenceRank(a) {
+		return b, true
+	}
+	return a, true
+}
+
 // normalizeConfidence maps a confidence value onto high/medium/low when the
-// meaning is unambiguous: a case variant, a synonym of medium, or a score in
-// [0, 1] (or a percentage), where >= 0.8 is high, >= 0.5 medium, else low.
+// meaning is unambiguous: a case variant, a synonym of medium, a two-level
+// range (its lower level), or a score in [0, 1] (or a percentage), where
+// >= 0.8 is high, >= 0.5 medium, else low.
 // Returns ("", false) when there is no such mapping or val is already valid.
 func normalizeConfidence(val string) (string, bool) {
 	raw := strings.TrimSpace(val)
@@ -873,6 +905,9 @@ func normalizeConfidence(val string) (string, bool) {
 		return v, true
 	}
 	if mapped, ok := confidenceSynonyms[v]; ok {
+		return mapped, true
+	}
+	if mapped, ok := confidenceRange(v); ok {
 		return mapped, true
 	}
 	scale := 1.0
