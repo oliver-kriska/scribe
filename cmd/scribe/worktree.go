@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +47,38 @@ func worktreeMainRoot(path string) string {
 		return ""
 	}
 	return main
+}
+
+// claudeWorktreeDir is where Claude Code creates worktrees inside a repo.
+const claudeWorktreeDir = "/.claude/worktrees/"
+
+// sessionScopePath returns the path a session's scope is judged by. A
+// path that exists is its own scope. A deleted worktree (Claude Code
+// removes one once its PR merges) has no git remote left to identify it,
+// so it is judged as its main checkout: the manifest entry that recorded
+// it, or else <repo> for <repo>/.claude/worktrees/<name>[/...] when
+// <repo>/.git still exists. The .git check stops git from searching
+// upward and taking the remote of an unrelated repo above <repo>. Any
+// other missing path is returned as is, so sources.allowed_remotes
+// rejects it. Issue #180.
+func sessionScopePath(manifest *Manifest, path string) string {
+	if path == "" {
+		return path
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return path
+	}
+	if entry := manifest.entryForPath(path); entry != nil && entry.Path != "" {
+		return entry.Path
+	}
+	repo, _, found := strings.Cut(path, claudeWorktreeDir)
+	if !found || repo == "" {
+		return path
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".git")); err != nil {
+		return path
+	}
+	return repo
 }
 
 // nestedCheckout reports whether dir is a git checkout nested inside

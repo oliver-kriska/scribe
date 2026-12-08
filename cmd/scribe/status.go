@@ -677,7 +677,7 @@ func countScopedPendingSessions(root string, cfg *ScribeConfig, processed map[st
 		// entryForPath (not a keyed lookup) so a session run inside an
 		// approved project's worktree still resolves to that project, and
 		// a basename collision can't borrow another project's approval.
-		entry := manifest.entryForPath(ppath)
+		entry := manifest.entryForPath(sessionScopePath(manifest, ppath))
 		if entry == nil || !entry.IsApproved() {
 			continue
 		}
