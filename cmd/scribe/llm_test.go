@@ -40,7 +40,7 @@ func TestOllamaProviderGenerate(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &gotRequest)
 		resp := ollamaResponse{Response: "  generated paragraph  \n", Done: true}
-		_ = json.NewEncoder(w).Encode(resp)
+		writeJSONT(t, w, resp)
 	}))
 	defer srv.Close()
 
@@ -94,7 +94,7 @@ func TestOllamaEnsureReadyPullsMissingModel(t *testing.T) {
 		case "/api/tags":
 			tagsHits++
 			// First hit: empty list. Second hit (shouldn't happen given cache) would also be empty.
-			_ = json.NewEncoder(w).Encode(map[string]any{"models": []map[string]string{}})
+			writeJSONT(t, w, map[string]any{"models": []map[string]string{}})
 		case "/api/pull":
 			pullHits++
 			// Stream two status lines.
@@ -103,7 +103,7 @@ func TestOllamaEnsureReadyPullsMissingModel(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":"success"}` + "\n"))
 		case "/api/generate":
 			genHits++
-			_ = json.NewEncoder(w).Encode(ollamaResponse{Response: "ok", Done: true})
+			writeJSONT(t, w, ollamaResponse{Response: "ok", Done: true})
 		default:
 			http.Error(w, "unknown path", http.StatusNotFound)
 		}
@@ -142,7 +142,7 @@ func TestOllamaSkipsPullWhenModelPresent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tags":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSONT(t, w, map[string]any{
 				"models": []map[string]string{
 					{"name": "llama3.2:3b", "model": "llama3.2:3b"},
 				},
@@ -151,7 +151,7 @@ func TestOllamaSkipsPullWhenModelPresent(t *testing.T) {
 			pullHits++
 			_, _ = w.Write([]byte(`{"status":"success"}`))
 		case "/api/generate":
-			_ = json.NewEncoder(w).Encode(ollamaResponse{Response: "ok", Done: true})
+			writeJSONT(t, w, ollamaResponse{Response: "ok", Done: true})
 		}
 	}))
 	defer srv.Close()
@@ -216,5 +216,14 @@ func TestSanitizeContextParagraph(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("sanitize(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// writeJSONT encodes v as an HTTP test-server response body and reports an
+// encode failure on t (Errorf, so it is safe inside a handler goroutine).
+func writeJSONT(t *testing.T, w io.Writer, v any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Errorf("encode test response: %v", err)
 	}
 }

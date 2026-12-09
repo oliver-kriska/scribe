@@ -50,7 +50,7 @@ func TestOpenAICompatGenerate(t *testing.T) {
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{
 				{"message": map[string]string{"content": "  hello world  "}, "finish_reason": "stop"},
 			},
@@ -115,7 +115,7 @@ func TestOpenAICompatGenerateJSONSetsResponseFormat(t *testing.T) {
 	var gotReq oaiChatRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": `{"ok":true}`}}},
 			"usage":   map[string]int{"prompt_tokens": 10, "completion_tokens": 5},
 		})
@@ -145,12 +145,12 @@ func TestOpenAICompatResponseFormatRetry(t *testing.T) {
 		sawResponseFormat = append(sawResponseFormat, req.ResponseFormat != nil)
 		if req.ResponseFormat != nil {
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSONT(t, w, map[string]any{
 				"error": map[string]string{"message": "response_format is not supported by this model"},
 			})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": "plain ok"}}},
 			"usage":   map[string]int{"prompt_tokens": 8, "completion_tokens": 3},
 		})
@@ -181,7 +181,7 @@ func TestOpenAICompatGenerateJSONSchemaAccepted(t *testing.T) {
 	var gotReq oaiChatRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&gotReq)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": `{"actions":[{"op":"create","path":"wiki/x.md"}]}`}}},
 			"usage":   map[string]int{"prompt_tokens": 10, "completion_tokens": 5},
 		})
@@ -216,12 +216,12 @@ func TestOpenAICompatGenerateJSONSchemaDegrades(t *testing.T) {
 		seen = append(seen, responseFmtLabel(req.ResponseFormat))
 		if req.ResponseFormat != nil {
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSONT(t, w, map[string]any{
 				"error": map[string]string{"message": "response_format json_schema is not supported by this model"},
 			})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": "plain ok"}}},
 			"usage":   map[string]int{"prompt_tokens": 8, "completion_tokens": 3},
 		})
@@ -289,7 +289,7 @@ func TestOpenAICompatClaudeAliasModelRejected(t *testing.T) {
 
 func TestOpenAICompatBakesCostFromPricing(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": "x"}}},
 			"usage":   map[string]int{"prompt_tokens": 1_000_000, "completion_tokens": 500_000},
 		})
@@ -454,7 +454,7 @@ func TestOpenAICompatModelUnavailable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(tc.body)
+				writeJSONT(t, w, tc.body)
 			}))
 			defer srv.Close()
 			p := &openaiCompatProvider{providerName: "together", baseURL: srv.URL + "/v1", apiKey: "k", model: "m"}
@@ -488,7 +488,7 @@ func TestOpenAICompatDropsRejectedTemperature(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' must be 1.","type":"invalid_request_error","code":"unsupported_value","param":"temperature"}}`))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSONT(t, w, map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": "{\"ok\":true}"}}},
 			"usage":   map[string]int{"prompt_tokens": 8, "completion_tokens": 3},
 		})
