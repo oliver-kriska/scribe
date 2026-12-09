@@ -653,12 +653,15 @@ model is *serverless* before pinning it (a one-off `curl` to
 call returned `400 endpoint_not_configured`; `scribe doctor` and the run
 records (`status: degraded`/`error`) show it, and the fix is a new slug.
 
-**Current pick (2026-12): `thinkingmachines/Inkling-2-Small`** ($0.30 / $1.00).
+**Best quality (2026-12): `thinkingmachines/Inkling-2-Small`** ($0.30 / $1.00).
 It won the 2026-12-09 benchmark below: best blind quality on Together for both
-absorb and session mining, 24/24 valid replies and no truncated pages. It costs
-about 3× as much per call as the previous pick, `MiniMaxAI/MiniMax-M3.1-Flash`
-($0.15 / $0.60), which is still the budget choice. On the reference KB that is
-roughly $22/month on MiniMax versus an estimated ~$70/month on Inkling-2-Small.
+absorb and session mining, 24/24 valid replies and no truncated pages.
+**Budget pick: `MiniMaxAI/MiniMax-M3.1-Flash`** ($0.15 / $0.60), at about a
+third of the cost per call. Absorb pass 2 dominates hosted spend: about two
+thirds of it on the reference KB, which runs ~$22/month on MiniMax. A split is
+cheap: set `llm.model` to Inkling-2-Small and pin the absorb passes
+(`absorb.pass1_model`, `facts_model`, `pass2_model`) to MiniMax. That adds
+about $5/month there. Moving absorb as well brings it to about $70/month.
 
 **Hosted-model benchmark (2026-12-09, Together + SubQ).** The harness drives scribe's
 real code paths:
