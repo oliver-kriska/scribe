@@ -385,3 +385,65 @@ func TestSessionDropReason(t *testing.T) {
 		})
 	}
 }
+
+// A session whose worktree was deleted after its PR merged is judged as
+// its main checkout: allowed_remotes, the ignore list and approval all
+// come from <repo>. Any other missing path still fails closed. Issue #180.
+func TestSessionDropReason_DeletedWorktree(t *testing.T) {
+	root := sessionsTestKB(t, "")
+	allowedRepo := initTestGitRepo(t, "Remote Tester")
+	gitRun(t, allowedRepo, "remote", "add", "origin", "git@github.com:example-org/app.git")
+	otherRepo := initTestGitRepo(t, "Remote Tester")
+	gitRun(t, otherRepo, "remote", "add", "origin", "git@github.com:elsewhere/app.git")
+	ignoredRepo := initTestGitRepo(t, "Remote Tester")
+	gitRun(t, ignoredRepo, "remote", "add", "origin", "git@github.com:example-org/ignored.git")
+	pendingRepo := initTestGitRepo(t, "Remote Tester")
+	gitRun(t, pendingRepo, "remote", "add", "origin", "git@github.com:example-org/pending.git")
+	noRemoteRepo := initTestGitRepo(t, "Remote Tester")
+	notARepo := t.TempDir()
+	recordedRepo := initTestGitRepo(t, "Remote Tester")
+	gitRun(t, recordedRepo, "remote", "add", "origin", "git@github.com:example-org/recorded.git")
+	recordedSiblingWorktree := filepath.Join(t.TempDir(), "recorded-feature-x")
+
+	manifest := `{"ignored_paths": [` + jsonQuote(ignoredRepo) + `], "projects": {` +
+		`"pending": {"path": ` + jsonQuote(pendingRepo) + `, "status": "pending"},` +
+		`"recorded": {"path": ` + jsonQuote(recordedRepo) + `, "status": "approved", "worktrees": [` + jsonQuote(recordedSiblingWorktree) + `]}}}`
+	writeKBFile(t, root, "scripts/projects.json", manifest)
+	cfg := loadConfig(root)
+	cfg.Sources.AllowedRemotes = []string{"github.com/example-org"}
+	m, err := loadManifest(root)
+	if err != nil {
+		t.Fatalf("loadManifest: %v", err)
+	}
+
+	deletedWorktree := func(repo string) string {
+		return filepath.Join(repo, ".claude", "worktrees", "feature-x")
+	}
+	cases := []struct{ name, path, want string }{
+		{"existing allowed repo", allowedRepo, ""},
+		{"existing repo with no origin", noRemoteRepo, dropReasonScope},
+		{"deleted worktree of allowed repo", deletedWorktree(allowedRepo), ""},
+		{"subdir of deleted worktree of allowed repo", filepath.Join(deletedWorktree(allowedRepo), "pkg"), ""},
+		{"deleted worktree of disallowed repo", deletedWorktree(otherRepo), dropReasonScope},
+		{"deleted worktree of ignored repo", deletedWorktree(ignoredRepo), dropReasonScope},
+		{"deleted worktree of pending repo", deletedWorktree(pendingRepo), dropReasonPending},
+		{"deleted worktree recorded in the manifest", recordedSiblingWorktree, ""},
+		{"deleted worktree whose repo is gone too", deletedWorktree(filepath.Join(notARepo, "gone")), dropReasonScope},
+		{"deleted worktree under a dir that is not a repo", deletedWorktree(notARepo), dropReasonScope},
+		{"deleted path outside any worktree dir", filepath.Join(allowedRepo+"-removed", "src"), dropReasonScope},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := sessionDropReason(cfg, m, root, c.path); got != c.want {
+				t.Errorf("sessionDropReason(%q) = %q, want %q", c.path, got, c.want)
+			}
+		})
+	}
+
+	// An exclude naming the worktree keeps applying after it is deleted.
+	excludeCfg := loadConfig(root)
+	excludeCfg.Sources.Exclude = []string{deletedWorktree(allowedRepo)}
+	if got := sessionDropReason(excludeCfg, m, root, deletedWorktree(allowedRepo)); got != dropReasonScope {
+		t.Errorf("excluded deleted worktree: sessionDropReason = %q, want %q", got, dropReasonScope)
+	}
+}

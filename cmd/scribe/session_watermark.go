@@ -532,6 +532,7 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 	// Same scope rules as first mines: a project that was un-approved or
 	// ignored since does not get re-mined.
 	ids = filterSessionsByScope(root, cfg.CcriderDB, ids)
+	inScope := len(ids)
 	if len(ids) > cfg.SessionMine.RemineMaxPerRun {
 		ids = ids[:cfg.SessionMine.RemineMaxPerRun]
 	}
@@ -539,7 +540,7 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 	if len(ids) == 0 {
 		return 0, false
 	}
-	logMsg("sync", "remine: %d grown session(s) since last mine, mining %d", len(grown), len(ids))
+	logMsg("sync", "remine: %d grown session(s) since last mine, %d in scope, mining %d", len(grown), inScope, len(ids))
 	remineCfg := *cfg
 	if !strings.EqualFold(cfg.SessionMine.Mode, "envelope") && s.Model != "" {
 		// Tools-mode installs pick the model with `sync --model`; the

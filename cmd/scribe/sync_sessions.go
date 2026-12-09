@@ -135,13 +135,13 @@ func filterSessionsByScope(root, dbPath string, sessionIDs []string) []string {
 		kept = append(kept, sid)
 	}
 	if kbSkipped > 0 {
-		logMsg("sync", "pre-filter: dropped %d large session(s) run inside the KB (never mine the KB into itself)", kbSkipped)
+		logMsg("sync", "pre-filter: dropped %d session(s) run inside the KB (never mine the KB into itself)", kbSkipped)
 	}
 	if scopeSkipped > 0 {
-		logMsg("sync", "pre-filter: dropped %d large session(s) from out-of-scope projects (ignored or excluded by sources)", scopeSkipped)
+		logMsg("sync", "pre-filter: dropped %d session(s) from out-of-scope projects (ignored or excluded by sources)", scopeSkipped)
 	}
 	if pendingSkipped > 0 {
-		logMsg("sync", "pre-filter: deferred %d large session(s) from pending project(s) — approve via `scribe projects review`", pendingSkipped)
+		logMsg("sync", "pre-filter: deferred %d session(s) from pending project(s) — approve via `scribe projects review`", pendingSkipped)
 	}
 	return kept
 }
@@ -174,7 +174,11 @@ func sessionDropReason(cfg *ScribeConfig, manifest *Manifest, root, projectPath 
 	if sessionInKB(root, projectPath) {
 		return dropReasonKB
 	}
-	if !projectScopeAllowed(cfg, manifest, projectPath) {
+	// A deleted worktree is judged as its main checkout by every gate
+	// below, so it inherits that project's ignore, sources and approval
+	// state (#180). An exclude that names the worktree itself still wins.
+	scopePath := sessionScopePath(manifest, projectPath)
+	if !projectScopeAllowed(cfg, manifest, scopePath) || sourceExcluded(cfg, projectPath) {
 		return dropReasonScope
 	}
 	// entryForPath rather than a keyed lookup: a session run inside a
@@ -182,8 +186,8 @@ func sessionDropReason(cfg *ScribeConfig, manifest *Manifest, root, projectPath 
 	// worktree's basename is not a manifest key), and a basename
 	// collision must not let one project's approval state govern
 	// another's sessions.
-	if manifest != nil && projectPath != "" {
-		if entry := manifest.entryForPath(projectPath); entry != nil && !entry.IsApproved() {
+	if manifest != nil && scopePath != "" {
+		if entry := manifest.entryForPath(scopePath); entry != nil && !entry.IsApproved() {
 			return dropReasonPending
 		}
 	}

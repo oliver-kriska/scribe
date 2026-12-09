@@ -12,6 +12,16 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   nothing repaired. Both the write-time clamp and `scribe lint --fix` now
   map a two-level range to its lower level: the page claims at least
   that much, so rounding down never overstates it.
+- **Sessions from deleted worktrees are mined again under
+  `sources.allowed_remotes`.** Claude Code removes a worktree once its PR
+  merges, and the remote check ran `git remote get-url origin` in that
+  missing folder, so every session from it was dropped as out of scope:
+  first mines and the remine lane alike. A missing session path under
+  `<repo>/.claude/worktrees/<name>` (or a worktree the manifest recorded)
+  is now judged as its main checkout, for the remote, ignore, sources and
+  approval gates. An exclude that names the worktree still applies. The
+  pre-filter log no longer calls every dropped session "large", and the
+  remine log line shows how many grown sessions are in scope. (#180)
 
 ## [0.7.3] — 2026-12-07
 
