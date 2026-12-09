@@ -4,6 +4,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.4] — 2026-12-09
+
+Sessions from removed worktrees are mined again under
+`sources.allowed_remotes`, and ignoring a project now covers its
+worktrees and subfolders. Thanks to @louis-byers for the report, the fix
+and the before/after numbers from a real team KB.
+
 ### Fixed
 
 - **A confidence range no longer fails lint.** Models sometimes write
