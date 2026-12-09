@@ -410,7 +410,7 @@ llm_api_keys:
 }
 
 func TestIsHostedProvider(t *testing.T) {
-	for _, name := range []string{"together", "groq", "fireworks", "huggingface", "openai-compat", "TOGETHER", " groq "} {
+	for _, name := range []string{"together", "groq", "fireworks", "huggingface", "subq", "openai-compat", "TOGETHER", " groq "} {
 		if !isHostedProvider(name) {
 			t.Errorf("isHostedProvider(%q) = false, want true", name)
 		}
@@ -463,5 +463,67 @@ func TestOpenAICompatModelUnavailable(t *testing.T) {
 				t.Fatalf("err=%v, want ErrModelUnavailable=%v", err, tc.want)
 			}
 		})
+	}
+}
+
+// A model with a fixed sampler (SubQ Savant) 400s on temperature != 1. The
+// request is resent once without the field and keeps its response_format.
+func TestOpenAICompatDropsRejectedTemperature(t *testing.T) {
+	type seenReq struct {
+		temp bool
+		rf   string
+	}
+	var seen []seenReq
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		_, hasTemp := raw["temperature"]
+		rf := "none"
+		if f, ok := raw["response_format"].(map[string]any); ok {
+			rf, _ = f["type"].(string)
+		}
+		seen = append(seen, seenReq{hasTemp, rf})
+		if hasTemp {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' must be 1.","type":"invalid_request_error","code":"unsupported_value","param":"temperature"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "{\"ok\":true}"}}},
+			"usage":   map[string]int{"prompt_tokens": 8, "completion_tokens": 3},
+		})
+	}))
+	defer srv.Close()
+
+	p := &openaiCompatProvider{providerName: "subq", baseURL: srv.URL + "/v1", apiKey: "k", model: "subq-savant-1.4"}
+	out, err := p.GenerateJSONSchema(context.Background(), "go", jsonSchemaSpec{Name: "E", Schema: map[string]any{"type": "object"}})
+	if err != nil {
+		t.Fatalf("want success after dropping temperature, got %v", err)
+	}
+	if out != `{"ok":true}` {
+		t.Errorf("out = %q", out)
+	}
+	want := []seenReq{{true, "json_schema"}, {false, "json_schema"}}
+	if len(seen) != len(want) || seen[0] != want[0] || seen[1] != want[1] {
+		t.Errorf("requests = %+v, want %+v", seen, want)
+	}
+}
+
+// A 400 that is not about temperature must not trigger the resend.
+func TestOpenAICompatKeepsTemperatureOnOtherErrors(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"prompt too long","code":"context_length_exceeded"}}`))
+	}))
+	defer srv.Close()
+
+	p := &openaiCompatProvider{providerName: "together", baseURL: srv.URL + "/v1", apiKey: "k", model: "m"}
+	if _, err := p.Generate(context.Background(), "go"); err == nil {
+		t.Fatal("want error")
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1", calls)
 	}
 }

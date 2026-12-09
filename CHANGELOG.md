@@ -4,6 +4,31 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **`provider: subq`.** SubQ's OpenAI-compatible endpoint
+  (`https://api.subq.ai/v1`, key in `SUBQ_API_KEY`) is a built-in hosted
+  provider. `subq-savant-1.4` matched the best Together model on blind page
+  quality in the 2026-12-09 benchmark, but it always reasons first, so it is
+  7–20× slower. See README §Hosted-model benchmark.
+
+### Changed
+
+- **The suggested hosted model is now `thinkingmachines/Inkling-2-Small`**
+  (README, `scribe init` template). It scored 7.6 / 7.6 (absorb / sessions) in
+  the 2026-12-09 blind benchmark against 7.0 / 7.2 for
+  `MiniMaxAI/MiniMax-M3.1-Flash`, with 24/24 valid replies, at about 3× the
+  cost per call. MiniMax-M3.1-Flash stays the budget choice. Existing KBs keep
+  whatever they pin.
+
+### Fixed
+
+- **Hosted models that reject `temperature` work.** Reasoning models with a
+  fixed sampler (SubQ Savant; OpenAI's o-series behaves the same) answer 400
+  to scribe's `temperature: 0.3`. scribe now resends the request once without
+  the field and keeps the same `response_format`. Before this, every call to
+  such a model failed.
+
 ## [0.7.4] — 2026-12-09
 
 Sessions from removed worktrees are mined again under

@@ -620,6 +620,7 @@ one backend. Built-in provider names carry their endpoint + key env var:
 | `groq`          | `https://api.groq.com/openai/v1`     | `GROQ_API_KEY`        |
 | `fireworks`     | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
 | `huggingface`   | `https://router.huggingface.co/v1`   | `HF_TOKEN`            |
+| `subq`          | `https://api.subq.ai/v1`             | `SUBQ_API_KEY`        |
 | `openai-compat` | _set `llm.base_url` yourself_        | _set `llm.api_key_env`_ |
 
 **Move the whole pipeline to the cloud** (one top-level block — every op
@@ -630,18 +631,18 @@ entirely:
 # scribe.yaml — top-level llm block routes ALL ops
 llm:
   provider: together
-  model: MiniMaxAI/MiniMax-M3.1-Flash  # the provider's exact model slug, NOT a Claude alias
+  model: thinkingmachines/Inkling-2-Small  # the provider's exact model slug, NOT a Claude alias
   # base_url:                 # only for provider: openai-compat
   # api_key_env: TOGETHER_API_KEY  # per-provider default; SCRIBE_LLM_API_KEY is a generic fallback
   pricing:                    # optional — lets `scribe cost` report dollars
-    "together/MiniMaxAI/MiniMax-M3.1-Flash": { input: 0.15, output: 0.60 }
+    "together/thinkingmachines/Inkling-2-Small": { input: 0.30, output: 1.00 }
 
 sync:
   daily_output_token_ceiling: 2000000   # REQUIRED backstop for any paid provider (see below)
 ```
 
 Use the **exact model id from the provider's catalog** (e.g. Together lists
-`MiniMaxAI/MiniMax-M3.1-Flash`, `zai-org/GLM-5.3`, `deepseek-ai/DeepSeek-V4.1-Flash`, …) —
+`thinkingmachines/Inkling-2-Small`, `MiniMaxAI/MiniMax-M3.1-Flash`, `deepseek-ai/DeepSeek-V4.1-Flash`, …) —
 the local ollama tag (`qwen3:30b-a3b`) won't resolve. Any chat model the
 provider hosts works; pick by price/quality. **Watch for non-serverless
 models:** a slug can appear in the catalog yet require a paid dedicated
@@ -652,44 +653,61 @@ model is *serverless* before pinning it (a one-off `curl` to
 call returned `400 endpoint_not_configured`; `scribe doctor` and the run
 records (`status: degraded`/`error`) show it, and the fix is a new slug.
 
-**Current pick (2026-11): `MiniMaxAI/MiniMax-M3.1-Flash`** ($0.15 / $0.60).
-It won the 2026-11-09 benchmark below on quality and price, with no failures of
-its own.
+**Current pick (2026-12): `thinkingmachines/Inkling-2-Small`** ($0.30 / $1.00).
+It won the 2026-12-09 benchmark below: best blind quality on Together for both
+absorb and session mining, 24/24 valid replies and no truncated pages. It costs
+about 3× as much per call as the previous pick, `MiniMaxAI/MiniMax-M3.1-Flash`
+($0.15 / $0.60), which is still the budget choice. On the reference KB that is
+roughly $22/month on MiniMax versus an estimated ~$70/month on Inkling-2-Small.
 
-**Hosted-model benchmark (2026-11-09, Together).** The harness drives scribe's
+**Hosted-model benchmark (2026-12-09, Together + SubQ).** The harness drives scribe's
 real code paths:
 - the shipped prompts, strict `json_schema` and parsers;
 - 6 entities from 4 real absorb plans (pass 2, the bulk of hosted tokens);
 - 6 real coding-agent sessions (session mining).
 
-Each was run twice per model. A blind judge
-(Opus) then scored the finalists' pages 1–10 against the source articles, with
-labels shuffled per item. Of the 20 chat models in the price range, 10 were
-callable: the rest are dedicated-endpoint only (`MiniMax-M2.7`,
-`gemma-4-31B-it`, `GLM-4.7`, `Kimi-K2.5-fp4`, `Llama-4-Scout`,
-`Qwen3.5-397B`, …) or streaming-only (`Qwen3.8-Flash`, `Qwen3.7-Plus`),
-which scribe's client does not send.
+Each was run twice per model. The finalists' pages were then scored 1–10 by
+blind Opus judges, with labels shuffled per item: absorb pages against their
+source articles, session pages on internal evidence. Three finalists were scored
+on both reps (24 items each); the others on one rep.
+15 Together models were probed and 12 were callable. `Qwen/Qwen4-Max` returns
+403 under a zero-data-retention org because Together routes it to a third
+party. `Kimi-K2.7-Code` and `nemotron-3-ultra` are dedicated-endpoint only.
 
 | Model | $/1M (in / out) | Absorb valid · p50 | Sessions valid · p50 | Blind quality (absorb / sessions) | $ per absorb call | Notes |
 | ----- | --------------- | ------------------ | -------------------- | ------------------------------- | ----------------- | ----- |
-| **`MiniMaxAI/MiniMax-M3.1-Flash`** | $0.15 / $0.60 | 11/11 · 8s | 12/12 · 22s | **8.3 / 7.6** | **$0.0024** | Richest session output (median 4 pages, 10.6k chars). Neither judge found a defect. |
-| `deepseek-ai/DeepSeek-V4.1-Flash` | $0.30 / $1.20 | 11/11 · **4s** | 11/12 · **8s** | 6.8 / 7.4 | $0.0045 | Fastest. One empty placeholder page, one 67 KB runaway reply with no JSON, two misattributions. |
-| `zai-org/GLM-5.3` | $1.40 / $4.40 | 12/12 · 24s | 12/12 · 36s | 7.7 / 6.4 | $0.0202 | Good absorb pages at 8× the price. Session pages invented `sessions/`, `lessons/` and `learnings/` and repeated YAML keys. |
-| `reflection/Beam-1.0-501B-A23B` | $0.40 / $1.20 | 12/12 · 8s | 12/12 · 21s | 6.2 / 5.8 | $0.0082 | Thin pages that quote the source instead of synthesizing it. |
-| `deepseek-ai/DeepSeek-V4-Pro-0813` | $1.32 / $3.96 | 11/12 · 10s | 12/12 · 23s | — | $0.0230 | One unparseable reply. Priciest. |
-| `openai/gpt-oss-120b` | $0.15 / $0.60 | 12/12 · 19s | 12/12 · 29s | — | $0.0029 | Absorb pages with no sections and no wikilinks (median). |
-| `ricursive-ai/Ripple-65B-Preview` | $0.20 / $0.60 | 12/12 · 5s | 12/12 · 8s | — | $0.0031 | Session pages lacked the opening `---` fence (frontmatter valid on 20%). Preview slug. |
-| `nvidia/NVIDIA-Nemotron-3.5-Super-VL` | $0.15 / $0.50 | 12/12 · 37s | 12/12 · 42s | — | $0.0053 | Slow. Frontmatter valid on 67% of session pages. |
-| `meta-models/Muse-Glimmer-30B` | $0.35 / $1.50 | 12/12 · 74s | — | — | $0.0147 | Too slow for cron. |
-| `zai-org/GLM-5.3-Flash` | $0.15 / $0.50 | 8/9 · 118s | — | — | $0.0059 | Minutes per call, plus one unparseable reply. |
+| **`thinkingmachines/Inkling-2-Small`** | $0.30 / $1.00 | 12/12 · 5s | 12/12 · 18s | **7.6 / 7.6** | $0.0082 | Most faithful quotes. Defects were mostly omissions and a loose `domain:`. |
+| `subq-savant-1.4` (SubQ) | $0.10 / $0.50 | 11/12 · 41s | 10/12 · 116s | **7.7 / 7.5** | $0.0050 | Same quality, but it always reasons: 3 replies used all 16,384 output tokens on reasoning and left no JSON. |
+| `MiniMaxAI/MiniMax-M3.1-Flash` | $0.15 / $0.60 | 12/12 · 6s | 12/12 · 21s | 7.0 / 7.2 | **$0.0026** | Cheapest. Often presents the plan's paraphrases as verbatim source quotes; two session pages were cut off mid-sentence. |
+| `stepfun-ai/Step-5` | $1.00 / $2.70 | 12/12 · 6s | 12/12 · **9s** | 6.6 / 7.0 | $0.0148 | Fast. Paraphrases presented as quotes, one broken wikilink. |
+| `meta-models/Muse-Spark-Open-816B-A42B` | $1.25 / $4.25 | 12/12 · 9s | 12/12 · 12s | 6.3 / 6.8 | $0.0190 | Paraphrases presented as quotes, coarse session pages, made-up types (`note`, `finding`). |
+| `deepseek-ai/DeepSeek-V4.1-Flash` | $0.30 / $1.20 | 11/12 · **4s** | 11/12 · 9s | — | $0.0051 | Again one bodyless page and one 57 KB runaway reply. |
+| `deepseek-ai/DeepSeek-V4-Pro-0813` | $1.32 / $3.96 | 12/12 · 6s | 10/12 · 11s | — | $0.0195 | Two sessions with zero pages; session frontmatter valid on 22/30. |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` | $0.30 / $1.20 | 12/12 · 12s | 9/12 · 20s | — | $0.0080 | Three runaway session replies (~50 KB, no JSON). |
+| `thinkingmachines/Inkling` | $1.00 / $4.05 | 11/12 · 20s | — | — | $0.0245 | 3× the price of Inkling-2-Small and slower. |
+| `elorian-labs/glimpse-1.0` | $0.60 / $3.00 | 12/12 · 24s | — | — | $0.0262 | Slow and expensive. |
+| `zai-org/GLM-5.3-Flash` | $0.15 / $0.50 | 10/12 · 35s | — | — | $0.0078 | Spends ~12k tokens thinking per call; two unparseable replies. |
+| `moonshotai/Kimi-K3.1-Pro` | $2.00 / $10.00 | 12/12 · 111s | — | — | $0.0840 | Too slow and too expensive for cron. |
+| `tencent/Hy4` | $0.83 / $2.50 | 0/12 | — | — | $0.0504 | Every call spent all 16,384 output tokens with no answer. |
 
 "Valid" means the reply parsed into an envelope with at least one action and a
-body. Transient 503s from Together are excluded: three models hit the same blip
-in the same second. Cost is a rounding error at cron volume; reliability and
-page quality decide. On a stalled pipeline, check `scribe doctor` and
-`scribe cost` before switching models: since 2026-07 every hosted failure on
-the reference KB was a retired slug or a schema gap, not a weak model. The
-harness is `cmd/scribe/bench_together_test.go` (build tag `benchtogether`).
+body. Reasoning models bill their hidden reasoning as output, so compare the
+"$ per absorb call" column, not the list price: Inkling-2-Small and Savant emit
+3–5× MiniMax's output tokens for pages of the same length. Before switching
+models on a stalled pipeline, check `scribe doctor` and `scribe cost`: since
+2026-07, every hosted failure on the reference KB was a retired slug or a schema
+gap, not a weak model. The earlier benchmark (2026-11-09) picked
+MiniMax-M3.1-Flash over GLM-5.3, Beam-1.0, gpt-oss-120b, Ripple-65B and
+Nemotron-3.5. The harness is `cmd/scribe/bench_together_test.go` (build tag
+`benchtogether`; `BENCH_PROVIDER` picks the provider).
+
+**SubQ** (`provider: subq`, model `subq-savant-1.4`, key in `SUBQ_API_KEY`)
+works with scribe as of the 2026-12 release. Savant accepts only `temperature: 1`, so scribe
+resends without the field when an endpoint rejects it. Savant always reasons
+before it answers, which makes it 7–20× slower than the Together picks, and its
+default limit is 10 concurrent requests. Self-serve SubQ keeps prompts and
+outputs for up to 60 days unless an org owner enables zero data retention in
+the console. Use it where latency does not matter, for example `dream`.
 
 Provide the key once in the **user config** (`~/.config/scribe/config.yaml`,
 per-machine, never in the KB) so interactive runs *and* cron pick it up with no
@@ -785,7 +803,7 @@ Resolution order is **env var → this file**: the per-provider env var (or the 
 | `SCRIBE_BYPASS_BUDGET`     | Bypass `sync.daily_output_token_ceiling` for one invocation (cron-safe ceiling otherwise aborts and exits 0)              |
 | `SCRIBE_DOCTOR_SKIP_OLLAMA`| Skip the Ollama `/api/tags` probe in `scribe doctor --section localmode` (offline CI)                                     |
 | `SCRIBE_GIT_TIMEOUT`       | Limit for one `git pull` or `git push` (a duration such as `15m`; default `5m`)                                           |
-| `TOGETHER_API_KEY` etc.    | Hosted-provider API key, per provider (`TOGETHER_API_KEY`, `GROQ_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`)               |
+| `TOGETHER_API_KEY` etc.    | Hosted-provider API key, per provider (`TOGETHER_API_KEY`, `GROQ_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`, `SUBQ_API_KEY`) |
 | `SCRIBE_LLM_API_KEY`       | Generic hosted-provider key fallback when the per-provider env var (or `llm.api_key_env`) is unset                        |
 | `SCRIBE_NO_CONFIG_BACKFILL`| Stop `sync` from appending newly added default keys to a hand-curated `scribe.yaml`                                      |
 | `SCRIBE_LOG_LEVEL`         | `debug`, `warn`, or `error` (default info)                                                                                |

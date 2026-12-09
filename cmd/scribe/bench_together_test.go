@@ -12,7 +12,8 @@ package main
 // Env:
 //
 //	BENCH_TASK        preflight | pass2 | session
-//	BENCH_MODELS      comma-separated Together model ids
+//	BENCH_PROVIDER    hosted provider name (default together; subq, groq, …)
+//	BENCH_MODELS      comma-separated model ids of that provider
 //	BENCH_ROOT        scratch KB root holding a copy of scribe.yaml; the cost
 //	                  ledger rows land here, never in the real KB
 //	BENCH_SRC_KB      real KB for pass2 inputs (raw/articles + output/absorb-plans)
@@ -21,7 +22,8 @@ package main
 //	BENCH_REPS        calls per item (default 1)
 //	BENCH_OUT         jsonl of per-call metrics; BENCH_RAW_DIR keeps each
 //	                  envelope's pages for a blind quality judge
-//	TOGETHER_API_KEY  the TestMain scrubs HOME, so export the key
+//	TOGETHER_API_KEY  the TestMain scrubs HOME, so export the provider's key
+//	                  (SUBQ_API_KEY for subq)
 //
 // Structural metrics cannot rank models on their own (2026-11-09: most scored
 // 100% valid); judge the saved pages blind, with labels shuffled per item.
@@ -145,7 +147,7 @@ func runBench(t *testing.T, models []string, root, task string, jobs []benchJob,
 		wg.Add(1)
 		go func(model string) {
 			defer wg.Done()
-			p := newOpenAICompatProvider("together", model, root)
+			p := newOpenAICompatProvider(benchProvider(), model, root)
 			sem := make(chan struct{}, perModel)
 			var inner sync.WaitGroup
 			for _, j := range jobs {
@@ -165,6 +167,13 @@ func runBench(t *testing.T, models []string, root, task string, jobs []benchJob,
 		}(m)
 	}
 	wg.Wait()
+}
+
+func benchProvider() string {
+	if p := strings.TrimSpace(os.Getenv("BENCH_PROVIDER")); p != "" {
+		return p
+	}
+	return "together"
 }
 
 func TestBenchTogether(t *testing.T) {

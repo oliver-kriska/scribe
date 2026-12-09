@@ -56,6 +56,7 @@ var hostedProviderDefaultsByName = map[string]hostedProviderDefaults{
 	"groq":          {baseURL: "https://api.groq.com/openai/v1", keyEnv: "GROQ_API_KEY"},
 	"fireworks":     {baseURL: "https://api.fireworks.ai/inference/v1", keyEnv: "FIREWORKS_API_KEY"},
 	"huggingface":   {baseURL: "https://router.huggingface.co/v1", keyEnv: "HF_TOKEN"},
+	"subq":          {baseURL: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY"},
 	"openai-compat": {baseURL: "", keyEnv: ""},
 }
 
@@ -75,7 +76,7 @@ func isHostedProvider(name string) bool {
 // against an OpenAI-compatible /v1/chat/completions endpoint. Safe for
 // concurrent use (no mutable state after construction).
 type openaiCompatProvider struct {
-	providerName string // "together" | "groq" | "fireworks" | "huggingface" | "openai-compat"
+	providerName string // "together" | "groq" | "fireworks" | "huggingface" | "subq" | "openai-compat"
 	baseURL      string // resolved, no trailing slash, includes /v1
 	apiKey       string // resolved from env at construction; "" → Generate errors clearly
 	keyEnvName   string // env var the key should have come from (for the error message)
@@ -266,7 +267,7 @@ const hostedSchemaMaxOutputTokens = 16384
 type oaiChatRequest struct {
 	Model          string           `json:"model"`
 	Messages       []oaiChatMessage `json:"messages"`
-	Temperature    float64          `json:"temperature"`
+	Temperature    *float64         `json:"temperature,omitempty"`
 	MaxTokens      int              `json:"max_tokens,omitempty"`
 	ResponseFormat *oaiResponseFmt  `json:"response_format,omitempty"`
 }
@@ -318,6 +319,7 @@ type oaiChatResponse struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 		Code    string `json:"code"`
+		Param   string `json:"param"`
 	} `json:"error"`
 }
 
@@ -430,7 +432,7 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 	reqBody := oaiChatRequest{
 		Model:       p.model,
 		Messages:    []oaiChatMessage{{Role: "user", Content: prompt}},
-		Temperature: 0.3,
+		Temperature: &hostedTemperature,
 		MaxTokens:   maxTok,
 	}
 
@@ -460,6 +462,14 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 	for i, rf := range formats {
 		reqBody.ResponseFormat = rf
 		content, resp, status, body, err = p.postChat(ctx, reqBody)
+		if err == nil && status == http.StatusBadRequest && reqBody.Temperature != nil && rejectsTemperature(resp, body) {
+			// Reasoning models with a fixed sampler (SubQ Savant, OpenAI
+			// o-series) 400 on any temperature but their own. Drop the field
+			// for this and every later tier, and resend.
+			logMsg("llm", "%s: endpoint rejected temperature=%g — retrying with the model's default", p.providerName, *reqBody.Temperature)
+			reqBody.Temperature = nil
+			content, resp, status, body, err = p.postChat(ctx, reqBody)
+		}
 		if err != nil {
 			return "", oaiChatResponse{}, err
 		}
@@ -569,6 +579,25 @@ func (p *openaiCompatProvider) postChat(ctx context.Context, reqBody oaiChatRequ
 		content = cr.Choices[0].Message.Content
 	}
 	return content, cr, httpResp.StatusCode, string(data), nil
+}
+
+// hostedTemperature is the sampling temperature scribe asks hosted models
+// for. A model that only accepts its own fixed value gets the field omitted
+// instead (see rejectsTemperature).
+var hostedTemperature = 0.3
+
+// rejectsTemperature reports whether a 400 is the endpoint refusing the
+// temperature field, e.g. SubQ Savant's {"code":"unsupported_value",
+// "param":"temperature","message":"'temperature' must be 1."}.
+func rejectsTemperature(resp oaiChatResponse, body string) bool {
+	if resp.Error != nil && strings.EqualFold(resp.Error.Param, "temperature") {
+		return true
+	}
+	hay := strings.ToLower(body)
+	if resp.Error != nil {
+		hay += " " + strings.ToLower(resp.Error.Message)
+	}
+	return strings.Contains(hay, "temperature")
 }
 
 // responseFmtLabel names a response_format tier for the fallback log line.
