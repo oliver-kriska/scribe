@@ -318,3 +318,97 @@ func TestCountScopedPendingSessionsDeletedWorktree(t *testing.T) {
 		t.Errorf("pending = %d, want 1: only the deleted worktree of the approved project", got)
 	}
 }
+
+// TestCountScopedPendingSessionsTriageColumnGates pins #182: status counts
+// a session only if it passes triage's column gate (more than 5 messages,
+// not a scribe-spawned "You are working in" session). Every row is
+// approved, in scope, unprocessed and mechanically substantial, so the
+// column gate is the only thing that varies. A session with no keyword
+// hits is still counted on purpose: that is the open question in #111.
+func TestCountScopedPendingSessionsTriageColumnGates(t *testing.T) {
+	tests := []struct {
+		name     string
+		msgCount int
+		summary  any // nil inserts SQL NULL
+		want     int
+	}{
+		{"five messages is below the gate", 5, "normal work", 0},
+		{"six messages passes", 6, "normal work", 1},
+		{"scribe-spawned session", 50, "You are working in /kb", 0},
+		{"NULL summary fails like in triage", 50, nil, 0},
+		{"no keyword hits is still pending (#111)", 50, "normal work", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, dbPath := newCcriderDB(t)
+			root := t.TempDir()
+			project := filepath.Join(t.TempDir(), "Projects", "approved")
+			writeStatusManifest(t, root, map[string]map[string]string{
+				"approved": {"path": project, "domain": "general"},
+			})
+			//nolint:noctx // test fixture
+			res, err := db.Exec(`INSERT INTO sessions (session_id, project_path, message_count, created_at, updated_at, summary)
+				VALUES (?, ?, ?, '', '', ?)`, "s1", project, tc.msgCount, tc.summary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rowID, _ := res.LastInsertId()
+			fillSessionMessages(t, db, rowID)
+
+			cfg := loadConfig(root)
+			cfg.CcriderDB = dbPath
+			got, ok := countScopedPendingSessions(root, cfg, map[string]struct{}{})
+			if !ok {
+				t.Fatal("countScopedPendingSessions returned ok=false")
+			}
+			if got != tc.want {
+				t.Errorf("pending = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPendingCountCoversTriageAdmissions is the drift guard for #182:
+// every session triage admits for this KB must also count as pending, so
+// a later change to one side's gate cannot hide minable work.
+func TestPendingCountCoversTriageAdmissions(t *testing.T) {
+	db, dbPath := newCcriderDB(t)
+	root := t.TempDir()
+	project := filepath.Join(t.TempDir(), "Projects", "approved")
+	writeStatusManifest(t, root, map[string]map[string]string{
+		"approved": {"path": project, "domain": "general"},
+	})
+	t.Setenv("SCRIBE_KB", root)
+
+	for _, s := range []struct {
+		id      string
+		msgs    int
+		summary string
+	}{
+		{"hit", 50, "normal work"},
+		{"hit-thin-count", 5, "normal work"},
+		{"hit-spawned", 50, "You are working in /kb"},
+	} {
+		rowID := insertFixtureSession(t, db, s.id, project, s.msgs, "", "", s.summary)
+		fillSessionMessages(t, db, rowID)
+		insertFixtureMessage(t, db, rowID, "user", "we decided on this tradeoff", false)
+	}
+
+	out := captureStdout(t, func() error {
+		return (&TriageCmd{IDs: true, Top: 50, InScope: true}).runScoring(db, "", nil)
+	})
+	admitted := strings.Fields(out)
+	if len(admitted) != 1 || admitted[0] != "hit" {
+		t.Fatalf("triage admitted %v, want [hit]", admitted)
+	}
+
+	cfg := loadConfig(root)
+	cfg.CcriderDB = dbPath
+	got, ok := countScopedPendingSessions(root, cfg, map[string]struct{}{})
+	if !ok {
+		t.Fatal("countScopedPendingSessions returned ok=false")
+	}
+	if got != len(admitted) {
+		t.Errorf("pending = %d, want %d (exactly what triage admits here)", got, len(admitted))
+	}
+}

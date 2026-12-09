@@ -18,6 +18,15 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   behaviour, add `--skip-large` back to the job (the plist then counts as
   hand-edited: refreshes skip it, and `scribe cron install --force`
   resets it), or cap spend with `sync.daily_output_token_ceiling`. (#182)
+- **`scribe status` no longer counts sessions the miner never admits.**
+  Triage, which picks what the miner mines, skips sessions with 5 or
+  fewer messages and scribe-spawned sessions, but the pending count
+  included them, so it never reached zero. Status now applies the same
+  column gate as triage, through one shared SQL fragment so the two
+  cannot drift. Expect the pending count to drop on upgrade: on one KB
+  it went from 94 to 11. Sessions with no triage keyword hits are still
+  counted as pending; whether they should be is still open (asked in
+  #111). (#182)
 
 ## [0.7.5] — 2026-12-09
 
