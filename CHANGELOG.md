@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.5] — 2026-12-09
+
+SubQ is a built-in hosted provider, hosted models that reject
+`temperature` work, and the suggested hosted model follows a new blind
+benchmark of 13 callable Together and SubQ models.
+
 ### Added
 
 - **`provider: subq`.** SubQ's OpenAI-compatible endpoint
@@ -26,8 +32,9 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 - **Hosted models that reject `temperature` work.** Reasoning models with a
   fixed sampler (SubQ Savant; OpenAI's o-series behaves the same) answer 400
   to scribe's `temperature: 0.3`. scribe now resends the request once without
-  the field and keeps the same `response_format`. Before this, every call to
-  such a model failed.
+  the field and keeps the same `response_format`, and later calls to that
+  model leave the field out from the start. Before this, every call to such a
+  model failed.
 
 ## [0.7.4] — 2026-12-09
 
