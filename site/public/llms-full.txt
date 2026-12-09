@@ -121,7 +121,7 @@ Now imagine that memory isn't just yours. A new teammate asks the question you a
 
 ## Inference & cost — local, hosted, or Anthropic
 
-Run the whole pipeline on local Ollama for $0, point it at a hosted OpenAI-compatible API (Together, Groq, Fireworks, Hugging Face) when the laptop is running hot, or keep `claude -p` for the Anthropic path. The three coexist; pick the trade per op in `scribe.yaml`, and nothing reaches a paid provider without explicit config. The API key never lives in `scribe.yaml` — only the name of the environment variable that holds it. `scribe cost` then reconciles every token across providers and KBs, to the cent against the provider's own dashboard.
+Run the whole pipeline on local Ollama for $0, point it at a hosted OpenAI-compatible API (Together, Groq, Fireworks, Hugging Face, SubQ) when the laptop is running hot, or keep `claude -p` for the Anthropic path. The three coexist; pick the trade per op in `scribe.yaml`, and nothing reaches a paid provider without explicit config. The API key never lives in `scribe.yaml` — only the name of the environment variable that holds it. `scribe cost` then reconciles every token across providers and KBs, to the cent against the provider's own dashboard.
 
 Real numbers, same week, same machine, names anonymized:
 
@@ -165,7 +165,7 @@ Hosted mode (key is read from the named env var, never stored in the file):
 # scribe.yaml — hosted (OpenAI-compatible)
 llm:
   provider: together
-  model: MiniMaxAI/MiniMax-M3
+  model: thinkingmachines/Inkling-2-Small
   base_url: https://api.together.xyz/v1
   api_key_env: TOGETHER_API_KEY
 ```
@@ -352,4 +352,4 @@ Yes to both. The knowledge base is indexed by `qmd` for BM25 keyword search and 
 
 **License:** MIT
 **Source:** <https://github.com/oliver-kriska/scribe>
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-09

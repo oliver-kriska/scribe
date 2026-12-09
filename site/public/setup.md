@@ -30,7 +30,7 @@ entries.
 |---|---|
 | Your first personal KB, Anthropic-backed | [Personal KB](#personal-kb) with `--provider anthropic` |
 | Your first personal KB, no API spend | [Personal KB](#personal-kb) with `--provider ollama` |
-| Use Together, Groq, Fireworks, Hugging Face, or another `/v1` endpoint | [Hosted provider](#hosted-openai-compatible-provider) |
+| Use Together, Groq, Fireworks, Hugging Face, SubQ, or another `/v1` endpoint | [Hosted provider](#hosted-openai-compatible-provider) |
 | Create and publish a KB for a team | [Team owner](#team-owner-create-and-publish) |
 | Join an existing team KB | [Team member](#team-member-clone-and-onboard) |
 | Sync your own KB from a second machine (desktop + laptop) | [One KB on several machines](#one-kb-on-several-machines) |
@@ -312,18 +312,18 @@ wins over `llm:`, so contextualize would keep calling Claude. Example:
 ```yaml
 llm:
   provider: together
-  model: MiniMaxAI/MiniMax-M3
+  model: thinkingmachines/Inkling-2-Small
   api_key_env: TOGETHER_API_KEY
   pricing:
-    "together/MiniMaxAI/MiniMax-M3":
+    "together/thinkingmachines/Inkling-2-Small":
       input: 0.30
-      output: 1.20
+      output: 1.00
 sync:
   daily_output_token_ceiling: 2000000
 ```
 
-Named providers (`together`, `groq`, `fireworks`, `huggingface`) have built-in
-base URLs. Use `provider: openai-compat` plus `base_url` for another compatible
+Named providers (`together`, `groq`, `fireworks`, `huggingface`, `subq`) have
+built-in base URLs. Use `provider: openai-compat` plus `base_url` for another compatible
 `/v1/chat/completions` endpoint; `base_url` must be `https://` unless it
 points at this machine, and redirects to another host are refused. Confirm the
 exact serverless model ID and

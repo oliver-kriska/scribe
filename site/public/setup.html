@@ -256,7 +256,7 @@ installing Linux crontab entries.</p>
 <code>--provider ollama</code></td>
 </tr>
 <tr>
-<td>Use Together, Groq, Fireworks, Hugging Face, or another
+<td>Use Together, Groq, Fireworks, Hugging Face, SubQ, or another
 <code>/v1</code> endpoint</td>
 <td><a href="#hosted-openai-compatible-provider">Hosted
 provider</a></td>
@@ -521,17 +521,17 @@ them explicitly, and an explicit per-op provider wins over
 Example:</p>
 <pre class="yaml"><code>llm:
   provider: together
-  model: MiniMaxAI/MiniMax-M3
+  model: thinkingmachines/Inkling-2-Small
   api_key_env: TOGETHER_API_KEY
   pricing:
-    &quot;together/MiniMaxAI/MiniMax-M3&quot;:
+    &quot;together/thinkingmachines/Inkling-2-Small&quot;:
       input: 0.30
-      output: 1.20
+      output: 1.00
 sync:
   daily_output_token_ceiling: 2000000</code></pre>
 <p>Named providers (<code>together</code>, <code>groq</code>,
-<code>fireworks</code>, <code>huggingface</code>) have built-in base
-URLs. Use <code>provider: openai-compat</code> plus
+<code>fireworks</code>, <code>huggingface</code>, <code>subq</code>)
+have built-in base URLs. Use <code>provider: openai-compat</code> plus
 <code>base_url</code> for another compatible
 <code>/v1/chat/completions</code> endpoint; <code>base_url</code> must
 be <code>https://</code> unless it points at this machine, and redirects

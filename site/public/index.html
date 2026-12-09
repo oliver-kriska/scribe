@@ -31,7 +31,7 @@
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="scribe — your knowledge base, written by your tools. Over 7,400 docs. $0/sync. ~70s." />
 <meta property="og:locale" content="en_US" />
-<meta property="article:modified_time" content="2026-12-04T00:00:00Z" />
+<meta property="article:modified_time" content="2026-12-09T00:00:00Z" />
 
 <!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image" />
@@ -276,7 +276,7 @@
   "url": "https://getscribe.dev/",
   "image": "https://getscribe.dev/og-v4.png",
   "datePublished": "2026-05-14T00:00:00+02:00",
-  "dateModified": "2026-12-04T00:00:00+02:00",
+  "dateModified": "2026-12-09T00:00:00+02:00",
   "isBasedOn": {
     "@type": "CreativeWork",
     "name": "LLM Wiki",
@@ -3136,7 +3136,7 @@ advisory locks table-ambiguous under load.
     <header class="s__head">
       <div class="s__eyebrow">Inference &amp; cost</div>
       <h2 class="s__title">Local, hosted, or Anthropic — and a bill you can read.</h2>
-      <p class="s__sub">Run the whole pipeline on local Ollama for $0, point it at a hosted OpenAI-compatible API (Together, Groq, Fireworks, Hugging Face) when the laptop is running hot, or keep <code>claude -p</code> for the Anthropic path. The three coexist; pick the trade per op in <code>scribe.yaml</code>, and nothing reaches a paid provider without explicit config. <code>scribe cost</code> then reconciles every token across providers and KBs, to the cent against the provider's own dashboard.</p>
+      <p class="s__sub">Run the whole pipeline on local Ollama for $0, point it at a hosted OpenAI-compatible API (Together, Groq, Fireworks, Hugging Face, SubQ) when the laptop is running hot, or keep <code>claude -p</code> for the Anthropic path. The three coexist; pick the trade per op in <code>scribe.yaml</code>, and nothing reaches a paid provider without explicit config. <code>scribe cost</code> then reconciles every token across providers and KBs, to the cent against the provider's own dashboard.</p>
     </header>
 
     <div class="cost">
@@ -3362,11 +3362,11 @@ Finish with the runbook's verification checklist and report what passed and what
         <button class="copy-btn" data-copy-target="code-hosted">copy</button>
 <pre id="code-hosted"><span class="comment"># scribe.yaml — run the same open models on a hosted GPU (~$2–6/mo)</span>
 <span class="kw">llm</span>:
-  <span class="kw">provider</span>: together          <span class="comment"># together | groq | fireworks | huggingface</span>
-  <span class="kw">model</span>: <span class="str">MiniMaxAI/MiniMax-M3</span>  <span class="comment"># a real hosted model id, not a Claude alias</span>
+  <span class="kw">provider</span>: together          <span class="comment"># together | groq | fireworks | huggingface | subq</span>
+  <span class="kw">model</span>: <span class="str">thinkingmachines/Inkling-2-Small</span>  <span class="comment"># a real hosted model id, not a Claude alias</span>
   <span class="kw">api_key_env</span>: <span class="str">TOGETHER_API_KEY</span>  <span class="comment"># only the VAR NAME lives here — never the key</span>
   <span class="kw">pricing</span>:                      <span class="comment"># optional, so `scribe cost` reports dollars</span>
-    <span class="str">"together/MiniMaxAI/MiniMax-M3"</span>: { <span class="kw">input</span>: <span class="num">0.30</span>, <span class="kw">output</span>: <span class="num">1.20</span> }
+    <span class="str">"together/thinkingmachines/Inkling-2-Small"</span>: { <span class="kw">input</span>: <span class="num">0.30</span>, <span class="kw">output</span>: <span class="num">1.00</span> }
 
 <span class="comment"># the key stays OUT of this file (a shared KB may commit it):</span>
 <span class="comment">#   ~/.config/scribe/config.yaml →  llm_api_key: tok-xxxx   (chmod 600)</span>
@@ -3887,7 +3887,7 @@ scribe doctor <span class="flag">--section</span> telemetry
       </div>
     </div>
     <div class="footer__bottom">
-      <span>MIT · last updated 2026-12-04</span>
+      <span>MIT · last updated 2026-12-09</span>
       <span>github.com/oliver-kriska/scribe</span>
     </div>
   </div>
