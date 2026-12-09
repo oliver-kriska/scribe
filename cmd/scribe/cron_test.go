@@ -136,6 +136,28 @@ func TestScribeJobsIncludesLintDuplicates(t *testing.T) {
 	}
 }
 
+// TestScribeJobsSyncSessionsMinesLarge pins #182: the default session job
+// must not pass --skip-large. No other job mines sessions over 300
+// messages, so with it they stay pending forever.
+func TestScribeJobsSyncSessionsMinesLarge(t *testing.T) {
+	var found bool
+	for _, j := range scribeJobs("scribe") {
+		if j.Name != "sync-sessions" {
+			continue
+		}
+		found = true
+		if !strings.Contains(j.Command, "sync --sessions") {
+			t.Errorf("sync-sessions command = %q, want it to run `sync --sessions`", j.Command)
+		}
+		if strings.Contains(j.Command, "--skip-large") {
+			t.Errorf("sync-sessions command = %q, must not pass --skip-large", j.Command)
+		}
+	}
+	if !found {
+		t.Error("scribeJobs is missing the sync-sessions job")
+	}
+}
+
 // TestPlistKBRoot pins the `cd "<root>" && ` extraction used to detect
 // LEGACY single-KB plists (pre-#26) during migration. KB-agnostic plists
 // have no cd, so they must yield "".

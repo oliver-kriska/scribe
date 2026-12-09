@@ -94,7 +94,7 @@ func scribeJobs(binary string) []cronJob {
 		{
 			Name:    "sync-sessions",
 			Desc:    "Session mining at 3:00, 12:00, 18:00",
-			Command: each("sync --sessions --sessions-max 3 --skip-large"),
+			Command: each("sync --sessions --sessions-max 3"),
 			LogFile: filepath.Join(logDir, "scribe-sync.log"),
 			Schedule: schedSpec{Calendar: []calTime{
 				{Hour: 3, Minute: 0, Weekday: -1},

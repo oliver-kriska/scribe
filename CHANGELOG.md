@@ -4,6 +4,21 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **The default schedule mines large sessions again.** The
+  `sync-sessions` job passed `--skip-large`, and no other job mines
+  sessions over 300 messages, so on a default install they were never
+  mined. `scribe status` still counted them as pending, so the backlog
+  never drained. The job now runs `sync --sessions --sessions-max 3`,
+  which mines at most one large session per run (three a day) on top of
+  the normal ones. Installed LaunchAgents pick up the new command on the
+  first scheduled run after the upgrade; hand-edited plists are left
+  alone. Crontab installs need the flag removed by hand. To keep the old
+  behaviour, add `--skip-large` back to the job (the plist then counts as
+  hand-edited: refreshes skip it, and `scribe cron install --force`
+  resets it), or cap spend with `sync.daily_output_token_ceiling`. (#182)
+
 ## [0.7.5] — 2026-12-09
 
 SubQ is a built-in hosted provider, hosted models that reject

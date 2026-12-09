@@ -326,9 +326,9 @@ PATH=/home/alice/.local/bin:/usr/bin:/bin:...
 23 */2 * * * /home/alice/.local/bin/scribe each -- sync --max 2
 
 # Session mining at 3:00, 12:00, 18:00
-0 12 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3 --skip-large
-0 18 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3 --skip-large
-0 3 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3 --skip-large
+0 12 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3
+0 18 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3
+0 3 * * * /home/alice/.local/bin/scribe each -- sync --sessions --sessions-max 3
 
 # Drain queued URLs into raw/articles/ every 30min
 */30 * * * * /home/alice/.local/bin/scribe each -- ingest drain
