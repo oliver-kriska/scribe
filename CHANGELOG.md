@@ -13,7 +13,7 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   map a two-level range to its lower level: the page claims at least
   that much, so rounding down never overstates it.
 - **Sessions from deleted worktrees are mined again under
-  `sources.allowed_remotes`.** Claude Code removes a worktree once its PR
+  `sources.allowed_remotes`.** A worktree is usually removed once its PR
   merges, and the remote check ran `git remote get-url origin` in that
   missing folder, so every session from it was dropped as out of scope:
   first mines and the remine lane alike. A missing session path under
@@ -22,6 +22,30 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   approval gates. An exclude that names the worktree still applies. The
   pre-filter log no longer calls every dropped session "large", and the
   remine log line shows how many grown sessions are in scope. (#180)
+- **A leftover worktree folder is judged as its main checkout too.** When
+  a worktree is pruned but build output keeps its folder, its `.git` file
+  points at metadata that no longer exists. git fails there instead of
+  searching upward, so `sources.allowed_remotes` dropped the session like
+  one from a deleted worktree. Such a folder under
+  `<repo>/.claude/worktrees/`, or one the manifest recorded, now resolves
+  to the main checkout. A leftover folder that was enrolled as its own
+  project keeps its own approval state, a repo cloned inside one keeps its
+  own remote, and an ignore that names a removed worktree still applies.
+- **Ignoring a project covers its worktrees and subfolders in session
+  mining.** `scribe projects ignore` stores the checkout's root and the
+  session gate matched it exactly, so a session run in a live worktree of
+  an ignored repo, or in one of its subfolders, was still mined. The gate
+  now asks git which checkout the folder belongs to and drops the session
+  when that checkout is ignored. A separate repo that only sits inside an
+  ignored folder is still judged on its own, and a project you enrolled
+  yourself inside it (or a worktree enrolled as its own project) is kept.
+- **The session scope gates look up each folder's git remote once per
+  run.** With `sources.allowed_remotes` set, `scribe status` and
+  `scribe sync` started a git process for every session. They now start
+  one per distinct folder.
+- **The run record carries `remine_in_scope` next to
+  `remine_candidates`.** The candidate count is taken before the scope
+  gate, so on its own it read as a backlog that never drains.
 
 ## [0.7.3] — 2026-12-07
 

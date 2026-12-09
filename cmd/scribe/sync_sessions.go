@@ -85,7 +85,7 @@ func projectScopeAllowed(cfg *ScribeConfig, manifest *Manifest, projectPath stri
 	if manifest != nil && manifest.isIgnored(projectPath) {
 		return false
 	}
-	return sourceAllowed(cfg, projectPath)
+	return sourceAllowedBy(cfg, projectPath, sessionRemoteKey)
 }
 
 // filterSessionsByScope is the admission gate for the large-session lane:
@@ -179,6 +179,15 @@ func sessionDropReason(cfg *ScribeConfig, manifest *Manifest, root, projectPath 
 	// state (#180). An exclude that names the worktree itself still wins.
 	scopePath := sessionScopePath(manifest, projectPath)
 	if !projectScopeAllowed(cfg, manifest, scopePath) || sourceExcluded(cfg, projectPath) {
+		return dropReasonScope
+	}
+	// The ignore list names a checkout's root, and isIgnored matches it
+	// exactly. A session run in a live worktree of an ignored repo, or in
+	// one of its subfolders, has another path and used to be mined. And
+	// like the exclude above, an ignore that names the removed worktree
+	// (or a folder in it) still wins once the session is judged as its
+	// main checkout.
+	if manifest.explicitlyIgnoredBelow(projectPath, scopePath) || manifest.ignoresCheckoutOf(scopePath) {
 		return dropReasonScope
 	}
 	// entryForPath rather than a keyed lookup: a session run inside a

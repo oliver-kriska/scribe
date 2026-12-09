@@ -279,3 +279,42 @@ func TestCountScopedPendingSessionsExcludesThin(t *testing.T) {
 		t.Errorf("pending = %d, want 1: only the substantial session is minable; the agent-only and thin ones are refused by the pre-filter on every run", got)
 	}
 }
+
+// TestCountScopedPendingSessionsDeletedWorktree pins the status half of
+// #180: a session whose worktree was deleted is judged as its main
+// checkout, so it counts as pending exactly when sync would mine it.
+// Before, status left these out while sync mined them.
+func TestCountScopedPendingSessionsDeletedWorktree(t *testing.T) {
+	db, dbPath := newCcriderDB(t)
+	root := t.TempDir()
+	approved := filepath.Join(t.TempDir(), "Projects", "approved")
+	pending := filepath.Join(t.TempDir(), "Projects", "pending")
+	for _, repo := range []string{approved, pending} {
+		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeStatusManifest(t, root, map[string]map[string]string{
+		"approved": {"path": approved, "domain": "general"},
+		"pending":  {"path": pending, "domain": "general", "status": statusPending},
+	})
+
+	deleted := func(repo string) string {
+		return filepath.Join(repo, ".claude", "worktrees", "feature-x")
+	}
+	lostRepo := filepath.Join(t.TempDir(), "Projects", "lost")
+	fillSessionMessages(t, db, insertFixtureSession(t, db, "s-approved-wt", deleted(approved), 50, "", "", "deleted worktree of an approved project"))
+	fillSessionMessages(t, db, insertFixtureSession(t, db, "s-pending-wt", deleted(pending), 50, "", "", "deleted worktree of a pending project"))
+	fillSessionMessages(t, db, insertFixtureSession(t, db, "s-lost-wt", deleted(lostRepo), 50, "", "", "deleted worktree whose repo is gone too"))
+
+	cfg := loadConfig(root)
+	cfg.CcriderDB = dbPath
+
+	got, ok := countScopedPendingSessions(root, cfg, map[string]struct{}{})
+	if !ok {
+		t.Fatal("countScopedPendingSessions returned ok=false")
+	}
+	if got != 1 {
+		t.Errorf("pending = %d, want 1: only the deleted worktree of the approved project", got)
+	}
+}

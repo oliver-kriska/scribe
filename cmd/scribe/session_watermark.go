@@ -536,7 +536,10 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 	if len(ids) > cfg.SessionMine.RemineMaxPerRun {
 		ids = ids[:cfg.SessionMine.RemineMaxPerRun]
 	}
+	// Both counts go in the run record: candidates alone reads as a
+	// backlog when most of them belong to projects this KB does not mine.
 	setRunStat("remine_candidates", len(grown))
+	setRunStat("remine_in_scope", inScope)
 	if len(ids) == 0 {
 		return 0, false
 	}

@@ -67,6 +67,14 @@ func unionPaths(base, extra []string) []string {
 // sourceAllowed reports whether discovery may enroll the project at
 // path under the configured source filters. Nil config = allow all.
 func sourceAllowed(cfg *ScribeConfig, path string) bool {
+	return sourceAllowedBy(cfg, path, repoLedgerKey)
+}
+
+// sourceAllowedBy is sourceAllowed with the origin-remote lookup supplied
+// by the caller. The session gates pass a memoized one (sessionRemoteKey):
+// they judge thousands of sessions over a handful of folders, and the
+// plain lookup starts a git process each time.
+func sourceAllowedBy(cfg *ScribeConfig, path string, remoteKey func(string) string) bool {
 	if cfg == nil {
 		return true
 	}
@@ -75,7 +83,7 @@ func sourceAllowed(cfg *ScribeConfig, path string) bool {
 			return false
 		}
 	}
-	if !remoteAllowed(cfg.Sources.AllowedRemotes, path) {
+	if !remoteAllowedBy(cfg.Sources.AllowedRemotes, path, remoteKey) {
 		return false
 	}
 	if len(cfg.Sources.Include) == 0 {
@@ -120,10 +128,17 @@ func includeCovers(include []string, path string) bool {
 // entry on a segment boundary. No origin remote → rejected (the
 // allowlist is exactly the "only repos we can identify" stance).
 func remoteAllowed(allowed []string, path string) bool {
+	return remoteAllowedBy(allowed, path, repoLedgerKey)
+}
+
+// remoteAllowedBy is remoteAllowed with the remote lookup supplied by the
+// caller; see sourceAllowedBy. The lookup only runs when an allowlist is
+// set.
+func remoteAllowedBy(allowed []string, path string, remoteKey func(string) string) bool {
 	if len(allowed) == 0 {
 		return true
 	}
-	key := repoLedgerKey(path)
+	key := remoteKey(path)
 	if key == "" {
 		return false
 	}

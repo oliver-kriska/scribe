@@ -272,6 +272,97 @@ func (m *Manifest) isIgnored(path string) bool {
 	return slices.Contains(m.IgnoredPaths, path)
 }
 
+// explicitlyIgnoredBelow reports whether path, or a folder between path
+// and root (root itself excluded), is on the ignore list. The session
+// gates use it after judging a removed worktree as its main checkout
+// (root): an ignore that names the worktree, or a folder inside it, must
+// keep applying to the session's real path. When root is not above path,
+// only path itself is checked. Nil-safe.
+func (m *Manifest) explicitlyIgnoredBelow(path, root string) bool {
+	if m == nil || path == "" || len(m.IgnoredPaths) == 0 {
+		return false
+	}
+	if slices.Contains(m.IgnoredPaths, path) {
+		return true
+	}
+	path, root = filepath.Clean(path), filepath.Clean(root)
+	if !strings.HasPrefix(path, root+string(filepath.Separator)) {
+		return slices.Contains(m.IgnoredPaths, path)
+	}
+	for dir := path; len(dir) > len(root); dir = filepath.Dir(dir) {
+		if slices.Contains(m.IgnoredPaths, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// ignoresCheckoutOf reports whether path belongs to a checkout the user
+// explicitly ignored without being that checkout's root: a subfolder of
+// it, or a linked worktree of it, wherever the worktree lives (inside the
+// repo under .claude/worktrees/, or beside it as Worktrunk puts them).
+// isIgnored cannot see these, because ignored_paths holds roots and is
+// matched exactly.
+//
+// git names the checkout, so a separate repo nested inside an ignored
+// folder is judged on its own and is not dropped. Explicit enrollment
+// nearer than the ignore wins: a project enrolled inside the ignored
+// checkout (or a worktree of it enrolled on its own) keeps its sessions,
+// subfolders included. Ignoring a project removes its entry, so an entry
+// means the user wants it.
+//
+// Session gates only. It starts one git process per distinct folder per
+// run (sessionCheckout memoizes), only when something is ignored, and
+// never for an enrolled path.
+func (m *Manifest) ignoresCheckoutOf(path string) bool {
+	if m == nil || path == "" || len(m.IgnoredPaths) == 0 {
+		return false
+	}
+	if m.entryForPath(path) != nil {
+		return false
+	}
+	roots := sessionCheckout(path)
+	if roots.top == "" || (!m.ignoresRoot(roots.top) && !m.ignoresRoot(roots.main)) {
+		return false
+	}
+	// Walk the PHYSICAL path up to the work tree's root: git reports
+	// physical roots, and a symlinked session folder would otherwise
+	// climb through whatever happens to sit above the link. At each
+	// folder an ignore that names it beats an entry (a worktree ignored
+	// on its own can still be listed on its repo's entry).
+	dir, top := filepath.Clean(path), roots.top
+	if resolved := evalSymlinksCached(dir); resolved != "" {
+		dir = resolved
+	}
+	if resolved := evalSymlinksCached(top); resolved != "" {
+		top = resolved
+	}
+	for {
+		if m.ignoresRoot(dir) {
+			return true
+		}
+		if m.entryForPath(dir) != nil {
+			return false
+		}
+		if dir == top || !strings.HasPrefix(dir, top+string(filepath.Separator)) || dir == filepath.Dir(dir) {
+			return true
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// ignoresRoot reports whether root is on the ignore list, tolerating the
+// symlink asymmetry between git's physical paths and the logical paths
+// the manifest stores.
+func (m *Manifest) ignoresRoot(root string) bool {
+	for _, ignored := range m.IgnoredPaths {
+		if samePath(ignored, root) {
+			return true
+		}
+	}
+	return false
+}
+
 // isScribeKB reports whether path is the root of a scribe knowledge base,
 // detected by the scribe.yaml marker that `scribe init` always writes.
 // Discovery and extraction both consult this so a KB is never processed as

@@ -598,3 +598,40 @@ func TestMineGrownSessionsRemineSkipReporting(t *testing.T) {
 		t.Fatalf("at threshold: degraded = %v, new no-messages = %v; want silent, %d", degraded, noMsgs, remineSkipMassThreshold)
 	}
 }
+
+// TestMineGrownSessionsRecordsInScopeCount pins the run-record half of
+// #180: remine_candidates counts grown sessions before the scope gate, so
+// on its own it reads as a backlog that never drains. remine_in_scope
+// says how many of them this KB would mine.
+func TestMineGrownSessionsRecordsInScopeCount(t *testing.T) {
+	origStats := runStats
+	runStats = nil
+	t.Cleanup(func() { runStats = origStats; resetRunOutcome() })
+
+	db, dbPath := newCcriderDB(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The session ran inside the KB, which the scope gate always drops.
+	old := time.Now().Add(-48 * time.Hour).Format("2006-01-02 15:04:05.999999999 -0700 MST")
+	row := insertFixtureSession(t, db, "grown", root, 3, old, old, "")
+	insertSeqMessage(t, db, row, "user", "start", 1)
+	insertSeqMessage(t, db, row, "assistant", strings.Repeat("n", 300), 2)
+	insertSeqMessage(t, db, row, "user", strings.Repeat("m", 300), 3)
+	minedAt := time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)
+	logPath := filepath.Join(root, "wiki", "_sessions_log.json")
+	if err := saveJSONMap(logPath, map[string]any{"processed": map[string]any{
+		"grown": map[string]any{"extracted": minedAt, "through_seq": 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &ScribeConfig{CcriderDB: dbPath, SessionMine: SessionMineConfig{RemineMaxPerRun: 1, RemineMinNewChars: 1, RemineQuietHours: 6}}
+	if mined, _ := (&SyncCmd{}).mineGrownSessions(root, cfg); mined != 0 {
+		t.Fatalf("mined %d sessions, want 0", mined)
+	}
+	if runStats["remine_candidates"] != 1 || runStats["remine_in_scope"] != 0 {
+		t.Errorf("remine_candidates = %v, remine_in_scope = %v, want 1 and 0", runStats["remine_candidates"], runStats["remine_in_scope"])
+	}
+}
