@@ -507,6 +507,47 @@ func TestOpenAICompatDropsRejectedTemperature(t *testing.T) {
 	if len(seen) != len(want) || seen[0] != want[0] || seen[1] != want[1] {
 		t.Errorf("requests = %+v, want %+v", seen, want)
 	}
+
+	// The rejection is remembered: the next call omits temperature up front.
+	seen = nil
+	if _, err := p.GenerateJSONSchema(context.Background(), "again", jsonSchemaSpec{Name: "E", Schema: map[string]any{"type": "object"}}); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if len(seen) != 1 || seen[0].temp {
+		t.Errorf("second call requests = %+v, want one without temperature", seen)
+	}
+}
+
+// A format rejection that happens to mention temperature, or a gateway that
+// echoes the request body, must not drop the field.
+func TestRejectsTemperatureIsNarrow(t *testing.T) {
+	mk := func(msg, param string) oaiChatResponse {
+		var r oaiChatResponse
+		r.Error = &struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+			Code    string `json:"code"`
+			Param   string `json:"param"`
+		}{Message: msg, Param: param}
+		return r
+	}
+	cases := []struct {
+		name string
+		resp oaiChatResponse
+		body string
+		want bool
+	}{
+		{"param", mk("Unsupported value", "temperature"), "", true},
+		{"message", mk("temperature must be 1", ""), "", true},
+		{"format error naming temperature", mk("response_format json_schema cannot be combined with temperature", ""), "", false},
+		{"echoed request", mk("prompt too long", ""), `{"temperature":0.3}`, false},
+		{"unparsed body", oaiChatResponse{}, `<html>temperature</html>`, false},
+	}
+	for _, c := range cases {
+		if got := rejectsTemperature(c.resp, c.body); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // A 400 that is not about temperature must not trigger the resend.

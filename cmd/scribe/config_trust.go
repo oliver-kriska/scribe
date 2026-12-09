@@ -66,7 +66,7 @@ const localConfigName = "scribe.local.yaml"
 //     though the key value itself never lives in the repo.
 //   - LLMProviders / LLMModels (top-level + every per-op): the provider
 //     NAME is the last unlocked redirect. A *named* hosted provider
-//     (together/groq/fireworks/huggingface) carries a built-in base URL,
+//     (together/groq/fireworks/huggingface/subq) carries a built-in base URL,
 //     so `provider: together` ships the KB to Together's endpoint with no
 //     base_url to lock — the old "every URL is locked so providers are
 //     safe" reasoning was false once #43 added named providers. Per-op

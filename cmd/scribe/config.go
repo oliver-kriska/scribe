@@ -612,7 +612,7 @@ type SyncConfig struct {
 
 	// DailyOutputTokenCeiling is a hard backstop against runaway spend
 	// on ANY metered provider — anthropic AND hosted OpenAI-compatible
-	// providers (together/groq/fireworks/huggingface/openai-compat).
+	// providers (together/groq/fireworks/huggingface/subq/openai-compat).
 	// When the sum of output_tokens in today's
 	// output/costs/<date>.jsonl across metered (non-local) rows reaches
 	// this number, further metered calls abort with
@@ -930,7 +930,7 @@ type userConfig struct {
 	// fall back to `git config user.name` / user.email.
 	Contributor string `yaml:"contributor,omitempty"`
 	// LLMAPIKey is the hosted-provider API key for OpenAI-compatible
-	// providers (together/groq/fireworks/huggingface/openai-compat).
+	// providers (together/groq/fireworks/huggingface/subq/openai-compat).
 	// It lives HERE — in the per-machine user config — and never in a
 	// KB's scribe.yaml, so a key can't be committed to a shared KB. A
 	// single key covers the common single-provider setup; use

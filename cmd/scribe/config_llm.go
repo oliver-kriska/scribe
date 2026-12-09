@@ -37,7 +37,7 @@ type LLMConfig struct {
 	// want every call to run at, e.g., 16384 across the board.
 	NumCtx int `yaml:"num_ctx"`
 	// BaseURL overrides the OpenAI-compatible endpoint base for hosted
-	// providers (together/groq/fireworks/huggingface/openai-compat).
+	// providers (together/groq/fireworks/huggingface/subq/openai-compat).
 	// Required for provider: openai-compat; optional for the named
 	// providers, which carry a built-in default. Must include the /v1
 	// path segment, e.g. https://api.together.xyz/v1. NEVER put an API

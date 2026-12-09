@@ -34,6 +34,7 @@ import (
 	neturl "net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -435,6 +436,9 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 		Temperature: &hostedTemperature,
 		MaxTokens:   maxTok,
 	}
+	if _, fixed := fixedSamplerModels.Load(p.baseURL + "|" + p.model); fixed {
+		reqBody.Temperature = nil
+	}
 
 	// Ordered response_format tiers, tightest first. schema implies the
 	// json_object fallback; plain (nil) is always the floor.
@@ -469,6 +473,11 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 			logMsg("llm", "%s: endpoint rejected temperature=%g — retrying with the model's default", p.providerName, *reqBody.Temperature)
 			reqBody.Temperature = nil
 			content, resp, status, body, err = p.postChat(ctx, reqBody)
+			if err == nil && status < 400 {
+				// Remember it only once the resend proved the field was the
+				// problem, so a misread error costs one call, not the run.
+				fixedSamplerModels.Store(p.baseURL+"|"+p.model, struct{}{})
+			}
 		}
 		if err != nil {
 			return "", oaiChatResponse{}, err
@@ -586,18 +595,28 @@ func (p *openaiCompatProvider) postChat(ctx context.Context, reqBody oaiChatRequ
 // instead (see rejectsTemperature).
 var hostedTemperature = 0.3
 
+// fixedSamplerModels remembers "baseURL|model" pairs that rejected the
+// temperature field, so later calls in this process omit it up front instead
+// of paying a 400 per call.
+var fixedSamplerModels sync.Map
+
 // rejectsTemperature reports whether a 400 is the endpoint refusing the
 // temperature field, e.g. SubQ Savant's {"code":"unsupported_value",
-// "param":"temperature","message":"'temperature' must be 1."}.
-func rejectsTemperature(resp oaiChatResponse, body string) bool {
-	if resp.Error != nil && strings.EqualFold(resp.Error.Param, "temperature") {
+// "param":"temperature","message":"'temperature' must be 1."}. It reads only
+// the parsed error object: the raw body can echo the request (which always
+// carries "temperature"), and an error about response_format is left to the
+// format cascade. An error that is not OpenAI-shaped ({"error":"..."},
+// {"detail":"..."}) is not detected; such an endpoint needs
+// openai-compat with a model that accepts temperature.
+func rejectsTemperature(resp oaiChatResponse, _ string) bool {
+	if resp.Error == nil {
+		return false
+	}
+	if strings.EqualFold(resp.Error.Param, "temperature") {
 		return true
 	}
-	hay := strings.ToLower(body)
-	if resp.Error != nil {
-		hay += " " + strings.ToLower(resp.Error.Message)
-	}
-	return strings.Contains(hay, "temperature")
+	msg := strings.ToLower(resp.Error.Message)
+	return strings.Contains(msg, "temperature") && !strings.Contains(msg, "response_format") && !strings.Contains(msg, "schema")
 }
 
 // responseFmtLabel names a response_format tier for the fallback log line.

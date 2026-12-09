@@ -14,7 +14,8 @@ package main
 //	BENCH_TASK        preflight | pass2 | session
 //	BENCH_PROVIDER    hosted provider name (default together; subq, groq, …)
 //	BENCH_MODELS      comma-separated model ids of that provider
-//	BENCH_ROOT        scratch KB root holding a copy of scribe.yaml; the cost
+//	BENCH_ROOT        scratch KB root holding a copy of scribe.yaml (drop any
+//	                  llm.base_url / api_key_env: they apply to every provider); the cost
 //	                  ledger rows land here, never in the real KB
 //	BENCH_SRC_KB      real KB for pass2 inputs (raw/articles + output/absorb-plans)
 //	BENCH_PASS2_ITEMS slug:entityIdx,... (pass2)
@@ -178,6 +179,9 @@ func benchProvider() string {
 
 func TestBenchTogether(t *testing.T) {
 	models, reps, root := benchEnv(t)
+	if !isHostedProvider(benchProvider()) {
+		t.Fatalf("BENCH_PROVIDER %q is not a hosted provider", benchProvider())
+	}
 	switch task := os.Getenv("BENCH_TASK"); task {
 	case "preflight":
 		schema := jsonSchemaSpec{Name: "Probe", Schema: map[string]any{

@@ -221,7 +221,7 @@ sync:
 
   # daily_output_token_ceiling: hard backstop against runaway spend on
   # ANY metered provider — anthropic AND hosted OpenAI-compatible
-  # providers (together/groq/fireworks/huggingface/openai-compat). When
+  # providers (together/groq/fireworks/huggingface/subq/openai-compat). When
   # today's metered output_tokens cross this number, further metered
   # calls abort with ErrDailyBudgetExhausted; sync's outer loop logs and
   # exits 0 so cron doesn't crashloop. Local Ollama calls are exempt
