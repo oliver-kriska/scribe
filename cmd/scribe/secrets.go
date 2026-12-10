@@ -247,9 +247,10 @@ var secretRules = []secretRule{
 // regexTarget="secret" semantics): obvious placeholders never fire.
 var secretPlaceholderRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^(?:x{3,}|\*{3,}|\.{3,}|0{8,}|(?:your|my|sample|test|dummy|fake|example|placeholder|changeme|redacted|todo)[\w-]*)$`),
-	regexp.MustCompile(`^<[^>]{1,64}>$`),                   // <your-api-key>
-	regexp.MustCompile(`^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$`), // $API_KEY / ${API_KEY}
-	regexp.MustCompile(`^\{\{[ \t]*[\w ().|]+[ \t]*\}\}$`), // {{ template }}
+	regexp.MustCompile(`^<[^>]{1,64}>$`),                               // <your-api-key>
+	regexp.MustCompile(`(?i)^(?:pass|passwd|password|pwd|pw|secret)$`), // user:pass@host in docs
+	regexp.MustCompile(`^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$`),             // $API_KEY / ${API_KEY}
+	regexp.MustCompile(`^\{\{[ \t]*[\w ().|]+[ \t]*\}\}$`),             // {{ template }}
 }
 
 // secretStopwords are exact known-fake values (the canonical AWS doc

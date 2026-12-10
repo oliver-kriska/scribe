@@ -74,6 +74,8 @@ func TestScanIgnoresPlaceholdersAndAllows(t *testing.T) {
 		{"xxx password in url", "postgres://user:xxxx@localhost/db"},
 		{"env var in url", "https://user:${DB_PASS}@host.example.com"},
 		{"angle placeholder", "https://api:<your-token-here>@example.com"},
+		{"doc placeholder password", "Reject userinfo in URLs (https://user:pass@host)"},
+		{"doc placeholder password word", "redis://default:password@localhost:6379"},
 		{"scribe allow marker", "real-looking " + fakeAWSKey() + " <!-- scribe:allow -->"},
 		{"gitleaks allow marker", "real-looking " + fakeAWSKey() + " # gitleaks:allow"},
 		{"prose without tokens", "Set api_key in scribe.yaml before the first sync run."},
