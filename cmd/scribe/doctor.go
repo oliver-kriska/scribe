@@ -1001,6 +1001,9 @@ func checkCron(root string) []check {
 		}
 	}
 	out = append(out, cronPlistDriftRow(jobs))
+	if row, ok := cronSkipLargeRow(jobs); ok {
+		out = append(out, row)
+	}
 	// KB-scope headline (issue #27 item 1): the agents above are a single
 	// KB-agnostic set (issue #26) shared by every registered KB, so a bare
 	// "loaded" is false confidence on a KB that isn't actually served.
@@ -1127,6 +1130,33 @@ func cronPlistDriftRow(jobs []cronJob) check {
 		Detail: strings.Join(parts, ", "),
 		Fix:    fix,
 	}
+}
+
+// cronSkipLargeRow warns when the installed sync-sessions plist still passes
+// --skip-large while the current default no longer does (#182). A stamped
+// plist is rewritten by the upgrade refresh, but an unstamped (pre-stamping)
+// or hand-edited one is never touched, so on those installs sessions over 300
+// messages are never mined and the pending count never drains. Pure file
+// read, inside doctor's budget.
+func cronSkipLargeRow(jobs []cronJob) (check, bool) {
+	for _, job := range jobs {
+		if job.Name != "sync-sessions" || strings.Contains(job.Command, "--skip-large") {
+			continue
+		}
+		data, err := os.ReadFile(plistPath(job.Name))
+		if err != nil || !strings.Contains(string(data), " --skip-large") {
+			return check{}, false
+		}
+		if plistStampState(string(data), renderPlist(job)) != handEditedState {
+			return check{}, false // stamped: the upgrade refresh rewrites it
+		}
+		return check{
+			Section: "cron", Name: "large-sessions", Status: statusWarn,
+			Detail: plistLabel(job.Name) + " still passes --skip-large, and upgrades leave it alone (unstamped or hand-edited): sessions over 300 messages are never mined",
+			Fix:    "scribe cron install --force  (or keep --skip-large if you skip large sessions on purpose)",
+		}, true
+	}
+	return check{}, false
 }
 
 // cronScopeCheck answers the question the per-agent rows can't post-#26
