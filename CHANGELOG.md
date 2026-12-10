@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.7] — 2026-12-10
+
+A daily spending cap in dollars, `sources.exclude` for a folder inside a
+project, and an absorb stopped by the budget now resumes where it
+stopped.
+
 ### Added
 
 - **`sync.daily_cost_ceiling_usd`.** A daily backstop in dollars, read
