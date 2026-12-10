@@ -424,13 +424,23 @@ ceiling (Anthropic and hosted providers)</h3>
 project. On a paid provider, cap them in <code>scribe.yaml</code>
 first:</p>
 <pre class="yaml"><code>sync:
-  daily_output_token_ceiling: 2000000</code></pre>
-<p>When today's metered output tokens cross the ceiling, further paid
-calls abort and the run exits 0. Local Ollama calls are exempt.
-<code>scribe doctor</code> warns while no ceiling is set. A machine-wide
-ceiling summed across every registered KB goes in
+  daily_output_token_ceiling: 2000000
+  daily_cost_ceiling_usd: 2.00</code></pre>
+<p>When today's metered output tokens or dollars cross either ceiling,
+further paid calls abort and the run exits 0. Local Ollama calls are
+exempt. The dollar ceiling sums <code>cost_usd</code> from the cost
+ledger, so it also catches a day of input-heavy calls that the token
+ceiling misses. It counts a hosted model only once
+<code>llm.pricing</code> prices it, and <code>scribe doctor</code> names
+any unpriced model under a dollar ceiling. On a Claude subscription, the
+<code>claude -p</code> cost it reads is notional.
+<code>scribe doctor</code> warns while no token ceiling is set.
+Machine-wide ceilings summed across every registered KB go in
 <code>~/.config/scribe/config.yaml</code> as
-<code>daily_output_token_ceiling</code>.</p>
+<code>daily_output_token_ceiling</code> and
+<code>daily_cost_ceiling_usd</code>.</p>
+<p>A paid absorb stopped by a ceiling or a rate limit resumes on the
+next run with only the pages it had not written yet.</p>
 <p>Continue with either provider:</p>
 <pre class="sh"><code>cd &quot;$KB&quot;
 scribe skill install
@@ -528,7 +538,8 @@ Example:</p>
       input: 0.30
       output: 1.00
 sync:
-  daily_output_token_ceiling: 2000000</code></pre>
+  daily_output_token_ceiling: 2000000
+  daily_cost_ceiling_usd: 2.00</code></pre>
 <p>Named providers (<code>together</code>, <code>groq</code>,
 <code>fireworks</code>, <code>huggingface</code>, <code>subq</code>)
 have built-in base URLs. Use <code>provider: openai-compat</code> plus
@@ -598,7 +609,10 @@ personal/client repositories out with shared
 <code>sources.exclude</code> entries in the gitignored
 <code>scribe.local.yaml</code>. Local source lists are unioned with the
 shared ones, so a local file can add exclusions but never remove a
-shared one.</p>
+shared one. An exclude can also name a folder inside an approved
+project, such as one <code>.claude/research</code> subfolder: scribe
+stops collecting it, and holds copies it collected earlier back from
+absorb. Pages already absorbed from it stay.</p>
 <p>Init creates the scaffold commit before skills or later config edits,
 so commit those additions and publish the private repository:</p>
 <pre class="sh"><code>git add scribe.yaml .claude/skills .agents/skills

@@ -215,12 +215,21 @@ provider, cap them in `scribe.yaml` first:
 ```yaml
 sync:
   daily_output_token_ceiling: 2000000
+  daily_cost_ceiling_usd: 2.00
 ```
 
-When today's metered output tokens cross the ceiling, further paid calls abort
-and the run exits 0. Local Ollama calls are exempt. `scribe doctor` warns while
-no ceiling is set. A machine-wide ceiling summed across every registered KB goes
-in `~/.config/scribe/config.yaml` as `daily_output_token_ceiling`.
+When today's metered output tokens or dollars cross either ceiling, further
+paid calls abort and the run exits 0. Local Ollama calls are exempt. The dollar
+ceiling sums `cost_usd` from the cost ledger, so it also catches a day of
+input-heavy calls that the token ceiling misses. It counts a hosted model only
+once `llm.pricing` prices it, and `scribe doctor` names any unpriced model
+under a dollar ceiling. On a Claude subscription, the `claude -p` cost it reads
+is notional. `scribe doctor` warns while no token ceiling is set. Machine-wide
+ceilings summed across every registered KB go in `~/.config/scribe/config.yaml`
+as `daily_output_token_ceiling` and `daily_cost_ceiling_usd`.
+
+A paid absorb stopped by a ceiling or a rate limit resumes on the next run
+with only the pages it had not written yet.
 
 Continue with either provider:
 
@@ -320,6 +329,7 @@ llm:
       output: 1.00
 sync:
   daily_output_token_ceiling: 2000000
+  daily_cost_ceiling_usd: 2.00
 ```
 
 Named providers (`together`, `groq`, `fireworks`, `huggingface`, `subq`) have
@@ -397,7 +407,10 @@ sources:
 of checkout location. Keep personal/client repositories out with shared
 `sources.exclude` rules, or add per-person `sources.exclude` entries in the
 gitignored `scribe.local.yaml`. Local source lists are unioned with the shared
-ones, so a local file can add exclusions but never remove a shared one.
+ones, so a local file can add exclusions but never remove a shared one. An
+exclude can also name a folder inside an approved project, such as one
+`.claude/research` subfolder: scribe stops collecting it, and holds copies it
+collected earlier back from absorb. Pages already absorbed from it stay.
 
 Init creates the scaffold commit before skills or later config edits, so commit
 those additions and publish the private repository:
