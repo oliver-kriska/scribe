@@ -629,6 +629,13 @@ type SyncConfig struct {
 	// budget sum itself now counts every metered provider regardless of
 	// which key names the limit — see effectiveOutputTokenCeiling.
 	DailyAnthropicOutputTokenCeiling int64 `yaml:"daily_anthropic_output_token_ceiling"`
+	// DailyCostCeilingUSD stops metered calls once today's cost_usd in the
+	// cost ledger reaches this many dollars. It catches spend the token
+	// ceiling misses, such as huge prompts with small replies. Rows from a
+	// model with no pricing entry add nothing. claude -p rows count the
+	// total_cost_usd the CLI reports, which is notional on a Pro/Max
+	// subscription. Zero (default) = off. See checkCostBudget.
+	DailyCostCeilingUSD float64 `yaml:"daily_cost_ceiling_usd"`
 }
 
 type DeepConfig struct {
@@ -956,6 +963,9 @@ type userConfig struct {
 	// not in any KB's scribe.yaml, so one KB can't set the machine budget
 	// for the others. Zero = disabled. See budget.go.
 	DailyOutputTokenCeiling int64 `yaml:"daily_output_token_ceiling,omitempty"`
+	// DailyCostCeilingUSD is the machine-wide dollar ceiling, summed over
+	// every registered KB's cost ledger (see checkCostBudget). Zero = off.
+	DailyCostCeilingUSD float64 `yaml:"daily_cost_ceiling_usd,omitempty"`
 	// IntegrationTokens maps a pull-adapter name (pinboard, …) to its API
 	// token, and `claude` to a `claude setup-token` OAuth token for cron runs
 	// (claudeCommandEnv). It lives HERE — the per-machine user config — and never in a

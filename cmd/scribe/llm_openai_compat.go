@@ -334,7 +334,7 @@ func (p *openaiCompatProvider) generate(ctx context.Context, prompt string, opts
 	// config per call mirrors anthropicProvider.Generate; the budget
 	// check no-ops on empty root or a zero ceiling.
 	if cfg := loadConfig(p.root); cfg != nil {
-		if err := checkBudget(p.root, effectiveOutputTokenCeiling(cfg.Sync)); err != nil {
+		if err := checkBudgets(p.root, cfg.Sync); err != nil {
 			return "", err
 		}
 	}

@@ -140,7 +140,7 @@ func (a *anthropicProvider) Generate(ctx context.Context, prompt string) (string
 	// Generate paths (ollamaProvider) skip this — the ceiling tracks
 	// metered (anthropic + hosted) spend only.
 	if cfg := loadConfig(a.root); cfg != nil {
-		if err := checkBudget(a.root, effectiveOutputTokenCeiling(cfg.Sync)); err != nil {
+		if err := checkBudgets(a.root, cfg.Sync); err != nil {
 			return "", err
 		}
 	}

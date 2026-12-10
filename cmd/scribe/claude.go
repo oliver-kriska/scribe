@@ -241,7 +241,7 @@ func realRunClaude(ctx context.Context, root, prompt, model string, tools []stri
 	// Falls open (no error) when the knob is zero or the env bypass
 	// is set — same shape as the rate-limit safety net below.
 	if cfg := loadConfig(root); cfg != nil {
-		if err := checkBudget(root, effectiveOutputTokenCeiling(cfg.Sync)); err != nil {
+		if err := checkBudgets(root, cfg.Sync); err != nil {
 			return "", err
 		}
 	}

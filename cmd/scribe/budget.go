@@ -42,7 +42,7 @@ import (
 // metered output-token sum has reached the configured ceiling.
 // Errors-Is matches via errors.Is, so callers can branch the same way
 // they branch on ErrRateLimit.
-var ErrDailyBudgetExhausted = errors.New("daily metered output-token ceiling reached")
+var ErrDailyBudgetExhausted = errors.New("daily metered budget ceiling reached")
 
 // localProviders are the free, on-device backends exempt from the daily
 // output-token ceiling. Everything else (anthropic + hosted OpenAI-
@@ -81,6 +81,7 @@ type budgetCache struct {
 	lastRefresh time.Time
 	day         string // YYYY-MM-DD the cache is for
 	usedTokens  int64
+	usedUSD     float64
 }
 
 var budgetState budgetCache
@@ -120,6 +121,40 @@ func checkBudget(root string, limit int64) error {
 	return nil
 }
 
+// checkBudgets runs every configured daily ceiling for one metered call:
+// the output-token ceiling (checkBudget) and the dollar ceiling
+// (checkCostBudget). Call sites use this, not the two halves.
+func checkBudgets(root string, sc SyncConfig) error {
+	if err := checkBudget(root, effectiveOutputTokenCeiling(sc)); err != nil {
+		return err
+	}
+	return checkCostBudget(root, sc.DailyCostCeilingUSD)
+}
+
+// checkCostBudget returns ErrDailyBudgetExhausted once today's metered
+// cost_usd reaches the per-KB limit, or the machine-wide
+// daily_cost_ceiling_usd from the user config summed across registered
+// KBs. The output-token ceiling misses spend that is mostly input tokens:
+// on 2026-12-10 one absorb sent 433 calls of ~200k input tokens each,
+// about $11.6, before the token ceiling tripped. Zero disables each half;
+// SCRIBE_BYPASS_BUDGET=1 bypasses both.
+func checkCostBudget(root string, limitUSD float64) error {
+	if os.Getenv(budgetBypassEnv) == "1" {
+		return nil
+	}
+	if limitUSD > 0 {
+		if used := getDailyMeteredUsage(root).usd; used >= limitUSD {
+			return fmt.Errorf("%w: spent $%.2f / daily_cost_ceiling_usd $%.2f", ErrDailyBudgetExhausted, used, limitUSD)
+		}
+	}
+	if mlimit := loadUserConfig().DailyCostCeilingUSD; mlimit > 0 {
+		if used := getMachineDailyMeteredUsage().usd; used >= mlimit {
+			return fmt.Errorf("%w: machine-wide spent $%.2f / daily_cost_ceiling_usd $%.2f (across all registered KBs)", ErrDailyBudgetExhausted, used, mlimit)
+		}
+	}
+	return nil
+}
+
 // machineOutputTokenCeiling reads the per-machine daily ceiling from the
 // user config (~/.config/scribe/config.yaml). Zero = disabled.
 func machineOutputTokenCeiling() int64 {
@@ -135,15 +170,21 @@ func machineOutputTokenCeiling() int64 {
 // empty Provider on a CostEntry observed today is almost certainly an
 // anthropic call from a binary built before this field landed.
 func getDailyMeteredOutputTokens(root string) int64 {
+	return getDailyMeteredUsage(root).outputTokens
+}
+
+// getDailyMeteredUsage is the cached per-KB read behind both ceilings.
+func getDailyMeteredUsage(root string) meteredUsage {
 	today := time.Now().UTC().Format("2006-01-02")
 	budgetState.mu.Lock()
 	defer budgetState.mu.Unlock()
 	if budgetState.day == today && time.Since(budgetState.lastRefresh) < budgetCacheTTL {
-		return budgetState.usedTokens
+		return meteredUsage{outputTokens: budgetState.usedTokens, usd: budgetState.usedUSD}
 	}
-	used := readDailyMeteredOutputTokens(root, today)
+	used := readDailyMeteredUsage(root, today)
 	budgetState.day = today
-	budgetState.usedTokens = used
+	budgetState.usedTokens = used.outputTokens
+	budgetState.usedUSD = used.usd
 	budgetState.lastRefresh = time.Now()
 	return used
 }
@@ -160,18 +201,27 @@ var machineBudgetState budgetCache
 // the hot path. registeredKBs() already dedups by absolute path, so no KB
 // is double-counted.
 func getMachineDailyMeteredOutputTokens() int64 {
+	return getMachineDailyMeteredUsage().outputTokens
+}
+
+// getMachineDailyMeteredUsage is the cached machine-wide read behind both
+// ceilings.
+func getMachineDailyMeteredUsage() meteredUsage {
 	today := time.Now().UTC().Format("2006-01-02")
 	machineBudgetState.mu.Lock()
 	defer machineBudgetState.mu.Unlock()
 	if machineBudgetState.day == today && time.Since(machineBudgetState.lastRefresh) < budgetCacheTTL {
-		return machineBudgetState.usedTokens
+		return meteredUsage{outputTokens: machineBudgetState.usedTokens, usd: machineBudgetState.usedUSD}
 	}
-	var sum int64
+	var sum meteredUsage
 	for _, kb := range registeredKBs() {
-		sum += readDailyMeteredOutputTokens(kb, today)
+		u := readDailyMeteredUsage(kb, today)
+		sum.outputTokens += u.outputTokens
+		sum.usd += u.usd
 	}
 	machineBudgetState.day = today
-	machineBudgetState.usedTokens = sum
+	machineBudgetState.usedTokens = sum.outputTokens
+	machineBudgetState.usedUSD = sum.usd
 	machineBudgetState.lastRefresh = time.Now()
 	return sum
 }
@@ -182,15 +232,29 @@ func getMachineDailyMeteredOutputTokens() int64 {
 // providers, and empty-provider legacy rows all count. Missing file
 // returns zero. Corrupted lines are skipped silently.
 func readDailyMeteredOutputTokens(root, day string) int64 {
+	return readDailyMeteredUsage(root, day).outputTokens
+}
+
+// meteredUsage is one day's metered spend: output tokens (the token
+// ceiling) and cost_usd (the dollar ceiling).
+type meteredUsage struct {
+	outputTokens int64
+	usd          float64
+}
+
+// readDailyMeteredUsage sums output_tokens and cost_usd over today's
+// metered rows. Rows without cost_usd (a model with no pricing entry) add
+// nothing to the dollar sum.
+func readDailyMeteredUsage(root, day string) meteredUsage {
+	var sum meteredUsage
 	if root == "" {
-		return 0
+		return sum
 	}
 	path := filepath.Join(root, "output", "costs", day+".jsonl")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0
+		return sum
 	}
-	var sum int64
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -204,7 +268,10 @@ func readDailyMeteredOutputTokens(root, day string) int64 {
 			continue
 		}
 		if ce.OutputTokens != nil {
-			sum += *ce.OutputTokens
+			sum.outputTokens += *ce.OutputTokens
+		}
+		if ce.CostUSD != nil {
+			sum.usd += *ce.CostUSD
 		}
 	}
 	return sum
@@ -218,6 +285,7 @@ func resetBudgetCacheForTest() {
 		s.lastRefresh = time.Time{}
 		s.day = ""
 		s.usedTokens = 0
+		s.usedUSD = 0
 		s.mu.Unlock()
 	}
 }

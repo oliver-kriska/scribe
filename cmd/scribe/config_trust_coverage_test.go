@@ -69,6 +69,7 @@ var nonSensitiveAllowlist = map[string]bool{
 	"Sync.AlwaysPullBeforeSync":             true,
 	"Sync.DailyAnthropicOutputTokenCeiling": true,
 	"Sync.DailyOutputTokenCeiling":          true,
+	"Sync.DailyCostCeilingUSD":              true, // same call as the token ceiling: a pushed value only moves where cron stops
 
 	"Deep.BatchMax": true,
 

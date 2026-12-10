@@ -114,7 +114,7 @@ func (s *SyncCmd) extract(root string, manifest *Manifest) (int, error) {
 					return err
 				}
 				if errors.Is(err, ErrDailyBudgetExhausted) {
-					logMsg("sync", " [%s] daily anthropic budget ceiling reached — stopping extraction (%v)", entry.Name, err)
+					logMsg("sync", " [%s] daily budget ceiling reached — stopping extraction (%v)", entry.Name, err)
 					mu.Lock()
 					rateLimited = true
 					mu.Unlock()
