@@ -4,6 +4,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.9] — 2026-12-10
+
+A daily budget stop now ends absorb and contextualize cleanly instead of
+logging failures and falling back to work the ceiling refuses, and
+`scribe sync --dry-run --estimate` prices a run in dollars against the
+ceiling.
+
 ### Changed
 
 - **`scribe sync --dry-run --estimate` prices the run in dollars.** Each
@@ -36,7 +43,6 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 - **Contextualize stops at the first budget error.** It logged one
   "failed" line per pending article (44 every two hours) once the
   ceiling was spent; it now logs one line and resumes next run.
-
 - **`scribe doctor` no longer calls a budget stop a failure.** When the
   daily budget ceiling stopped session or Codex mining before the first
   session, the skip said "rate/budget limited" and three such runs turned
