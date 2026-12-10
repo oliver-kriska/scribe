@@ -13,7 +13,7 @@ You are Pass 2 of a two-pass absorb running in **JSON-envelope mode**. You do NO
 
 ## Raw article body
 
-The full raw article is inlined between the markers below. Focus on the sections relevant to **{{ENTITY_LABEL}}**; skim the rest for context.
+The raw article is inlined between the markers below: the whole article, or for a long source an excerpt (the part about **{{ENTITY_LABEL}}**, plus passages around its key claims) that opens with a bracketed note. Focus on the sections relevant to **{{ENTITY_LABEL}}**; skim the rest for context. Quote only wording that appears below.
 
 <<<RAW_ARTICLE_BEGIN>>>
 {{RAW_BODY}}

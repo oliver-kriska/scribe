@@ -335,7 +335,8 @@ func (s *SyncCmd) absorbDenseTwoPass(root, rawFile, rawName string) error {
 
 	ctx := context.Background()
 
-	if err := s.runPass1(ctx, root, rawFile, rawName, planFile, cfg.Absorb); err != nil {
+	pass1Chunks, err := s.runPass1(ctx, root, rawFile, rawName, planFile, cfg.Absorb)
+	if err != nil {
 		return err
 	}
 
@@ -354,7 +355,7 @@ func (s *SyncCmd) absorbDenseTwoPass(root, rawFile, rawName string) error {
 	}
 	logMsg("sync", "pass1 planned %d entities for %s", len(plan.Entities), rawName)
 
-	run, ctx, err := s.preparePass2(ctx, root, rawFile, rawName, planFile, planBytes, plan, cfg)
+	run, ctx, err := s.preparePass2(ctx, root, rawFile, rawName, planFile, planBytes, plan, pass1Chunks, cfg)
 	if err != nil {
 		return err
 	}
@@ -366,7 +367,9 @@ func (s *SyncCmd) absorbDenseTwoPass(root, rawFile, rawName string) error {
 // when a TOC sidecar qualifies the article, else the whole-article path. A
 // non-rate-limit chaptered failure falls back to the whole-article path so the
 // article still absorbs; rate-limit / budget signals propagate unchanged.
-func (s *SyncCmd) runPass1(ctx context.Context, root, rawFile, rawName, planFile string, absorbCfg AbsorbConfig) error {
+// It returns the chunks the chaptered path planned from (nil otherwise), so
+// pass 2 resolves each entity's SourceChapter against the same slices.
+func (s *SyncCmd) runPass1(ctx context.Context, root, rawFile, rawName, planFile string, absorbCfg AbsorbConfig) ([]Chunk, error) {
 	// Phase 3A.5 chaptered path: when a TOC sidecar exists with at
 	// least cfg.Absorb.ChapterThreshold chapters, fan pass-1 out
 	// across chapters in parallel and merge the per-chapter plans.
@@ -375,34 +378,38 @@ func (s *SyncCmd) runPass1(ctx context.Context, root, rawFile, rawName, planFile
 	if chaptered, chunks, _ := shouldAbsorbChaptered(rawFile, absorbCfg); chaptered {
 		err := s.runPass1Chaptered(ctx, root, rawFile, rawName, chunks, absorbCfg, planFile)
 		if err == nil {
-			return nil
+			return chunks, nil
 		}
 		if errors.Is(err, ErrRateLimit) || errors.Is(err, ErrDailyBudgetExhausted) {
-			return err
+			return nil, err
 		}
 		// Chapter pass had a non-rate-limit failure — fall back
 		// to whole-article pass-1 so the article still absorbs.
 		logMsg("sync", "chaptered pass1 failed for %s (%v); falling back to whole-article pass1", rawName, err)
-		return s.runPass1Whole(ctx, root, rawFile, planFile, absorbCfg)
+		return nil, s.runPass1Whole(ctx, root, rawFile, planFile, absorbCfg)
 	}
-	return s.runPass1Whole(ctx, root, rawFile, planFile, absorbCfg)
+	return nil, s.runPass1Whole(ctx, root, rawFile, planFile, absorbCfg)
 }
 
 // pass2Run carries the resolved pass-2 configuration shared by every
 // per-entity goroutine in runPass2.
 type pass2Run struct {
-	root        string
-	rawFile     string
-	planFile    string
-	domain      string
-	model       string
-	timeout     time.Duration
-	tools       []string
-	parallel    int
-	jsonMode    bool
-	provider    llmProviderGenerator
-	rawBody     string // inlined raw article body (json mode only)
-	planJSON    string // inlined plan JSON (json mode only)
+	root     string
+	rawFile  string
+	planFile string
+	domain   string
+	model    string
+	timeout  time.Duration
+	tools    []string
+	parallel int
+	jsonMode bool
+	provider llmProviderGenerator
+	rawBody  string // inlined raw article body (json mode only)
+	planJSON string // inlined plan JSON (json mode only)
+	// rawChunks and maxRawChars bound rawBody per entity (pass2RawBodyFor);
+	// rawChunks is set only when rawBody exceeds maxRawChars.
+	rawChunks   []Chunk
+	maxRawChars int
 	mergedFacts *MergedFacts
 	// carrySections is absorb.carry_sections and carryMinShrink its gate
 	// (see carryOverwriteFrom).
@@ -414,7 +421,7 @@ type pass2Run struct {
 // For the json-mode path it constructs the provider, preloads the raw body
 // and plan JSON, and tags the returned context with num_ctx so every parallel
 // goroutine inherits it. Returns the (possibly num_ctx-tagged) context.
-func (s *SyncCmd) preparePass2(ctx context.Context, root, rawFile, rawName, planFile string, planBytes []byte, plan absorbPlan, cfg *ScribeConfig) (pass2Run, context.Context, error) {
+func (s *SyncCmd) preparePass2(ctx context.Context, root, rawFile, rawName, planFile string, planBytes []byte, plan absorbPlan, pass1Chunks []Chunk, cfg *ScribeConfig) (pass2Run, context.Context, error) {
 	// Pass 2: one wiki page per entity. Runs in parallel with SetLimit to
 	// throttle concurrent claude -p invocations (each entity gets its own
 	// process). Two entities writing to the same wiki file would race, so
@@ -456,7 +463,12 @@ func (s *SyncCmd) preparePass2(ctx context.Context, root, rawFile, rawName, plan
 			return pass2Run{}, ctx, fmt.Errorf("pass2 json: read raw article: %w", err)
 		}
 		run.rawBody = string(data)
-		run.planJSON = string(planBytes)
+		run.planJSON = pass2PlanForPrompt(string(planBytes), plan)
+		run.maxRawChars = cfg.Absorb.MaxSinglePassChars
+		if run.maxRawChars > 0 && len(run.rawBody) > run.maxRawChars {
+			run.rawChunks = pass1Chunks
+			logMsg("sync", "pass2 json: %s is %d chars — each entity gets an excerpt of at most %d (absorb.max_single_pass_chars)", rawName, len(run.rawBody), run.maxRawChars)
+		}
 		logMsg("sync", "pass2 mode=json provider=%s model=%s num_ctx=%d", run.provider.Name(), pass2Model, cfg.Absorb.Pass2NumCtx)
 		// Tag parent ctx so every parallel pass-2 goroutine inherits the
 		// num_ctx. Anthropic providers ignore the value; Ollama reads it
@@ -622,7 +634,7 @@ func (s *SyncCmd) buildPass2Prompt(run pass2Run, ent absorbEntity) (string, erro
 	}
 	if run.jsonMode {
 		promptName = "absorb-pass2-json.md"
-		vars["RAW_BODY"] = run.rawBody
+		vars["RAW_BODY"] = pass2RawBodyFor(run.rawBody, run.rawChunks, run.maxRawChars, ent)
 		vars["PLAN_JSON"] = run.planJSON
 		// Many local models lack date awareness and hallucinate
 		// `created:` values from training-data era. Inline today's

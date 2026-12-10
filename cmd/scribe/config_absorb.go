@@ -41,8 +41,10 @@ type AbsorbConfig struct {
 	Pass2Parallel          int    `yaml:"pass2_parallel"`
 	SinglePassTimeoutMin   int    `yaml:"single_pass_timeout_min"`
 	// MaxSinglePassChars bounds the raw body inlined into the single-pass
-	// absorb prompt (bytes, cut on a rune boundary; 0 = unbounded). The
-	// dense-article fallback to single-pass is the usual offender.
+	// absorb prompt, the whole-article pass-1 prompt, and each json-mode
+	// pass-2 prompt (bytes, cut on a rune boundary; 0 = unbounded). Over it,
+	// pass 2 inlines the entity's chapter or a window around its first
+	// mention, plus windows around its key claims (pass2RawBodyFor).
 	MaxSinglePassChars int `yaml:"max_single_pass_chars"`
 	// CarrySections: when re-absorb overwrites a page, re-add `##` sections
 	// the new page dropped and doesn't cover elsewhere. "report" (default)
