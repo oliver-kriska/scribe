@@ -4,6 +4,35 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **`sync.daily_cost_ceiling_usd`.** A daily backstop in dollars, read
+  from `cost_usd` in the cost ledger; the machine-wide twin goes in
+  `~/.config/scribe/config.yaml`. The output-token ceiling misses spend
+  that is almost all input: on 2026-12-10 one absorb sent 433 calls of
+  ~200k input tokens each before it tripped. Hosted models need a
+  `pricing` entry to count, and `claude -p` rows count the cost the CLI
+  reports, which is notional on a subscription. Off by default.
+- **`sources.exclude` works inside a project.** A path under a project's
+  `.claude/research` keeps just that folder out: its files are not
+  collected, and copies collected earlier are held back from absorb and
+  contextualize (and from the pending counts in `scribe status`) instead
+  of being stamped, so removing the pattern releases them. Collection now
+  also records `source_path` in research files that bring their own
+  frontmatter. Patterns are paths on this machine, and pages already
+  absorbed from an excluded folder stay.
+
+### Fixed
+
+- **An absorb stopped partway through resumes instead of starting over.**
+  A json-mode absorb that hit the daily budget or a rate limit in pass 2
+  redid pass 1, the facts pass and every page on the next run, so an
+  article whose pages cost more than one day's budget never finished and
+  used the whole budget each day. A checkpoint in
+  `output/absorb-progress/` (keyed by the source content and the plan)
+  now lets the next run write only the missing pages. A resume that
+  writes nothing drops the checkpoint and plans again.
+
 ## [0.7.6] — 2026-12-10
 
 Absorb no longer pays for a long source once per page it writes, the

@@ -473,6 +473,32 @@ func deriveResearchTitle(flatName string) string {
 // unchanged copy already exists. The idempotency check skips a source whose
 // bytes are unchanged so a mere mtime bump (git checkout, rsync, touch) does
 // not clobber the contextualize enrichment and force a re-contextualize.
+// researchDestName is the raw/articles name a research file gets: the
+// project name plus its path under .claude/research, flattened.
+func researchDestName(pname, rel string) string {
+	return fmt.Sprintf("research-%s-%s", pname, strings.ReplaceAll(rel, string(filepath.Separator), "-"))
+}
+
+// ensureSourcePath adds a source_path line to content's frontmatter when it
+// has none. Content without a closed frontmatter block is returned as is.
+func ensureSourcePath(content, sourcePath string) string {
+	trimmed := strings.TrimLeft(content, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "---\n") {
+		return content
+	}
+	rest := trimmed[len("---\n"):]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return content
+	}
+	for line := range strings.SplitSeq(rest[:end], "\n") {
+		if strings.HasPrefix(line, "source_path:") {
+			return content
+		}
+	}
+	return "---\n" + fmt.Sprintf("source_path: %q\n", sourcePath) + rest
+}
+
 func (s *SyncCmd) collectOneResearchFile(f researchFile, destDir, domain, pname string) collectOutcome {
 	data, err := readRegularFile(f.path)
 	if err != nil {
@@ -483,14 +509,17 @@ func (s *SyncCmd) collectOneResearchFile(f researchFile, destDir, domain, pname 
 	flatName := strings.ReplaceAll(f.rel, string(filepath.Separator), "-")
 	content := string(data)
 
-	// Add frontmatter if missing.
-	if !strings.HasPrefix(strings.TrimSpace(content), "---") {
+	// Add frontmatter if missing. A file with its own frontmatter still
+	// gets source_path, which the sources.exclude hold reads (rawExcluder).
+	if strings.HasPrefix(strings.TrimSpace(content), "---") {
+		content = ensureSourcePath(content, f.path)
+	} else {
 		fm := fmt.Sprintf("---\ntitle: %q\nsource_path: %q\ningested_at: %q\nformat: markdown\ndomain: %s\nproject: %s\n---\n\n",
 			deriveResearchTitle(flatName), f.path, time.Now().UTC().Format(time.RFC3339), domain, pname)
 		content = fm + content
 	}
 
-	destName := fmt.Sprintf("research-%s-%s", pname, flatName)
+	destName := researchDestName(pname, f.rel)
 	dest := filepath.Join(destDir, destName)
 
 	if existing, rerr := os.ReadFile(dest); rerr == nil &&
@@ -535,9 +564,20 @@ func (s *SyncCmd) collectResearchFiles(root string, manifest *Manifest) int {
 
 			// Walk the entire research directory tree for .md files.
 			var files []string
+			// sources.exclude also covers paths inside a project, so one
+			// research subfolder can be kept out without dropping the project.
 			_ = filepath.WalkDir(researchDir, func(path string, d os.DirEntry, err error) error {
-				if err != nil || d.IsDir() {
-					return nil //nolint:nilerr // skip unreadable or directory, continue walk
+				if err != nil {
+					return nil //nolint:nilerr // skip unreadable entries, continue walk
+				}
+				if sourceExcluded(cfg, path) {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
+					return nil
 				}
 				if strings.HasSuffix(path, ".md") {
 					files = append(files, path)

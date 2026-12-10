@@ -359,6 +359,7 @@ func unprocessedForContextualize(root string) []string {
 	if err != nil {
 		return nil
 	}
+	excluder := newRawExcluder(root, loadConfig(root))
 	var out []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -368,7 +369,7 @@ func unprocessedForContextualize(root string) []string {
 			continue
 		}
 		path := filepath.Join(rawDir, e.Name())
-		if fileHasMarker(path, retrievalContextMarker) {
+		if fileHasMarker(path, retrievalContextMarker) || excluder.excluded(path) {
 			continue
 		}
 		out = append(out, path)
@@ -385,6 +386,7 @@ func unprocessedForAbsorb(root string) []string {
 	if err != nil {
 		return nil
 	}
+	excluder := newRawExcluder(root, loadConfig(root))
 	var out []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -393,7 +395,11 @@ func unprocessedForAbsorb(root string) []string {
 		if _, done := logMap[e.Name()]; done {
 			continue
 		}
-		out = append(out, filepath.Join(rawDir, e.Name()))
+		path := filepath.Join(rawDir, e.Name())
+		if excluder.excluded(path) {
+			continue
+		}
+		out = append(out, path)
 	}
 	return out
 }

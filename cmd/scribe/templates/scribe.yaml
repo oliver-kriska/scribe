@@ -96,6 +96,10 @@ team: true
 #     - ~/Projects/client-*
 #   exclude:
 #     - ~/Projects/personal
+#     # A path inside a project keeps just that part out: its research
+#     # files are not collected, absorbed or contextualized. Pages
+#     # already absorbed from it stay. Paths are on this machine.
+#     - ~/Projects/api/.claude/research/vendor-dumps
 #   allowed_remotes:
 #     - github.com/myorg
 {{end}}
@@ -239,6 +243,15 @@ sync:
   # ceiling in ~/.config/scribe/config.yaml (issue #26):
   #   daily_output_token_ceiling: 4000000   # summed across every registered KB
   # whichever ceiling (per-KB or machine) is hit first aborts the call.
+  #
+  # daily_cost_ceiling_usd: the same backstop in dollars, from cost_usd in
+  # today's cost ledger (needs `pricing` for hosted models). It catches
+  # spend the token ceiling misses: huge prompts with short replies bill
+  # mostly input tokens. claude -p rows count the cost the CLI reports,
+  # which is notional on a Pro/Max subscription. Zero (default) disables
+  # it. The machine-level
+  # twin is daily_cost_ceiling_usd in ~/.config/scribe/config.yaml.
+  # daily_cost_ceiling_usd: 0
 
 deep:
   batch_max: 5

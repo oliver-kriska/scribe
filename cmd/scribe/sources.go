@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -9,7 +12,10 @@ import (
 // shared-KB use case: a dev runs two KBs (private + team) and uses
 // include/exclude to keep personal projects out of the team repo and
 // vice versa. Filters apply at discovery time only — projects already
-// in the manifest are managed via `scribe projects`.
+// in the manifest are managed via `scribe projects`. Exclude also applies
+// to files inside a project: research files under an excluded path are not
+// collected, and raw articles collected from one are not absorbed or
+// contextualized (rawExcluder). Patterns are paths on this machine.
 //
 // Pattern semantics (see sourcePatternMatches):
 //   - plain path → matches itself and everything beneath it
@@ -95,6 +101,125 @@ func sourceAllowedBy(cfg *ScribeConfig, path string, remoteKey func(string) stri
 		}
 	}
 	return false
+}
+
+// rawExcluder decides whether a raw article was collected from a path that
+// sources.exclude now covers. sources.exclude also filters which research
+// files are collected, but copies collected before a pattern was added
+// still sit in raw/articles: this keeps absorb and contextualize from
+// spending calls on them. Build one per pass with newRawExcluder.
+//
+// Patterns are paths on this machine (~ expands to this user's home), so
+// in a team KB each member's scribe holds only copies that map to its own
+// checkouts. Excluding a path removes nothing: pages already absorbed stay,
+// and held copies stay in raw/articles.
+type rawExcluder struct {
+	cfg *ScribeConfig
+	// names are the raw/articles names that research collection gives the
+	// excluded files still on disk in this machine's projects. They cover
+	// old copies whose own frontmatter has no source_path: collection used
+	// to add source_path only to files without frontmatter.
+	names map[string]bool
+}
+
+// newRawExcluder builds the excluder for root. No exclude patterns (the
+// common case) means no manifest read, no walk and no file reads later.
+func newRawExcluder(root string, cfg *ScribeConfig) rawExcluder {
+	ex := rawExcluder{cfg: cfg}
+	if cfg == nil || len(cfg.Sources.Exclude) == 0 {
+		return ex
+	}
+	m, err := loadManifest(root)
+	if err != nil || m == nil {
+		return ex
+	}
+	// Match both spellings of a plain pattern: the manifest may hold a
+	// symlink-resolved path (/private/var vs /var on macOS) or the reverse.
+	resolved := *cfg
+	resolved.Sources.Exclude = nil
+	for _, p := range cfg.Sources.Exclude {
+		resolved.Sources.Exclude = append(resolved.Sources.Exclude, p)
+		if t := strings.TrimSpace(p); t != "" && !strings.ContainsAny(t, "*?[") {
+			resolved.Sources.Exclude = append(resolved.Sources.Exclude, withResolved(filepath.Clean(expandHome(t)))[1:]...)
+		}
+	}
+	cfg = &resolved
+	ex.cfg = cfg
+	ex.names = map[string]bool{}
+	for _, entry := range m.Projects {
+		for _, base := range entry.collectionPaths() {
+			researchDir := filepath.Join(base, ".claude", "research")
+			if !dirExists(researchDir) {
+				continue
+			}
+			_ = filepath.WalkDir(researchDir, func(path string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") || !sourceExcluded(cfg, path) {
+					return nil //nolint:nilerr // unreadable entries are skipped
+				}
+				rel, rerr := filepath.Rel(researchDir, path)
+				if rerr == nil {
+					ex.names[researchDestName(entry.Name, rel)] = true
+				}
+				return nil
+			})
+		}
+	}
+	return ex
+}
+
+// withResolved returns path and, when it differs, its symlink-free form.
+// A path that doesn't exist yet resolves through its nearest existing
+// ancestor.
+func withResolved(path string) []string {
+	rest := ""
+	for p := path; ; p = filepath.Dir(p) {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			if full := filepath.Join(r, rest); full != path {
+				return []string{path, full}
+			}
+			return []string{path}
+		}
+		if p == filepath.Dir(p) {
+			return []string{path}
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
+}
+
+// excluded reports whether the raw article at rawPath comes from an
+// excluded path. Its frontmatter source_path decides when present; only a
+// copy without one falls back to the collected-name set.
+func (ex rawExcluder) excluded(rawPath string) bool {
+	if ex.cfg == nil || len(ex.cfg.Sources.Exclude) == 0 {
+		return false
+	}
+	if head, err := readFileHead(rawPath, rawFrontmatterProbeBytes); err == nil {
+		if fm, err := parseFrontmatterRaw(head); err == nil {
+			if sp, _ := fm["source_path"].(string); strings.TrimSpace(sp) != "" {
+				return sourceExcluded(ex.cfg, sp)
+			}
+		}
+	}
+	return ex.names[filepath.Base(rawPath)]
+}
+
+// rawFrontmatterProbeBytes bounds the read in rawExcluder.excluded. Collected
+// research frontmatter is a few hundred bytes.
+const rawFrontmatterProbeBytes = 16 << 10
+
+// readFileHead returns at most n bytes from the start of path.
+func readFileHead(path string, n int) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- path is a raw/articles entry under the KB root
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, n)
+	m, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return buf[:m], nil
 }
 
 // sourceExcluded reports whether path matches any sources.exclude pattern.

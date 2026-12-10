@@ -94,6 +94,7 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 		return fmt.Errorf("read raw/articles: %w", err)
 	}
 
+	excluder := newRawExcluder(root, loadConfig(root))
 	// Built on first need: most runs find every article already marked.
 	ownsArticle := sync.OnceValue(func() func(string) bool { return rawArticleOwnership(root, rawDir) })
 	processed, skippedNotOwned := 0, 0
@@ -125,6 +126,10 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 				}
 				continue
 			}
+		}
+
+		if excluder.excluded(path) {
+			continue
 		}
 
 		// A teammate's article is theirs to contextualize: two machines

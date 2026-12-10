@@ -54,6 +54,8 @@ func (s *SyncCmd) absorbRaw(root string) (int, error) {
 
 	absorbed := 0
 	heldByStrictness := 0
+	heldBySourceExclude := 0
+	excluder := newRawExcluder(root, cfg)
 
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
@@ -122,12 +124,15 @@ func (s *SyncCmd) absorbRaw(root string) (int, error) {
 			continue
 		}
 
-		// Strictness gate: high = explicit opt-in required.
-		if strictnessHoldsFile(strictness, rawFile) {
-			// One summary line after the loop, not one line per file:
-			// a held backlog is steady-state under strictness=high and
-			// re-listing it (80+ identical lines on scriptorium) buried
-			// every real event in the sync log.
+		// Held articles are counted and summarized after the loop, not
+		// logged one by one: a held backlog is steady state (80+ identical
+		// lines on scriptorium buried every real event in the sync log).
+		// Nothing is stamped, so lifting the hold releases them.
+		switch absorbHold(excluder, strictness, rawFile) {
+		case holdSourceExcluded:
+			heldBySourceExclude++
+			continue
+		case holdStrictness:
 			heldByStrictness++
 			continue
 		}
@@ -156,7 +161,7 @@ func (s *SyncCmd) absorbRaw(root string) (int, error) {
 				break
 			}
 			if errors.Is(absorbErr, ErrDailyBudgetExhausted) {
-				logMsg("sync", "daily anthropic budget ceiling reached during absorb — stopping cleanly (%v)", absorbErr)
+				logMsg("sync", "daily budget ceiling reached during absorb — stopping cleanly (%v)", absorbErr)
 				break
 			}
 			if errors.Is(absorbErr, ErrModelUnavailable) {
@@ -186,6 +191,9 @@ func (s *SyncCmd) absorbRaw(root string) (int, error) {
 		}
 	}
 
+	if heldBySourceExclude > 0 {
+		logMsg("sync", "held %d raw article(s) back (source_path matches sources.exclude)", heldBySourceExclude)
+	}
 	if heldByStrictness > 0 {
 		logMsg("sync", "held %d raw article(s) back (strictness=high, no absorb opt-in — set `absorb: true` or a named domain in their frontmatter to release)", heldByStrictness)
 	}
@@ -335,16 +343,38 @@ func (s *SyncCmd) absorbDenseTwoPass(root, rawFile, rawName string) error {
 
 	ctx := context.Background()
 
-	pass1Chunks, err := s.runPass1(ctx, root, rawFile, rawName, planFile, cfg.Absorb)
-	if err != nil {
-		return err
+	// Resume a json-mode absorb that stopped partway through pass 2: same
+	// source, same plan, so pass 1 (and its facts pass) is skipped and only
+	// the entities without a page run (absorb_resume.go).
+	jsonMode := strings.EqualFold(cfg.Absorb.Pass2Mode, "json")
+	cpPath := absorbCheckpointPath(root, rawName)
+	_, rawSHA := absorbContentSHAs(rawFile)
+	var cp *absorbCheckpoint
+	var pass1Chunks []Chunk
+	planBytes, planErr := os.ReadFile(planFile)
+	if prev := loadAbsorbCheckpoint(cpPath); jsonMode && planErr == nil && prev.matches(rawSHA, planBytes) {
+		cp = prev
+		if chaptered, chunks, _ := shouldAbsorbChaptered(rawFile, cfg.Absorb); chaptered {
+			pass1Chunks = chunks
+		}
+		logMsg("sync", "resuming absorb of %s: %d page(s) already written, reusing the plan", rawName, len(cp.Done))
+	} else {
+		_ = os.Remove(cpPath) // stale: other content or another plan
+		var err error
+		pass1Chunks, err = s.runPass1(ctx, root, rawFile, rawName, planFile, cfg.Absorb)
+		if err != nil {
+			return err
+		}
+		planBytes, err = os.ReadFile(planFile)
+		if err != nil {
+			return fmt.Errorf("read plan: %w", err)
+		}
+		if jsonMode && rawSHA != "" {
+			cp = &absorbCheckpoint{SHA: rawSHA, PlanSHA: sha256Hex(planBytes), path: cpPath}
+		}
 	}
 
 	// Parse plan JSON.
-	planBytes, err := os.ReadFile(planFile)
-	if err != nil {
-		return fmt.Errorf("read plan: %w", err)
-	}
 	var plan absorbPlan
 	if err := json.Unmarshal(planBytes, &plan); err != nil {
 		return fmt.Errorf("parse plan: %w", err)
@@ -355,12 +385,37 @@ func (s *SyncCmd) absorbDenseTwoPass(root, rawFile, rawName string) error {
 	}
 	logMsg("sync", "pass1 planned %d entities for %s", len(plan.Entities), rawName)
 
+	// The prompt still gets the whole plan (cross-links); only the work
+	// list shrinks.
+	work := plan
+	if cp != nil {
+		work.Entities = cp.remaining(plan.Entities)
+		if len(work.Entities) == 0 {
+			cp.remove()
+			return nil
+		}
+	}
+
 	run, ctx, err := s.preparePass2(ctx, root, rawFile, rawName, planFile, planBytes, plan, pass1Chunks, cfg)
 	if err != nil {
 		return err
 	}
+	if cp != nil {
+		run.onEntityDone = cp.markDone
+	}
+	run.parallel = max(1, min(run.parallel, len(work.Entities)))
 
-	return s.runPass2(ctx, run, plan)
+	if err := s.runPass2(ctx, run, work); err != nil {
+		// A resume whose remaining entities write nothing would fail the
+		// same way every run. Drop the checkpoint so the next run plans
+		// again and runs every entity, as before resuming existed.
+		if errors.Is(err, errAbsorbNothingApplied) {
+			cp.remove()
+		}
+		return err
+	}
+	cp.remove()
+	return nil
 }
 
 // runPass1 dispatches pass 1 (the entity-planning pass): the chaptered fan-out
@@ -415,6 +470,9 @@ type pass2Run struct {
 	// (see carryOverwriteFrom).
 	carrySections  string
 	carryMinShrink float64
+	// onEntityDone, when set, is called with an entity's label after its
+	// json-mode page was applied (the resume checkpoint).
+	onEntityDone func(label string)
 }
 
 // preparePass2 resolves the pass-2 settings from config + the parsed plan.
@@ -559,6 +617,9 @@ func (s *SyncCmd) runPass2(ctx context.Context, run pass2Run, plan absorbPlan) e
 			if run.jsonMode {
 				applied, err := s.runPass2JSONEntity(gctx, run, ent, pass2Prompt)
 				appliedTotal.Add(int64(applied))
+				if err == nil && applied > 0 && run.onEntityDone != nil {
+					run.onEntityDone(ent.Label)
+				}
 				if err != nil {
 					rateLimitMu.Lock()
 					if errors.Is(err, ErrDailyBudgetExhausted) {
@@ -946,6 +1007,26 @@ func (e *absorbEntity) UnmarshalJSON(data []byte) error {
 // file's frontmatter. Single source of truth for the hold rule — sync's
 // absorb loop and `scribe status` both call this, so the sync-time "held N
 // back" summary and the status held count can't drift apart.
+// absorbHoldReason is why absorbRaw holds a raw article back this run.
+type absorbHoldReason int
+
+const (
+	holdNone           absorbHoldReason = iota
+	holdSourceExcluded                  // collected from a path sources.exclude now covers
+	holdStrictness                      // strictness=high and no absorb opt-in
+)
+
+// absorbHold applies the source-exclude gate, then the strictness gate.
+func absorbHold(ex rawExcluder, strictness, rawFile string) absorbHoldReason {
+	if ex.excluded(rawFile) {
+		return holdSourceExcluded
+	}
+	if strictnessHoldsFile(strictness, rawFile) {
+		return holdStrictness
+	}
+	return holdNone
+}
+
 func strictnessHoldsFile(strictness, path string) bool {
 	return strictness == "high" && !rawArticleOptsIntoAbsorb(path)
 }
