@@ -52,7 +52,7 @@ func (s *SyncCmd) runPass1Whole(ctx context.Context, root, rawFile, planFile str
 		"KB_DIR":    root,
 		"RAW_FILE":  rawFile,
 		"PLAN_FILE": planFile,
-		"RAW_BODY":  string(rawBody),
+		"RAW_BODY":  capRawBody(string(rawBody), cfg.MaxSinglePassChars, filepath.Base(rawFile)),
 	})
 	if err != nil {
 		return fmt.Errorf("load pass1 prompt: %w", err)

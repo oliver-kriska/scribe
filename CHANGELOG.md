@@ -4,6 +4,17 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **Absorb no longer sends a long source whole into every page-writing call.**
+  In json mode, pass 2 inlined the entire raw article into each entity's
+  prompt, so a 800 KB source with 300 planned pages cost 300 × ~200k input
+  tokens (about $11 on a budget model in one morning). Over
+  `absorb.max_single_pass_chars` (default 60000), each entity now gets its own
+  chapter, or a window around its first mention, plus windows around its key
+  claims. A plan JSON over 30k characters is inlined in compact form, and the
+  whole-article pass 1 respects the same cap.
+
 ## [0.7.5] — 2026-12-09
 
 SubQ is a built-in hosted provider, hosted models that reject
