@@ -14,6 +14,27 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   chapter, or a window around its first mention, plus windows around its key
   claims. A plan JSON over 30k characters is inlined in compact form, and the
   whole-article pass 1 respects the same cap.
+- **The default schedule mines large sessions again.** The
+  `sync-sessions` job passed `--skip-large`, and no other job mines
+  sessions over 300 messages, so on a default install they were never
+  mined. `scribe status` still counted them as pending, so the backlog
+  never drained. The job now runs `sync --sessions --sessions-max 3`,
+  which mines at most one large session per run (three a day) on top of
+  the normal ones. Installed LaunchAgents pick up the new command on the
+  first scheduled run after the upgrade; hand-edited plists are left
+  alone. Crontab installs need the flag removed by hand. To keep the old
+  behaviour, add `--skip-large` back to the job (the plist then counts as
+  hand-edited: refreshes skip it, and `scribe cron install --force`
+  resets it), or cap spend with `sync.daily_output_token_ceiling`. (#182)
+- **`scribe status` no longer counts sessions the miner never admits.**
+  Triage, which picks what the miner mines, skips sessions with 5 or
+  fewer messages and scribe-spawned sessions, but the pending count
+  included them, so it never reached zero. Status now applies the same
+  column gate as triage, through one shared SQL fragment so the two
+  cannot drift. Expect the pending count to drop on upgrade: on one KB
+  it went from 94 to 11. Sessions with no triage keyword hits are still
+  counted as pending; whether they should be is still open (asked in
+  #111). (#182)
 
 ## [0.7.5] — 2026-12-09
 

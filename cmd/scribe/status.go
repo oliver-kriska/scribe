@@ -647,6 +647,16 @@ func pendingQueueSummary(cfg PriorityLanesConfig) (hot, normal, aged int, ok boo
 // machine's session pile on a KB with no approved projects — exactly the
 // #27 regression the approval check exists to prevent. Composed, the
 // count only ever narrows.
+//
+// The scan also applies triage's column gate (triageColumnGate), because
+// the miner mines only what triage returns. No path mines a session with
+// 5 or fewer messages, so without the gate those counted as pending
+// forever (#182). Triage's keyword-hit gate is deliberately not applied:
+// a session with no hits is still counted, because whether it is pending
+// or "nothing to do" is still open (asked in PR #111). Hook-queued sessions
+// skip triage's SQL, but the hook filters the same prefix and needs 10+
+// messages by default (--min-messages); only a lower flag or a NULL
+// summary differs, and ccrider always sets one.
 func countScopedPendingSessions(root string, cfg *ScribeConfig, processed map[string]struct{}) (int, bool) {
 	db, err := openSQLiteRO(cfg.CcriderDB)
 	if err != nil {
@@ -659,7 +669,7 @@ func countScopedPendingSessions(root string, cfg *ScribeConfig, processed map[st
 		return 0, false
 	}
 	//nolint:noctx // status command is short-lived
-	rows, err := db.Query("SELECT session_id, COALESCE(project_path, '') FROM sessions")
+	rows, err := db.Query("SELECT s.session_id, COALESCE(s.project_path, '') FROM sessions s WHERE " + triageColumnGate)
 	if err != nil {
 		return 0, false
 	}

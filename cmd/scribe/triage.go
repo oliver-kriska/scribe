@@ -82,8 +82,7 @@ func (t *TriageCmd) runStats(db *sql.DB, excludeIDs []string) error {
 		JOIN messages m ON m.id = f.rowid
 		JOIN sessions s ON s.id = m.session_id
 		WHERE messages_fts MATCH '%s'
-			AND s.message_count > 5
-			AND s.summary NOT LIKE 'You are working in%%'
+			AND %s
 			%s %s %s
 		GROUP BY s.session_id
 	)
@@ -100,7 +99,7 @@ func (t *TriageCmd) runStats(db *sql.DB, excludeIDs []string) error {
 		ROUND(AVG(hits), 1) as avg_hits
 	FROM scored
 	GROUP BY 1
-	ORDER BY 1`, statsMatch, excludeClause, projectClause, t.messageLimitClause())
+	ORDER BY 1`, statsMatch, triageColumnGate, excludeClause, projectClause, t.messageLimitClause())
 
 	rows, err := db.Query(query) //nolint:noctx // triage is a CLI top-level, no ctx in scope
 	if err != nil {
@@ -253,13 +252,12 @@ func (t *TriageCmd) runScoring(db *sql.DB, _ string, excludeIDs []string) error 
 	LEFT JOIN evaluation_hits e ON e.sid = s.id
 	LEFT JOIN deep_work_hits dp ON dp.sid = s.id
 	LEFT JOIN code_pattern_hits cd ON cd.sid = s.id
-	WHERE s.message_count > 5
-		AND s.summary NOT LIKE 'You are working in%%'
+	WHERE %s
 		AND (%s) > 0
 		%s %s %s %s
 	ORDER BY %s
 	LIMIT %d`,
-		ctes, homeProjects, scoreExpr, selectCols, anyHitExpr,
+		ctes, homeProjects, scoreExpr, selectCols, triageColumnGate, anyHitExpr,
 		excludeClause, kbExcludeClause, projectClause, t.messageLimitClause(), t.orderClause(), t.scanLimit())
 
 	rows, err := db.Query(query) //nolint:noctx // CLI top-level, no ctx in scope
@@ -455,6 +453,14 @@ var triageCategoryAliases = map[string]string{
 	"deep_work":    "dp",
 	"code_pattern": "cd",
 }
+
+// triageColumnGate is the part of triage's admission that reads only
+// session columns: more than 5 messages, and not a scribe-spawned
+// session. status shares it, so its pending count cannot drift from what
+// triage admits (#182). The keyword-hit gate is not in here on purpose:
+// whether a score-zero session is pending is still open (PR #111).
+// Parenthesized so it stays one predicate wherever it is spliced in.
+const triageColumnGate = "(s.message_count > 5 AND s.summary NOT LIKE 'You are working in%')"
 
 // buildTriageSQL assembles the CTE block, weighted score expression, SELECT
 // column list, and the "any hit" WHERE predicate from the resolved keywords
