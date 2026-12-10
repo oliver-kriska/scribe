@@ -4,6 +4,20 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **`scribe doctor` no longer calls a budget stop a failure.** When the
+  daily budget ceiling stopped session or Codex mining before the first
+  session, the skip said "rate/budget limited" and three such runs turned
+  `sync --sessions` into a FAIL, although the ceiling did what it was set
+  to do. The skip now names the cause ("daily budget ceiling reached" or
+  "rate limited"), and a run whose every failed phase was a budget stop
+  is a WARN with a hint that the ceiling resets at 00:00 UTC. A real
+  failure in the same run still counts.
+- **The secret scan skips `user:pass@host` examples.** A URL whose
+  password is `pass`, `password`, `pwd`, `pw` or `secret` is a
+  documentation placeholder, not a credential.
+
 ## [0.7.8] — 2026-12-10
 
 Absorb no longer cites facts from an older version of an article, and

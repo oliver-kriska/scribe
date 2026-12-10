@@ -1906,6 +1906,9 @@ type runError struct {
 	Args  []string
 	Count int
 	First time.Time
+	// BudgetStop: in every run of the current streak, every failed phase
+	// was stopped by the daily budget ceiling, not by a fault.
+	BudgetStop bool
 }
 
 // loadRunErrors reads daily files since the bounded cutoff supplied by the
@@ -1983,7 +1986,8 @@ func loadRunErrors(root string, since time.Time) (map[string]runError, error) {
 			if err != nil || ts.Before(since) {
 				continue
 			}
-			events = append(events, event{runErrorKey(r.Command, r.Args), r.Status, runError{When: ts, Msg: r.Error, Args: r.Args}})
+			budgetStop := r.Status == "degraded" && allBudgetStops(r.Degraded, r.DegErrors)
+			events = append(events, event{runErrorKey(r.Command, r.Args), r.Status, runError{When: ts, Msg: r.Error, Args: r.Args, BudgetStop: budgetStop}})
 		}
 		if err := scanner.Err(); err != nil {
 			_ = f.Close()
@@ -2005,12 +2009,29 @@ func loadRunErrors(root string, since time.Time) (map[string]runError, error) {
 		next := ev.error
 		next.Count = prev.Count + 1
 		next.First = prev.First
+		// A streak is a budget streak only while every run in it was one:
+		// real failures followed by a budget stop are still real failures.
+		next.BudgetStop = ev.error.BudgetStop && (prev.Count == 0 || prev.BudgetStop)
 		if prev.Count == 0 {
 			next.First = next.When
 		}
 		result[ev.key] = next
 	}
 	return result, nil
+}
+
+// allBudgetStops reports whether every degraded phase was stopped by the
+// daily budget ceiling. No phases means no evidence, so false.
+func allBudgetStops(phases []string, msgs map[string]string) bool {
+	if len(phases) == 0 {
+		return false
+	}
+	for _, phase := range phases {
+		if !strings.Contains(msgs[phase], budgetStopReason) {
+			return false
+		}
+	}
+	return true
 }
 
 // runErrorKey gives the modes freshness tracks on their own ("sync
@@ -2064,13 +2085,15 @@ func checkRecentErrors(root string, now time.Time, window time.Duration) []check
 		if e.Count > 0 {
 			detail = fmt.Sprintf("failing for %s (%d consecutive runs observed in last 30d) — last: %s", shortDuration(now.Sub(e.First)), e.Count, truncateError(e.Msg))
 		}
-		if e.Count >= 3 {
+		// A run the daily budget ceiling stopped did what the user asked
+		// for: it is a cap, not a fault, and it clears at 00:00 UTC.
+		if e.Count >= 3 && !e.BudgetStop {
 			status = statusFail
 		}
 		out = append(out, check{
 			Section: "errors", Name: k, Status: status,
 			Detail: detail,
-			Fix:    fixHintForError(k, e.Msg),
+			Fix:    fixHintForError(k, e.Msg, e.BudgetStop),
 		})
 	}
 	if len(out) == 0 {
@@ -2120,9 +2143,11 @@ func writeAttentionReport(root string, checks []check) error {
 // fixHintForError turns a known error signature into a runnable command the
 // user can paste. Falls back to "read the jsonl" when the pattern doesn't
 // match — that's still useful, just less directed.
-func fixHintForError(command, msg string) string {
+func fixHintForError(command, msg string, budgetStop bool) string {
 	lower := strings.ToLower(msg)
 	switch {
+	case budgetStop:
+		return "the daily budget ceiling stopped these runs; it resets at 00:00 UTC. See `scribe cost --days 1`, and raise sync.daily_output_token_ceiling or sync.daily_cost_ceiling_usd if this is normal load"
 	case strings.Contains(lower, "operation not permitted") && command == "capture":
 		return "run: scribe fda  (grants Full Disk Access interactively)"
 	case strings.Contains(lower, "no such module: fts5"):

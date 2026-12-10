@@ -1071,7 +1071,7 @@ func (s *SyncCmd) mineSessions(root string) (int, error) {
 			logMsg("sync", "rate limited during normal session mining — skipping large sessions")
 			s.updateScanTimestamp(sessionsLog)
 			logMsg("sync", "session mining complete (%d sessions mined)", totalMined)
-			return miningOutcome(totalMined, true)
+			return miningOutcome(totalMined, true, sessionStopReason(root, cfg.Sync))
 		}
 	} else {
 		logMsg("sync", "no normal sessions to mine")
@@ -1106,7 +1106,7 @@ func (s *SyncCmd) mineSessions(root string) (int, error) {
 
 	s.updateScanTimestamp(sessionsLog)
 	logMsg("sync", "session mining complete (%d sessions mined)", totalMined)
-	return miningOutcome(totalMined, largeRateLimited)
+	return miningOutcome(totalMined, largeRateLimited, sessionStopReason(root, cfg.Sync))
 }
 
 // miningOutcome turns a mining pass's tally into its return value. A
@@ -1114,16 +1114,39 @@ func (s *SyncCmd) mineSessions(root string) (int, error) {
 // single session was mined means the queue is untouched — a stall, not
 // a completed pass — so the phase reports itself as skipped and doctor
 // can tell it from a quiet day.
-func miningOutcome(totalMined int, rateLimited bool) (int, error) {
+func miningOutcome(totalMined int, rateLimited bool, reason func() string) (int, error) {
 	if !rateLimited {
 		return totalMined, nil
 	}
 	setRunStat("sessions_rate_limited", true)
 	if totalMined == 0 {
-		return 0, skipRun("rate limited before any session was mined")
+		return 0, skipRun(reason() + " before any session was mined")
 	}
 	return totalMined, nil
 }
+
+// sessionStopReason names what stopped a mining pass. The miners fold a
+// provider rate limit and the daily budget into one "stop" flag; the
+// budget is still exhausted afterwards, so asking it again tells them
+// apart, and doctor can call a budget stop a cap rather than a failure.
+// Lazy, so a pass that was not stopped never reads the ledger. It is a
+// guess after the fact: spend that crosses the ceiling between a rate
+// limit and this check labels the rate limit a budget stop. That is
+// harmless, since every later run that day really is a budget stop.
+func sessionStopReason(root string, sc SyncConfig) func() string {
+	return func() string {
+		if errors.Is(checkBudgets(root, sc), ErrDailyBudgetExhausted) {
+			return budgetStopReason
+		}
+		return "rate limited"
+	}
+}
+
+// budgetStopReason is the skip text for a run the daily budget ceiling
+// stopped, and the start of ErrDailyBudgetExhausted's own text, so a phase
+// that logs the raw error matches too. doctor matches on it
+// (loadRunErrors).
+const budgetStopReason = "daily budget ceiling reached"
 
 // updateScanTimestamp updates the last_scan field in _sessions_log.json.
 func (s *SyncCmd) updateScanTimestamp(sessionsLog string) {

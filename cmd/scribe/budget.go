@@ -42,7 +42,7 @@ import (
 // metered output-token sum has reached the configured ceiling.
 // Errors-Is matches via errors.Is, so callers can branch the same way
 // they branch on ErrRateLimit.
-var ErrDailyBudgetExhausted = errors.New("daily metered budget ceiling reached")
+var ErrDailyBudgetExhausted = errors.New(budgetStopReason + " (metered calls)")
 
 // localProviders are the free, on-device backends exempt from the daily
 // output-token ceiling. Everything else (anthropic + hosted OpenAI-

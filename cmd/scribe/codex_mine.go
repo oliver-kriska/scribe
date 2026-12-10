@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -97,10 +98,14 @@ func (s *SyncCmd) mineCodexSessions(root string, cfg *ScribeConfig) (int, error)
 		if err != nil {
 			if isBudgetStop(err) {
 				// Don't mark processed — resume cleanly next run.
-				logMsg("sync", "codex mining rate/budget limited on %s — resuming next run", c.id)
+				reason := "rate limited"
+				if errors.Is(err, ErrDailyBudgetExhausted) {
+					reason = budgetStopReason
+				}
+				logMsg("sync", "codex mining stopped on %s (%s) — resuming next run", c.id, reason)
 				setRunStat("codex_rate_limited", true)
 				if mined == 0 {
-					return 0, skipRun("codex mining rate/budget limited before any session was mined")
+					return 0, skipRun("codex mining: " + reason + " before any session was mined")
 				}
 				return mined, nil
 			}
