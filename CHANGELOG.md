@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.6] — 2026-12-10
+
+Absorb no longer pays for a long source once per page it writes, the
+default schedule mines large sessions, and the pending session count
+counts only sessions the miner can admit.
+
 ### Fixed
 
 - **Absorb no longer sends a long source whole into every page-writing call.**
