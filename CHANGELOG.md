@@ -4,6 +4,27 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **`scribe doctor` warns when a dollar ceiling can't see a model.** With
+  `daily_cost_ceiling_usd` set, a hosted model that has no `llm.pricing`
+  entry adds $0 to the ledger, so the ceiling never trips on it. The new
+  `cost-ceiling-pricing` row names those models.
+- **`scribe doctor` on Linux flags a pasted crontab block that still
+  passes `--skip-large`**, the same warning macOS gives for an old plist.
+  Nothing on Linux rewrites a pasted block, so large sessions stayed
+  unmined after 0.7.6 changed the default.
+
+### Fixed
+
+- **Pass 2 no longer cites facts from an older version of an article.**
+  `output/facts/<article>.json` outlives the content it came from, and a
+  re-absorb that skipped the facts pass (facts off, whole-article pass 1,
+  or a failed facts pass) grounded its pages in the old claims. Facts files
+  now record the source hash and are used only while it matches. Files
+  written before this change have no hash, so an absorb resumed from 0.7.7
+  runs ungrounded once and logs "facts … are from an older version".
+
 ## [0.7.7] — 2026-12-10
 
 A daily spending cap in dollars, `sources.exclude` for a folder inside a

@@ -138,6 +138,20 @@ func hostedHTTPClient() *http.Client {
 	}
 }
 
+// lookupModelPrice prefers the exact ledger key (provider/model, the
+// `model` column in `scribe cost`) and falls back to the bare model name
+// so a single entry can serve the same model across providers. nil means
+// unpriced: calls on that model add no dollars to the ledger.
+func lookupModelPrice(table map[string]ModelPrice, provider, model string) *ModelPrice {
+	if mp, ok := table[provider+"/"+model]; ok {
+		return &mp
+	}
+	if mp, ok := table[model]; ok {
+		return &mp
+	}
+	return nil
+}
+
 func newOpenAICompatProvider(provider, model, kbRoot string) *openaiCompatProvider {
 	name := strings.ToLower(strings.TrimSpace(provider))
 	def := hostedProviderDefaultsByName[name]
@@ -152,17 +166,7 @@ func newOpenAICompatProvider(provider, model, kbRoot string) *openaiCompatProvid
 		if cfg.LLM.APIKeyEnv != "" {
 			keyEnv = cfg.LLM.APIKeyEnv
 		}
-		// Price lookup prefers the exact ledger key (provider/model, the
-		// `model` column in `scribe cost`) and falls back to the bare
-		// model name so a single entry can serve the same model across
-		// providers.
-		if cfg.LLM.Pricing != nil {
-			if mp, ok := cfg.LLM.Pricing[name+"/"+model]; ok {
-				pricing = &mp
-			} else if mp, ok := cfg.LLM.Pricing[model]; ok {
-				pricing = &mp
-			}
-		}
+		pricing = lookupModelPrice(cfg.LLM.Pricing, name, model)
 	}
 
 	return &openaiCompatProvider{

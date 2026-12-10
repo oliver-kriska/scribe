@@ -5,6 +5,40 @@ import (
 	"testing"
 )
 
+func TestCrontabSkipLargeRow(t *testing.T) {
+	job := cronJob{Name: "sync-sessions", Command: "/usr/bin/scribe each -- sync --sessions --sessions-max 3"}
+	block := func(lines ...string) string {
+		return "MAILTO=\"\"\n# ---- scribe ----\n" + strings.Join(lines, "\n") + "\n# ---- end scribe ----\n"
+	}
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"current block", block("0 * * * * /usr/bin/scribe each -- sync --sessions --sessions-max 3"), false},
+		{"old block", block("0 * * * * /usr/bin/scribe each -- sync --sessions --sessions-max 3 --skip-large"), true},
+		{"tab-separated", block("0 * * * *\t/usr/bin/scribe each -- sync --sessions\t--skip-large"), true},
+		{"commented out", block("# 0 * * * * scribe each -- sync --sessions --skip-large"), false},
+		{"outside the block", "0 * * * * scribe sync --sessions --skip-large\n" + block("0 * * * * scribe each -- sync --sessions"), false},
+		{"other job", block("0 * * * * scribe each -- sync --skip-large-files"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row, ok := crontabSkipLargeRow(tc.raw, []cronJob{{Name: "lint", Command: "x"}, job})
+			if ok != tc.want {
+				t.Fatalf("row = %v, want %v (%+v)", ok, tc.want, row)
+			}
+			if ok && (row.Status != statusWarn || !strings.Contains(row.Fix, "crontab -e")) {
+				t.Errorf("row content wrong: %+v", row)
+			}
+		})
+	}
+	old := cronJob{Name: job.Name, Command: job.Command + " --skip-large"}
+	if _, ok := crontabSkipLargeRow(block(old.Command), []cronJob{old}); ok {
+		t.Error("warned although the expected job passes --skip-large")
+	}
+}
+
 func TestCronSkipLargeRow(t *testing.T) {
 	job := cronJob{Name: "sync-sessions", Command: "/usr/local/bin/scribe each -- sync --sessions --sessions-max 3"}
 	old := cronJob{Name: "sync-sessions", Command: job.Command + " --skip-large"}

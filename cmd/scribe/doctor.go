@@ -474,6 +474,9 @@ func checkConfig(root string, cfg *ScribeConfig) []check {
 		out = append(out, check{Section: "config", Name: "scribe.yaml", Status: statusWarn, Detail: "missing — using defaults", Fix: "scribe init"})
 	}
 	out = append(out, checkUserConfig())
+	if row, ok := costCeilingPricingRow(cfg, loadUserConfig().DailyCostCeilingUSD); ok {
+		out = append(out, row)
+	}
 
 	// Team-KB config trust (config_trust.go): drifted sensitive keys mean
 	// scribe is deliberately ignoring part of the repo config — the user
@@ -1051,6 +1054,9 @@ func checkLinuxCron(root string) []check {
 			Section: "cron", Name: "linux-crontab", Status: statusOK,
 			Detail: "scribe marker block with KB-agnostic `scribe each` jobs is installed",
 		})
+		if row, ok := crontabSkipLargeRow(raw, scribeJobs(resolveScribeBinary())); ok {
+			out = append(out, row)
+		}
 	default:
 		out = append(out, check{
 			Section: "cron", Name: "linux-crontab", Status: statusFail,
@@ -1155,6 +1161,77 @@ func cronSkipLargeRow(jobs []cronJob) (check, bool) {
 			Detail: plistLabel(job.Name) + " still passes --skip-large, and upgrades leave it alone (unstamped or hand-edited): sessions over 300 messages are never mined",
 			Fix:    "scribe cron install --force  (or keep --skip-large if you skip large sessions on purpose)",
 		}, true
+	}
+	return check{}, false
+}
+
+// costCeilingPricingRow warns when a dollar ceiling is set but a hosted
+// model in the routing has no llm.pricing entry. Calls on that model add
+// $0 to the ledger, so the ceiling never trips on them.
+func costCeilingPricingRow(cfg *ScribeConfig, userCeilingUSD float64) (check, bool) {
+	if cfg == nil || (cfg.Sync.DailyCostCeilingUSD <= 0 && userCeilingUSD <= 0) {
+		return check{}, false
+	}
+	seen := map[string]bool{}
+	var unpriced []string
+	for _, f := range llmRoutingTargets(cfg) {
+		provider := strings.ToLower(strings.TrimSpace(*f.provider))
+		if provider == "" {
+			provider = strings.ToLower(strings.TrimSpace(cfg.LLM.Provider))
+		}
+		if !isHostedProvider(provider) {
+			continue // anthropic has built-in rates; local providers cost nothing
+		}
+		model := *f.model
+		if model == "" {
+			model = cfg.LLM.Model
+		}
+		model = inheritHostedModel(provider, model, cfg.LLM)
+		key := provider + "/" + model
+		if model == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if lookupModelPrice(cfg.LLM.Pricing, provider, model) == nil {
+			unpriced = append(unpriced, key)
+		}
+	}
+	if len(unpriced) == 0 {
+		return check{}, false
+	}
+	slices.Sort(unpriced)
+	return check{
+		Section: "config", Name: "cost-ceiling-pricing", Status: statusWarn,
+		Detail: "daily_cost_ceiling_usd is set, but these models have no llm.pricing entry, so their calls count $0 toward it: " + strings.Join(unpriced, ", "),
+		Fix:    "add llm.pricing entries (USD per 1M input/output tokens) for them, or rely on daily_output_token_ceiling",
+	}, true
+}
+
+// crontabSkipLargeRow is cronSkipLargeRow for Linux: a crontab block
+// pasted before the default dropped --skip-large keeps skipping large
+// sessions, and nothing on Linux rewrites a pasted block.
+func crontabSkipLargeRow(raw string, jobs []cronJob) (check, bool) {
+	for _, job := range jobs {
+		if job.Name == "sync-sessions" && strings.Contains(job.Command, "--skip-large") {
+			return check{}, false // the default itself skips them
+		}
+	}
+	inBlock := false
+	for line := range strings.SplitSeq(raw, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "# ---- end scribe ----"):
+			inBlock = false
+		case strings.HasPrefix(t, "# ---- scribe ----"):
+			inBlock = true
+		case inBlock && !strings.HasPrefix(t, "#") &&
+			slices.Contains(strings.Fields(t), "--sessions") && slices.Contains(strings.Fields(t), "--skip-large"):
+			return check{
+				Section: "cron", Name: "large-sessions", Status: statusWarn,
+				Detail: "the crontab's session-mining line still passes --skip-large: sessions over 300 messages are never mined",
+				Fix:    "run `scribe cron install` and replace the scribe block in `crontab -e` (or keep --skip-large if you skip large sessions on purpose)",
+			}, true
+		}
 	}
 	return check{}, false
 }
