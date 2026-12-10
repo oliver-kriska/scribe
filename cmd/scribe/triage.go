@@ -459,7 +459,8 @@ var triageCategoryAliases = map[string]string{
 // session. status shares it, so its pending count cannot drift from what
 // triage admits (#182). The keyword-hit gate is not in here on purpose:
 // whether a score-zero session is pending is still open (PR #111).
-const triageColumnGate = "s.message_count > 5 AND s.summary NOT LIKE 'You are working in%'"
+// Parenthesized so it stays one predicate wherever it is spliced in.
+const triageColumnGate = "(s.message_count > 5 AND s.summary NOT LIKE 'You are working in%')"
 
 // buildTriageSQL assembles the CTE block, weighted score expression, SELECT
 // column list, and the "any hit" WHERE predicate from the resolved keywords
