@@ -554,6 +554,13 @@ func (s *SyncCmd) preparePass2(ctx context.Context, root, rawFile, rawName, plan
 	if err != nil {
 		logMsg("sync", "pass2: load facts failed for %s (%v); proceeding un-grounded", rawName, err)
 	}
+	// The facts file outlives the article version it came from: a
+	// re-absorb with the facts pass off, on the whole-article path, or
+	// after a failed facts pass would otherwise cite the old claims.
+	if mergedFacts != nil && !mergedFacts.matchesSource(rawFile) {
+		logMsg("sync", "pass2: facts for %s are from an older version of the article; proceeding un-grounded", rawName)
+		mergedFacts = nil
+	}
 	run.mergedFacts = mergedFacts
 
 	return run, ctx, nil

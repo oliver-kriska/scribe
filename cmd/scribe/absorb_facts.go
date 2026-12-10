@@ -78,8 +78,13 @@ type chapterFacts struct {
 // flat list, ID-prefixed by chapter index, plus chapter metadata so
 // readers can group by chapter without re-walking the source.
 type MergedFacts struct {
-	Version     int                 `json:"version"`
-	RawFile     string              `json:"raw_file"`
+	Version int    `json:"version"`
+	RawFile string `json:"raw_file"`
+	// SourceSHA is the raw article's content hash (without the
+	// contextualize block) when the facts were extracted. Pass 2 uses
+	// the file only while it still matches, so a re-absorb that skips
+	// the facts pass never cites facts from an older version.
+	SourceSHA   string              `json:"source_sha,omitempty"`
 	SourceTitle string              `json:"source_title"`
 	GeneratedAt string              `json:"generated_at"`
 	Chapters    []factsChapterEntry `json:"chapters"`
@@ -240,6 +245,7 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 	}
 
 	merged := mergeFacts(rawFile, sourceTitle, runs, factsPaths)
+	_, merged.SourceSHA = absorbContentSHAs(rawFile)
 
 	// Write merged file under output/facts/. Stable consumer-facing
 	// path so future commands can `cat output/facts/<slug>.json`
@@ -332,6 +338,16 @@ func loadMergedFacts(root, rawName string) (*MergedFacts, error) {
 		return nil, nil
 	}
 	return &m, nil
+}
+
+// matchesSource reports whether m was extracted from rawFile's current
+// content. A file without a hash predates the check and counts as stale.
+func (m *MergedFacts) matchesSource(rawFile string) bool {
+	if m == nil || m.SourceSHA == "" {
+		return false
+	}
+	_, sha := absorbContentSHAs(rawFile)
+	return sha != "" && sha == m.SourceSHA
 }
 
 // factsForChapter returns the facts for one chapter, or nil if no
