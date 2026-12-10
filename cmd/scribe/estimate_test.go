@@ -93,7 +93,7 @@ func TestEstimateSync(t *testing.T) {
 		"---\ntitle: \"Dense\"\ndensity: dense\n---\n\n"+strings.Repeat("word ", 500)+"\n")
 
 	cfg := loadConfig(root) // defaults: contextualize enabled
-	estimates := estimateSync(root, cfg)
+	estimates := estimateSync(root, cfg, "sonnet")
 
 	notes := make([]string, 0, len(estimates))
 	for _, e := range estimates {
@@ -128,7 +128,7 @@ absorb:
 	writeKBFile(t, root, "raw/articles/one.md", "# One\n\nbody text\n")
 
 	cfg := loadConfig(root)
-	estimates := estimateSync(root, cfg)
+	estimates := estimateSync(root, cfg, "sonnet")
 	found := false
 	for _, e := range estimates {
 		if strings.Contains(e.Note, "contextualize") {
@@ -146,14 +146,14 @@ absorb:
 func TestEstimateSync_EmptyQueues(t *testing.T) {
 	root := estimateTestKB(t)
 	cfg := loadConfig(root)
-	if got := estimateSync(root, cfg); len(got) != 0 {
+	if got := estimateSync(root, cfg, "sonnet"); len(got) != 0 {
 		t.Errorf("empty KB should produce no estimates, got %+v", got)
 	}
 }
 
 func TestPrintEstimate(t *testing.T) {
 	t.Run("empty is a no-op message", func(t *testing.T) {
-		out := captureLintStdout(t, func() { printEstimate(nil) })
+		out := captureLintStdout(t, func() { printEstimate(nil, nil) })
 		if !strings.Contains(out, "nothing queued") {
 			t.Errorf("output:\n%s", out)
 		}
@@ -161,7 +161,7 @@ func TestPrintEstimate(t *testing.T) {
 
 	t.Run("totals are summed", func(t *testing.T) {
 		out := captureLintStdout(t, func() {
-			printEstimate([]tokenEstimate{
+			printEstimate(nil, []tokenEstimate{
 				{InputTokens: 1000, OutputTokens: 100, Model: "haiku", Note: "a"},
 				{InputTokens: 2000, OutputTokens: 400, Model: "sonnet", Note: "b"},
 			})

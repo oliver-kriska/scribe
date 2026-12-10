@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	gosync "sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -196,7 +194,7 @@ func (s *SyncCmd) runPass1Chaptered(ctx context.Context, root, rawFile, rawName 
 	if shouldRunFactsPass(cfg) {
 		mf, err := s.runFactsPass(ctx, root, rawFile, rawName, runs, cfg)
 		if err != nil {
-			if errors.Is(err, ErrRateLimit) {
+			if isBudgetStop(err) {
 				return err
 			}
 			logMsg("sync", "facts pass failed for %s (%v); proceeding with un-grounded pass-1", rawName, err)
@@ -209,8 +207,7 @@ func (s *SyncCmd) runPass1Chaptered(ctx context.Context, root, rawFile, rawName 
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(parallel)
 
-	var rateLimitOnce gosync.Once
-	var rateLimited bool
+	var stop stopRecorder
 
 	for i := range runs {
 		g.Go(func() error {
@@ -242,9 +239,14 @@ func (s *SyncCmd) runPass1Chaptered(ctx context.Context, root, rawFile, rawName 
 			out, err := generateMaybeJSON(callCtx, provider, prompt)
 			cancel()
 			if err != nil {
-				if errors.Is(err, ErrRateLimit) {
-					rateLimitOnce.Do(func() { rateLimited = true })
+				if stop.record(err) {
 					return err
+				}
+				if gctx.Err() != nil {
+					// Safe only while absorb runs on a context nothing cancels:
+					// an outside cancel would leave this chapter's output
+					// missing and the pass reported as complete.
+					return nil //nolint:nilerr // a sibling's stop canceled this call; the stop is what gets reported
 				}
 				// Single-chapter failure shouldn't kill the whole
 				// absorb — log and skip; merge will tolerate missing
@@ -265,8 +267,8 @@ func (s *SyncCmd) runPass1Chaptered(ctx context.Context, root, rawFile, rawName 
 		})
 	}
 	if err := g.Wait(); err != nil {
-		if rateLimited {
-			return ErrRateLimit
+		if stopErr := stop.stopped(); stopErr != nil {
+			return stopErr
 		}
 		return err
 	}

@@ -4,7 +4,38 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- **`scribe sync --dry-run --estimate` prices the run in dollars.** Each
+  row shows its cost from `llm.pricing` for hosted models and Anthropic's
+  list rates for claude (local Ollama is free), and a row with no known
+  rate is marked `—` and counted, instead of a link to a price page. A
+  dense article is sized the way the passes bound their calls: one pass-2
+  call per entity (the count from an earlier run's plan when there is
+  one), each inlining at most `absorb.max_single_pass_chars` of the
+  source, plus the facts pass, one call per chapter. Facts, pass 1 and
+  pass 2 are separate rows, since they can run on different providers,
+  and every row names the provider/model it runs on, including the
+  `sync --model` fallback (single-pass rows said "sonnet" whatever was
+  configured). With
+  `daily_cost_ceiling_usd` set, per KB or machine-wide, the estimate
+  also says how much of today's dollar ceiling is left.
+- **`scribe status` separates absorb holds from the backlog.** Articles
+  that `absorb.strictness: high` holds back (no `absorb: true` or named
+  domain) were counted as pending, so the count never drained; they now
+  get their own "held" line, and `--estimate` no longer prices them.
+
 ### Fixed
+
+- **A budget stop ends a dense absorb cleanly.** In the facts pass and
+  the chaptered pass 1, only a rate limit stopped the fan-out; a daily
+  budget stop was logged per chapter as a plain failure, pass 1 merged no
+  entities, and absorb fell back to single-pass, which hit the ceiling
+  again. Both now stop the article at the first budget error, and
+  absorb resumes it after the reset.
+- **Contextualize stops at the first budget error.** It logged one
+  "failed" line per pending article (44 every two hours) once the
+  ceiling was spent; it now logs one line and resumes next run.
 
 - **`scribe doctor` no longer calls a budget stop a failure.** When the
   daily budget ceiling stopped session or Codex mining before the first

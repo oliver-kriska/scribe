@@ -89,8 +89,8 @@ func (s *SyncCmd) Run() error {
 		if s.MaxAbsorb > 0 {
 			cfg.Absorb.MaxPerRun = s.MaxAbsorb
 		}
-		ests := append(s.estimateWorkPhases(root, cfg, manifest), estimateSync(root, cfg)...)
-		printEstimate(ests)
+		ests := append(s.estimateWorkPhases(root, cfg, manifest), estimateSync(root, cfg, s.Model)...)
+		printEstimate(cfg, ests)
 		printCeilingHeadroom(root, cfg, ests)
 		return nil
 	}

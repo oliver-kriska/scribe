@@ -103,9 +103,12 @@ func renderStatusWith(w io.Writer, root string, qmd func() qmdLookup) error {
 	cxLog := loadJSONMap(filepath.Join(root, "wiki", "_contextualized_log.json"))
 	absorbLog, _ := loadAbsorbLog(filepath.Join(root, "wiki", "_absorb_log.json"))
 	unContext := len(unprocessedForContextualize(root))
-	unAbsorb := len(unprocessedForAbsorb(root))
+	unAbsorb, held := absorbBacklog(root)
 	fmt.Fprintf(w, "  contextualized:   %d done, %d pending\n", len(cxLog), unContext)
-	fmt.Fprintf(w, "  absorbed:         %d done, %d pending\n", len(absorbLog), unAbsorb)
+	fmt.Fprintf(w, "  absorbed:         %d done, %d pending\n", len(absorbLog), len(unAbsorb))
+	if held > 0 {
+		fmt.Fprintf(w, "                    %d held by absorb.strictness=high (opt in with `absorb: true` or a named domain)\n", held)
+	}
 	fmt.Fprintln(w)
 
 	// --- backlog: projects + sessions ---

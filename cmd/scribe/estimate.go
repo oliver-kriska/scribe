@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,6 +20,72 @@ type tokenEstimate struct {
 	OutputTokens int
 	Model        string // "haiku", "sonnet", "ollama:<model>", or "local"
 	Note         string // free-form "3 sources × contextualize" etc.
+	// Provider and ModelID say which rates price the row (usd). Empty
+	// Provider means anthropic, the default route.
+	Provider string
+	ModelID  string
+}
+
+// usd prices the row: llm.pricing for a hosted model (exact
+// provider/model key first, then the bare model, as the ledger does),
+// Anthropic's list rates for the claude aliases, zero for local Ollama.
+// ok is false when no rate is known, so the caller can say so instead
+// of showing $0.
+func (e tokenEstimate) usd(cfg *ScribeConfig) (float64, bool) {
+	provider := strings.ToLower(strings.TrimSpace(e.Provider))
+	if provider == "ollama" || strings.Contains(e.Model, "(local, free)") {
+		return 0, true
+	}
+	if e.ModelID == "" {
+		return 0, false
+	}
+	var in, out float64
+	switch {
+	case isHostedProvider(provider):
+		if cfg == nil {
+			return 0, false
+		}
+		mp := lookupModelPrice(cfg.LLM.Pricing, provider, e.ModelID)
+		if mp == nil {
+			return 0, false
+		}
+		in, out = mp.Input, mp.Output
+	case provider == "" || provider == "anthropic":
+		rate, ok := anthropicAliasRate(e.ModelID)
+		if !ok {
+			return 0, false
+		}
+		in, out = rate[0], rate[1]
+	default:
+		return 0, false
+	}
+	return (float64(e.InputTokens)*in + float64(e.OutputTokens)*out) / 1_000_000, true
+}
+
+// anthropicAliasRate maps a claude alias or full id ("sonnet",
+// "claude-sonnet-4-5") to modelRateUSDPerMillion.
+func anthropicAliasRate(model string) ([2]float64, bool) {
+	m := strings.ToLower(model)
+	for _, alias := range []string{"haiku", "sonnet", "opus"} {
+		if strings.Contains(m, alias) {
+			return modelRateUSDPerMillion[alias], true
+		}
+	}
+	return [2]float64{}, false
+}
+
+// estimateCost sums the metered rows' dollars; unpriced counts metered
+// rows with no known rate (their dollars are missing from usd).
+func estimateCost(cfg *ScribeConfig, estimates []tokenEstimate) (usd float64, unpriced int) {
+	for _, e := range estimates {
+		v, ok := e.usd(cfg)
+		if !ok {
+			unpriced++
+			continue
+		}
+		usd += v
+	}
+	return usd, unpriced
 }
 
 // humanTokens formats a token count like "1.2K" or "34K" for readability.
@@ -44,7 +111,7 @@ func humanTokens(n int) string {
 //	absorb-pass1:   input ≈ full raw body; output ≈ 500 tok JSON plan.
 //	absorb-pass2:   per entity: input ≈ raw + plan ≈ 6K tok; output ≈ 1.5K tok wiki page.
 //	For dense sources we assume 6 entities — median for our sample.
-func estimateSync(root string, cfg *ScribeConfig) []tokenEstimate {
+func estimateSync(root string, cfg *ScribeConfig, fallbackModel string) []tokenEstimate {
 	var out []tokenEstimate
 
 	// --- contextualize queue ---
@@ -65,16 +132,14 @@ func estimateSync(root string, cfg *ScribeConfig) []tokenEstimate {
 			inTok += (size + 3) / 4
 		}
 		outTok := 100 * len(ctxQ) // ~100-token paragraph per doc
-		model := cfg.Absorb.Contextualize.Model
 		provider := cfg.Absorb.Contextualize.Provider
-		if strings.EqualFold(provider, "ollama") {
-			model = "ollama:" + model + " (local, free)"
-		}
 		out = append(out, tokenEstimate{
 			InputTokens:  inTok,
 			OutputTokens: outTok,
-			Model:        model,
+			Model:        providerModelLabel(provider, cfg.Absorb.Contextualize.Model),
 			Note:         fmt.Sprintf("%d source(s) × contextualize", len(ctxQ)),
+			Provider:     provider,
+			ModelID:      cfg.Absorb.Contextualize.Model,
 		})
 	}
 
@@ -85,53 +150,127 @@ func estimateSync(root string, cfg *ScribeConfig) []tokenEstimate {
 		absorbQ = absorbQ[:maxAbsorb]
 	}
 	if len(absorbQ) > 0 {
-		var singleIn, singleOut, denseIn, denseOut int
-		singleN, denseN := 0, 0
-		for _, p := range absorbQ {
-			density := readRawDensity(p)
-			info, _ := os.Stat(p)
-			body := 0
-			if info != nil {
-				body = int(info.Size())
-			}
-			bodyTok := (body + 3) / 4
-			if density == "dense" {
-				denseN++
-				// Pass 1 + 6 × Pass 2 (per-entity median).
-				denseIn += bodyTok                // pass 1 reads full raw
-				denseOut += 500                   // plan JSON
-				denseIn += 6 * (bodyTok/2 + 1000) // pass 2: each reads ~half + plan + wiki context
-				denseOut += 6 * 1500              // six 1.5K-tok wiki pages
-			} else {
-				singleN++
-				// Single-pass reads raw + wiki dedupe; writes one page.
-				singleIn += bodyTok + 3000
-				singleOut += 2500
-			}
-		}
-		if singleN > 0 {
-			out = append(out, tokenEstimate{
-				InputTokens:  singleIn,
-				OutputTokens: singleOut,
-				Model:        "sonnet (single-pass)",
-				Note:         fmt.Sprintf("%d brief/standard source(s)", singleN),
-			})
-		}
-		if denseN > 0 {
-			p1Model := cfg.Absorb.Pass1Model
-			p2Model := cfg.Absorb.Pass2Model
-			if p2Model == "" {
-				p2Model = "sonnet (inherits default_model)"
-			}
-			out = append(out, tokenEstimate{
-				InputTokens:  denseIn,
-				OutputTokens: denseOut,
-				Model:        fmt.Sprintf("pass1=%s / pass2=%s", p1Model, p2Model),
-				Note:         fmt.Sprintf("%d dense source(s) × (plan + ~6 entity pages)", denseN),
-			})
-		}
+		out = append(out, estimateAbsorb(root, cfg, absorbQ, cmp.Or(fallbackModel, "sonnet"))...)
 	}
 
+	return out
+}
+
+// Per-call shape of the absorb passes, for estimateAbsorb.
+const (
+	estDefaultEntities = 6    // pages per dense article when no plan exists yet
+	estPass2Overhead   = 1000 // pass 2: wiki context and prompt around the source slice
+	estPass2PageOut    = 1500 // one wiki page
+	estPlanOutPerCall  = 500  // pass 1: plan JSON per call
+	estFactsOutPerCall = 1000 // facts JSON per chapter
+	estSingleOverhead  = 3000 // single-pass: wiki dedupe context
+	estSingleOut       = 2500
+)
+
+// estimateAbsorb sizes the absorb queue the way the passes bound their
+// calls: single-pass, whole-article pass 1 and json-mode pass 2 inline at
+// most absorb.max_single_pass_chars of the source (pass 2 gets its
+// entity's slice of a larger source, and a plan over pass2PlanMaxChars in
+// compact form); tools-mode pass 2 reads the raw file itself, so it isn't
+// capped. Pass 2 makes one call per entity, and a chaptered article one
+// facts and one pass-1 call per chapter. The entity count comes from the
+// article's existing plan when an earlier run left one, else
+// estDefaultEntities; with a matching resume checkpoint only the entities
+// without a page count, and pass 1 and facts are skipped as in the run.
+// fallbackModel is what the run uses when no per-op model is set
+// (sync --model).
+func estimateAbsorb(root string, cfg *ScribeConfig, queue []string, fallbackModel string) []tokenEstimate {
+	capTok := 0
+	if c := cfg.Absorb.MaxSinglePassChars; c > 0 {
+		capTok = (c + 3) / 4
+	}
+	capped := func(tok int) int {
+		if capTok > 0 {
+			return min(tok, capTok)
+		}
+		return tok
+	}
+	jsonMode := strings.EqualFold(cfg.Absorb.Pass2Mode, "json")
+	var single, facts, p1, p2 tokenEstimate
+	singleN, denseN, factsN, pages := 0, 0, 0, 0
+	for _, p := range queue {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		bodyTok := (int(info.Size()) + 3) / 4
+		if readRawDensity(p) != "dense" {
+			singleN++
+			single.InputTokens += capped(bodyTok) + estSingleOverhead
+			single.OutputTokens += estSingleOut
+			continue
+		}
+		denseN++
+		name := filepath.Base(p)
+		entities, planTok, resumed := estDefaultEntities, 0, false
+		planPath := filepath.Join(root, "output", "absorb-plans", strings.TrimSuffix(name, ".md")+".json")
+		if data, err := os.ReadFile(planPath); err == nil {
+			var plan absorbPlan
+			if json.Unmarshal(data, &plan) == nil && len(plan.Entities) > 0 {
+				// A plan over pass2PlanMaxChars goes out in compact form.
+				entities, planTok = len(plan.Entities), (min(len(data), pass2PlanMaxChars)+3)/4
+				// A matching checkpoint resumes: no pass 1 or facts, and
+				// only the entities without a page run (absorb_resume.go).
+				if jsonMode {
+					_, sha := absorbContentSHAs(p)
+					if cp := loadAbsorbCheckpoint(absorbCheckpointPath(root, name)); cp.matches(sha, data) {
+						entities, resumed = len(cp.remaining(plan.Entities)), true
+					}
+				}
+			}
+		}
+		if !resumed {
+			calls := 1 // whole-article pass 1 inlines at most max_single_pass_chars
+			p1In := capped(bodyTok)
+			if chaptered, chunks, _ := shouldAbsorbChaptered(p, cfg.Absorb); chaptered {
+				calls, p1In = len(chunks), bodyTok // one call per chapter, together the whole body
+				if shouldRunFactsPass(cfg.Absorb) {
+					factsN++
+					facts.InputTokens += bodyTok
+					facts.OutputTokens += calls * estFactsOutPerCall
+				}
+			}
+			p1.InputTokens += p1In
+			p1.OutputTokens += calls * estPlanOutPerCall
+		}
+		// Tools-mode pass 2 reads the raw file itself, uncapped.
+		srcTok := bodyTok
+		if jsonMode {
+			srcTok = capped(bodyTok)
+		}
+		pages += entities
+		p2.InputTokens += entities * (srcTok + planTok + estPass2Overhead)
+		p2.OutputTokens += entities * estPass2PageOut
+	}
+
+	var out []tokenEstimate
+	row := func(e tokenEstimate, provider, model, pass, note string) {
+		model = cmp.Or(model, fallbackModel)
+		e.Model = providerModelLabel(provider, model) + " (" + pass + ")"
+		e.Note, e.Provider, e.ModelID = note, provider, model
+		out = append(out, e)
+	}
+	if singleN > 0 {
+		row(single, cfg.Absorb.SinglePassProvider, cfg.Absorb.SinglePassModel, "single-pass",
+			fmt.Sprintf("%d brief/standard source(s)", singleN))
+	}
+	if factsN > 0 {
+		// The facts pass falls back to the pass-1 model, not sync --model.
+		row(facts, cfg.Absorb.FactsProvider, cmp.Or(cfg.Absorb.FactsModel, cfg.Absorb.Pass1Model), "facts",
+			fmt.Sprintf("%d dense source(s) × facts", factsN))
+	}
+	if denseN > 0 {
+		// pass 1 and pass 2 can run on different providers at different rates.
+		row(p1, cfg.Absorb.Pass1Provider, cfg.Absorb.Pass1Model, "pass 1",
+			fmt.Sprintf("%d dense source(s) × plan", denseN))
+		row(p2, cfg.Absorb.Pass2Provider, cfg.Absorb.Pass2Model, "pass 2",
+			fmt.Sprintf("%d dense source(s) × %d pages", denseN, pages))
+	}
 	return out
 }
 
@@ -164,32 +303,42 @@ func (s *SyncCmd) estimateWorkPhases(root string, cfg *ScribeConfig, manifest *M
 
 	if n := min(len(s.projectsNeedingExtraction(root, manifest)), max(s.Max, 0)); n > 0 {
 		op, fallback, model := "session-extract", defaultExtractToolsCall, "claude -p "+s.Model+" (tools)"
+		provider, modelID := "anthropic", s.Model
 		if strings.EqualFold(cfg.Extract.Mode, "envelope") {
 			op, fallback, model = "extract", defaultExtractEnvelopeCall, providerModelLabel(cfg.Extract.Provider, cfg.Extract.Model)
+			provider, modelID = cfg.Extract.Provider, cfg.Extract.Model
 		}
-		out = append(out, perCallEstimate(root, op, fallback, n, model, "project(s) × extract"))
+		e := perCallEstimate(root, op, fallback, n, model, "project(s) × extract")
+		e.Provider, e.ModelID = provider, modelID
+		out = append(out, e)
 	}
 
 	if s.Sessions {
 		normal, large := s.sessionsToMine(root, cfg)
 		envelope := strings.EqualFold(cfg.SessionMine.Mode, "envelope")
 		model := "claude -p " + s.Model + " (tools)"
+		provider, modelID := "anthropic", s.Model
 		if envelope {
 			model = providerModelLabel(cfg.SessionMine.Provider, cfg.SessionMine.Model)
+			provider, modelID = cfg.SessionMine.Provider, cfg.SessionMine.Model
+		}
+		priced := func(e tokenEstimate) tokenEstimate {
+			e.Provider, e.ModelID = provider, modelID
+			return e
 		}
 		if normal > 0 {
 			op, fallback := "session-mine", defaultSessionToolsCall
 			if envelope {
 				op, fallback = "session", defaultSessionEnvCall
 			}
-			out = append(out, perCallEstimate(root, op, fallback, normal, model, "session(s) × mine"))
+			out = append(out, priced(perCallEstimate(root, op, fallback, normal, model, "session(s) × mine")))
 		}
 		if large > 0 {
 			op, fallback := "session-mine-batch", defaultSessionToolsCall
 			if envelope {
 				op, fallback = "large-session", defaultSessionEnvCall
 			}
-			out = append(out, perCallEstimate(root, op, fallback, large, model, "large session(s) × mine"))
+			out = append(out, priced(perCallEstimate(root, op, fallback, large, model, "large session(s) × mine")))
 		}
 	}
 	return out
@@ -306,31 +455,80 @@ func providerModelLabel(provider, model string) string {
 
 // printEstimate writes a human-readable summary to stdout. Deliberately
 // chunky on newlines so it's easy to eyeball in a sync log.
-func printEstimate(estimates []tokenEstimate) {
+func printEstimate(cfg *ScribeConfig, estimates []tokenEstimate) {
 	if len(estimates) == 0 {
 		fmt.Println("\nestimate: nothing queued — sync would be a no-op.")
 		return
 	}
-	fmt.Println("\nestimate (tokens, rough — actual depends on prompt shaping and output length):")
+	fmt.Println("\nestimate (rough — actual depends on prompt shaping and output length):")
 	fmt.Println()
 	var totalIn, totalOut int
 	for _, e := range estimates {
-		fmt.Printf("  %-28s  in %6s  out %6s  [%s]\n",
-			e.Note, humanTokens(e.InputTokens), humanTokens(e.OutputTokens), e.Model)
+		fmt.Printf("  %-28s  in %6s  out %6s  %8s  [%s]\n",
+			e.Note, humanTokens(e.InputTokens), humanTokens(e.OutputTokens), fmtEstimateUSD(e.usd(cfg)), e.Model)
 		totalIn += e.InputTokens
 		totalOut += e.OutputTokens
 	}
+	usd, unpriced := estimateCost(cfg, estimates)
 	fmt.Println("  " + strings.Repeat("─", 72))
-	fmt.Printf("  %-28s  in %6s  out %6s\n", "total", humanTokens(totalIn), humanTokens(totalOut))
+	fmt.Printf("  %-28s  in %6s  out %6s  %8s\n", "total", humanTokens(totalIn), humanTokens(totalOut), fmtEstimateUSD(usd, true))
 	fmt.Println()
-	fmt.Println("  Prices drift too fast to quote — convert via current pricing at https://claude.com/pricing.")
-	fmt.Println("  Switch contextualize to Ollama to zero its cost: absorb.contextualize.provider: ollama")
+	fmt.Println("  Dollars use llm.pricing for hosted models and Anthropic list rates for claude; local Ollama is free.")
+	if unpriced > 0 {
+		fmt.Printf("  %d row(s) have no known rate (—) and are missing from the total: add llm.pricing entries (USD per 1M input/output tokens).\n", unpriced)
+	}
+	if cfg != nil && !strings.EqualFold(cfg.Absorb.Contextualize.Provider, "ollama") {
+		fmt.Println("  Switch contextualize to Ollama to zero its cost: absorb.contextualize.provider: ollama")
+	}
 }
 
-// printCeilingHeadroom compares the estimate's metered output (local
-// Ollama rows are exempt, as in the ledger) against what's left of today's
-// sync.daily_output_token_ceiling. Silent when no ceiling is set.
+// fmtEstimateUSD renders a row's dollars, "—" when it has no known rate.
+func fmtEstimateUSD(usd float64, ok bool) string {
+	if !ok {
+		return "—"
+	}
+	return fmt.Sprintf("$%.2f", usd)
+}
+
+// printCeilingHeadroom compares the estimate against what's left of
+// today's ceilings: metered output tokens (local Ollama rows are exempt,
+// as in the ledger) against sync.daily_output_token_ceiling, and dollars
+// against daily_cost_ceiling_usd. Silent for a ceiling that isn't set.
 func printCeilingHeadroom(root string, cfg *ScribeConfig, estimates []tokenEstimate) {
+	printTokenHeadroom(root, cfg, estimates)
+	printCostHeadroom(root, cfg, estimates)
+}
+
+// printCostHeadroom is the dollar half: today's spend against the per-KB
+// sync.daily_cost_ceiling_usd and the machine-wide one in the user config.
+// Silent when neither is set.
+func printCostHeadroom(root string, cfg *ScribeConfig, estimates []tokenEstimate) {
+	run, unpriced := estimateCost(cfg, estimates)
+	note := ""
+	if unpriced > 0 {
+		note = fmt.Sprintf(" (+ %d unpriced row(s))", unpriced)
+	}
+	over := false
+	line := func(scope string, used, limit float64) {
+		left := max(limit-used, 0)
+		fmt.Printf("  %s: $%.2f spent of $%.2f today, $%.2f left; this run ≈ $%.2f%s.\n", scope, used, limit, left, run, note)
+		if run > left {
+			over = true
+		}
+	}
+	if limit := cfg.Sync.DailyCostCeilingUSD; limit > 0 {
+		line("Daily cost ceiling", getDailyMeteredUsage(root).usd, limit)
+	}
+	if limit := loadUserConfig().DailyCostCeilingUSD; limit > 0 {
+		line("Machine-wide cost ceiling", getMachineDailyMeteredUsage().usd, limit)
+	}
+	if over {
+		fmt.Println("  The cost ceiling would stop this run partway; absorb resumes where it stopped after 00:00 UTC.")
+	}
+}
+
+// printTokenHeadroom is the output-token half.
+func printTokenHeadroom(root string, cfg *ScribeConfig, estimates []tokenEstimate) {
 	ceiling := effectiveOutputTokenCeiling(cfg.Sync)
 	if ceiling <= 0 {
 		return
@@ -380,14 +578,24 @@ func unprocessedForContextualize(root string) []string {
 // unprocessedForAbsorb returns paths of raw articles not yet in the
 // absorb log.
 func unprocessedForAbsorb(root string) []string {
+	pending, _ := absorbBacklog(root)
+	return pending
+}
+
+// absorbBacklog splits the unabsorbed raw articles the way absorbRaw's
+// gates do: pending ones a sync would absorb, and the count strictness
+// holds back. Source-excluded articles are in neither. Before the split,
+// status counted every strictness-held article as pending, so on a
+// strictness=high KB the count sat at ~1,500 and never drained.
+func absorbBacklog(root string) (pending []string, heldByStrictness int) {
 	rawDir := filepath.Join(root, "raw", "articles")
 	logMap, _ := loadAbsorbLog(filepath.Join(root, "wiki", "_absorb_log.json"))
 	entries, err := os.ReadDir(rawDir)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
-	excluder := newRawExcluder(root, loadConfig(root))
-	var out []string
+	cfg := loadConfig(root)
+	excluder := newRawExcluder(root, cfg)
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
@@ -396,10 +604,14 @@ func unprocessedForAbsorb(root string) []string {
 			continue
 		}
 		path := filepath.Join(rawDir, e.Name())
-		if excluder.excluded(path) {
+		switch absorbHold(excluder, cfg.Absorb.Strictness, path) {
+		case holdSourceExcluded:
+			continue
+		case holdStrictness:
+			heldByStrictness++
 			continue
 		}
-		out = append(out, path)
+		pending = append(pending, path)
 	}
-	return out
+	return pending, heldByStrictness
 }

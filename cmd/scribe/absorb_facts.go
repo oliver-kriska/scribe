@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	gosync "sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -190,8 +188,7 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(parallel)
 
-	var rateLimitOnce gosync.Once
-	var rateLimited bool
+	var stop stopRecorder
 
 	for i := range runs {
 		g.Go(func() error {
@@ -218,9 +215,14 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 			out, err := provider.Generate(callCtx, prompt)
 			cancel()
 			if err != nil {
-				if errors.Is(err, ErrRateLimit) {
-					rateLimitOnce.Do(func() { rateLimited = true })
+				if stop.record(err) {
 					return err
+				}
+				if gctx.Err() != nil {
+					// Safe only while absorb runs on a context nothing cancels:
+					// an outside cancel would leave this chapter's output
+					// missing and the pass reported as complete.
+					return nil //nolint:nilerr // a sibling's stop canceled this call; the stop is what gets reported
 				}
 				logMsg("sync", "facts chapter %d (%s) failed: %v", r.index, fmtChapterTitle(r.chunk.Title), err)
 				return nil
@@ -238,8 +240,8 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 		})
 	}
 	if err := g.Wait(); err != nil {
-		if rateLimited {
-			return nil, ErrRateLimit
+		if stopErr := stop.stopped(); stopErr != nil {
+			return nil, stopErr
 		}
 		return nil, err
 	}

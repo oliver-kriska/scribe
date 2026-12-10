@@ -146,8 +146,8 @@ func contextualizeRawArticles(root string, limit int, model string, dryRun, forc
 		}
 
 		if err := contextualizeOne(root, path, model); err != nil {
-			if errors.Is(err, ErrRateLimit) {
-				logMsg("contextualize", "rate limited — will resume next run")
+			if isBudgetStop(err) {
+				logMsg("contextualize", "%s — will resume next run", stopLabel(err))
 				break
 			}
 			logMsg("contextualize", "failed %s: %v", e.Name(), err)
@@ -445,8 +445,8 @@ func contextualizeWikiArticles(root string, limit int, model string, dryRun, for
 		}
 
 		if err := contextualizeOne(root, path, model); err != nil {
-			if errors.Is(err, ErrRateLimit) {
-				logMsg("contextualize", "rate limited — will resume next run")
+			if isBudgetStop(err) {
+				logMsg("contextualize", "%s — will resume next run", stopLabel(err))
 				break
 			}
 			logMsg("contextualize", "failed %s: %v", relKey, err)
