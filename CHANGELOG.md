@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.8] — 2026-12-10
+
+Absorb no longer cites facts from an older version of an article, and
+`scribe doctor` catches two silent gaps: a dollar ceiling that can't see
+an unpriced model, and a Linux crontab that still skips large sessions.
+
 ### Added
 
 - **`scribe doctor` warns when a dollar ceiling can't see a model.** With
