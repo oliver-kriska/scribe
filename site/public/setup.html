@@ -440,7 +440,9 @@ Machine-wide ceilings summed across every registered KB go in
 <code>daily_output_token_ceiling</code> and
 <code>daily_cost_ceiling_usd</code>.</p>
 <p>A paid absorb stopped by a ceiling or a rate limit resumes on the
-next run with only the pages it had not written yet.</p>
+next run with only the pages it had not written yet.
+<code>scribe sync --dry-run --estimate</code> prices the queued work in
+dollars and shows how much of today's ceiling is left.</p>
 <p>Continue with either provider:</p>
 <pre class="sh"><code>cd &quot;$KB&quot;
 scribe skill install
@@ -461,9 +463,9 @@ repositories this KB is allowed to read. It is interactive; an agent
 that cannot drive the prompt runs
 <code>scribe projects list --pending</code>, confirms the list with the
 human, then <code>scribe projects approve &lt;name&gt;…</code>.</li>
-<li><code>sync --dry-run --estimate</code> prints a token estimate for
-the run without writes or LLM calls: project extraction (up to
-<code>--max</code>, default 3), session mining when you add
+<li><code>sync --dry-run --estimate</code> prints a token and dollar
+estimate for the run without writes or LLM calls: project extraction (up
+to <code>--max</code>, default 3), session mining when you add
 <code>--sessions</code>, and the queued raw-article work (contextualize
 and absorb). Extraction and mining are priced at this KB's median per
 call from <code>output/costs/</code>, or a labeled default before there

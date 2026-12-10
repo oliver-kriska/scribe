@@ -229,7 +229,8 @@ ceilings summed across every registered KB go in `~/.config/scribe/config.yaml`
 as `daily_output_token_ceiling` and `daily_cost_ceiling_usd`.
 
 A paid absorb stopped by a ceiling or a rate limit resumes on the next run
-with only the pages it had not written yet.
+with only the pages it had not written yet. `scribe sync --dry-run --estimate`
+prices the queued work in dollars and shows how much of today's ceiling is left.
 
 Continue with either provider:
 
@@ -252,7 +253,7 @@ What these steps do:
    allowed to read. It is interactive; an agent that cannot drive the prompt
    runs `scribe projects list --pending`, confirms the list with the human, then
    `scribe projects approve <name>…`.
-4. `sync --dry-run --estimate` prints a token estimate for the run without
+4. `sync --dry-run --estimate` prints a token and dollar estimate for the run without
    writes or LLM calls: project extraction (up to `--max`, default 3),
    session mining when you add `--sessions`, and the queued raw-article work
    (contextualize and absorb). Extraction and mining are priced at this KB's

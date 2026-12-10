@@ -167,7 +167,7 @@
       "name": "What does it cost to run?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Zero on the local-mode path (Ollama) for the entire pipeline: per-project extraction, both absorb passes, and the weekly Dream cycle all run against your own server. On a hosted OpenAI-compatible API a full week of work billed $0.55 (Together). On the Anthropic path the same week billed $103.57 — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed $1.16. Routing is per-op in scribe.yaml, so the bill follows what you point at a paid provider, not how many KBs you run. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with scribe sync --dry-run --estimate: it prices project extraction, session mining (with --sessions) and absorb from your own ledger's per-call medians."
+        "text": "Zero on the local-mode path (Ollama) for the entire pipeline: per-project extraction, both absorb passes, and the weekly Dream cycle all run against your own server. On a hosted OpenAI-compatible API a full week of work billed $0.55 (Together). On the Anthropic path the same week billed $103.57 — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed $1.16. Routing is per-op in scribe.yaml, so the bill follows what you point at a paid provider, not how many KBs you run. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with scribe sync --dry-run --estimate: it prices each queued step in dollars, sizing extraction and session mining (with --sessions) from your own ledger's per-call medians and absorb from the queued sources, and with a daily cost ceiling set it shows how much of today's budget is left."
       }
     },
     {
@@ -3278,7 +3278,7 @@ scribe cost — last 7 days — 2 KBs (personal-kb, team-kb)
       <summary>The full surface &mdash; everything scribe does</summary>
       <dl class="surface__grid">
         <dt>Capture</dt><dd>git repos &middot; coding-agent sessions (ccrider FTS5) &middot; direct Codex rollouts &middot; iMessage self-chat &middot; drop files &middot; URL ingest</dd>
-        <dt>Triage</dt><dd>FTS5 keyword-density gate &middot; zero-LLM reject &middot; <code>sync --dry-run --estimate</code> token preview</dd>
+        <dt>Triage</dt><dd>FTS5 keyword-density gate &middot; zero-LLM reject &middot; <code>sync --dry-run --estimate</code> dollar preview</dd>
         <dt>Extract</dt><dd>two-pass absorb &middot; entity-first fan-out &middot; retrieval-context splicing &middot; <code>deep</code> / <code>assess</code> batch passes</dd>
         <dt>Graph</dt><dd>closed 10-kind typed-edge schema &middot; <code>_backlinks.json</code> &middot; orphan linking &middot; deterministic broken-link repair &middot; qmd BM25 + vector index</dd>
         <dt>Hygiene</dt><dd>frontmatter validate &middot; structural lint &middot; staleness ledger &middot; contradiction ledger &middot; Dream 4-phase consolidation</dd>
@@ -3506,7 +3506,7 @@ scribe doctor <span class="flag">--section</span> telemetry
         <pre class="commands__lines"><code><span class="cmd-prompt">$</span> <span class="cmd-name">scribe init --bind</span>                 <span class="cmd-cmt"># bootstrap a KB, wire the agent handshake</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span>                        <span class="cmd-cmt"># discover → extract → absorb → reindex</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span> <span class="cmd-arg">--sessions</span>             <span class="cmd-cmt"># mine coding-agent transcripts</span>
-<span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span> <span class="cmd-arg">--dry-run --estimate</span>   <span class="cmd-cmt"># token estimate for queued extraction + absorb work, no writes or LLM calls</span>
+<span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span> <span class="cmd-arg">--dry-run --estimate</span>   <span class="cmd-cmt"># dollar estimate for queued extraction + absorb work, no writes or LLM calls</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe doctor</span>                      <span class="cmd-cmt"># validate deps, config, cron, run freshness, Ollama</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe doctor</span> <span class="cmd-arg">--section telemetry</span>  <span class="cmd-cmt"># flag dream model drift and refused-tool spikes</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe commit</span>                      <span class="cmd-cmt"># stage + push the KB to your private remote</span>
@@ -3604,7 +3604,7 @@ scribe doctor <span class="flag">--section</span> telemetry
 
       <details class="q">
         <summary>What does it cost to run?</summary>
-        <div class="answer"><strong>Zero</strong> on the local-mode path (Ollama) for the entire pipeline: per-project extraction, both absorb passes, and the weekly Dream cycle all run against your own server. On a hosted OpenAI-compatible API a full week of work billed <strong>$0.55</strong> (Together). On the Anthropic path the same week billed <strong>$103.57</strong> — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed <strong>$1.16</strong>. Routing is per-op in <code>scribe.yaml</code>, so the bill follows what you point at a paid provider, not how many KBs you run. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with <code>scribe sync --dry-run --estimate</code>: it prices project extraction, session mining (with <code>--sessions</code>) and absorb from your own ledger's per-call medians.</div>
+        <div class="answer"><strong>Zero</strong> on the local-mode path (Ollama) for the entire pipeline: per-project extraction, both absorb passes, and the weekly Dream cycle all run against your own server. On a hosted OpenAI-compatible API a full week of work billed <strong>$0.55</strong> (Together). On the Anthropic path the same week billed <strong>$103.57</strong> — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed <strong>$1.16</strong>. Routing is per-op in <code>scribe.yaml</code>, so the bill follows what you point at a paid provider, not how many KBs you run. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with <code>scribe sync --dry-run --estimate</code>: it prices each queued step in dollars, sizing extraction and session mining (with <code>--sessions</code>) from your own ledger's per-call medians and absorb from the queued sources, and with a daily cost ceiling set it shows how much of today's budget is left.</div>
       </details>
 
       <details class="q">
