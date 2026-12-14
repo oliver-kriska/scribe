@@ -196,6 +196,7 @@ func harvestMentions(root string, existing []existingPerson) map[string]int {
 	cfg := mergeIdentityConfig(loadConfig(root).Identities)
 	handleStop := toLowerSet(cfg.HandleStopwords)
 	emailDomainStop := toLowerSet(cfg.EmailDomainStopwords)
+	emailStop := toLowerSet(cfg.EmailStopwords)
 	counts := make(map[string]int)
 
 	eachMD := func(_ string, data []byte) {
@@ -206,6 +207,9 @@ func harvestMentions(root string, existing []existingPerson) map[string]int {
 				continue
 			}
 			if _, domain, ok := strings.Cut(lc, "@"); ok && emailDomainStop[domain] {
+				continue
+			}
+			if emailStop[canonicalEmail(lc)] {
 				continue
 			}
 			counts[m]++

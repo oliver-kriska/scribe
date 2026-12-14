@@ -4,6 +4,14 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `identities.email_stopwords` in `scribe.yaml`: single email addresses that
+  `scribe lint --identities` drops, for test accounts on public mail
+  providers where a domain stopword would also drop real people. Matching is
+  case-insensitive and ignores a `+tag`, so one entry covers every
+  plus-addressed alias. (#184)
+
 ## [0.7.9] — 2026-12-10
 
 A daily budget stop now ends absorb and contextualize cleanly instead of
