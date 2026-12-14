@@ -78,7 +78,7 @@ func TestCollectExistingPeople(t *testing.T) {
 
 func TestHarvestMentions(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("domains: [acme]\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("domains: [acme]\nidentities:\n  email_stopwords: [\"E2E-Test-User+old@corp.example\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Non-person wiki page whose title must be prefiltered from wikilink hits.
@@ -90,6 +90,8 @@ title: "Notes"
 ---
 
 Mail from jane@corp.example and noise@example.com (stopword domain).
+Test account e2e-test-user@corp.example and alias e2e-test-user+e2e-1a2b@CORP.example (stopword address).
+Lookalike e2e-test-userx@corp.example is a different address.
 Handle @janedoe appears here; module attribute @moduledoc must not.
 Linked person [[Mark Webber]] and [[Mark Webber]] again and [[Mark Webber]] once more.
 Known [[Lisa Chen]] is already cataloged. Tool page [[Claude Plugin]] is not a person.
@@ -103,10 +105,11 @@ Rare name [[Once Only]] appears a single time.
 	mentions := harvestMentions(root, existing)
 
 	wantPresent := map[string]int{
-		"jane@corp.example": 1,
-		"@janedoe":          1,
-		"Mark Webber":       3,
-		"raw@corp.example":  1,
+		"jane@corp.example":           1,
+		"@janedoe":                    1,
+		"Mark Webber":                 3,
+		"raw@corp.example":            1,
+		"e2e-test-userx@corp.example": 1,
 	}
 	for k, n := range wantPresent {
 		if mentions[k] != n {
@@ -114,13 +117,15 @@ Rare name [[Once Only]] appears a single time.
 		}
 	}
 	for _, absent := range []string{
-		"noise@example.com",       // stopword email domain
-		"@moduledoc",              // stopword handle
-		"Lisa Chen",               // known person
-		"Claude Plugin",           // non-person wiki title
-		"Once Only",               // below the 3-occurrence bare-name floor
-		"code-fence@corp.example", // inside code fence
-		"@fencehandle",            // inside code fence
+		"noise@example.com",                   // stopword email domain
+		"e2e-test-user@corp.example",          // stopword address
+		"e2e-test-user+e2e-1a2b@CORP.example", // stopword address, +tag stripped, case-insensitive
+		"@moduledoc",                          // stopword handle
+		"Lisa Chen",                           // known person
+		"Claude Plugin",                       // non-person wiki title
+		"Once Only",                           // below the 3-occurrence bare-name floor
+		"code-fence@corp.example",             // inside code fence
+		"@fencehandle",                        // inside code fence
 	} {
 		if _, ok := mentions[absent]; ok {
 			t.Errorf("%q should have been filtered out", absent)

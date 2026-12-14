@@ -366,6 +366,12 @@ type IdentitiesConfig struct {
 	// discarded. Test domains (example.com) and transactional senders
 	// dominate.
 	EmailDomainStopwords []string `yaml:"email_domain_stopwords"`
+
+	// EmailStopwords are single addresses to discard, for test accounts
+	// on public providers where a domain stopword would drop real people.
+	// Matched case-insensitively with any `+tag` stripped from the local
+	// part, so one entry covers every plus-addressed alias.
+	EmailStopwords []string `yaml:"email_stopwords"`
 }
 
 // identityDefaults returns the built-in stopwords shipped with scribe.
@@ -413,7 +419,27 @@ func mergeIdentityConfig(user IdentitiesConfig) IdentitiesConfig {
 		seenDomains[lc] = true
 		merged.EmailDomainStopwords = append(merged.EmailDomainStopwords, lc)
 	}
+	seenAddrs := toLowerSet(merged.EmailStopwords)
+	for _, a := range user.EmailStopwords {
+		canon := canonicalEmail(strings.TrimSpace(a))
+		if canon == "" || seenAddrs[canon] {
+			continue
+		}
+		seenAddrs[canon] = true
+		merged.EmailStopwords = append(merged.EmailStopwords, canon)
+	}
 	return merged
+}
+
+// canonicalEmail lowercases an address and strips a `+tag` from its
+// local part: "Bob+ci-42@Mail.example" → "bob@mail.example".
+func canonicalEmail(addr string) string {
+	local, domain, ok := strings.Cut(strings.ToLower(addr), "@")
+	if !ok {
+		return strings.ToLower(addr)
+	}
+	local, _, _ = strings.Cut(local, "+")
+	return local + "@" + domain
 }
 
 func toLowerSet(in []string) map[string]bool {

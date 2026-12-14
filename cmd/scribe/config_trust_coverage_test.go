@@ -124,6 +124,7 @@ var nonSensitiveAllowlist = map[string]bool{
 	// Identity clustering stopwords.
 	"Identities.HandleStopwords":      true,
 	"Identities.EmailDomainStopwords": true,
+	"Identities.EmailStopwords":       true,
 
 	// Per-op LLM routing: URL + provider + model are locked, the rest is
 	// tuning.
