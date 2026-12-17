@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +64,7 @@ func TestFinishDropStagingKeepsDeferred(t *testing.T) {
 	c := writeDrop(t, staging, "c.md", "x")
 	entry := &ProjectEntry{Name: "proj"}
 
-	finishDropStaging("proj", staging, []string{a, b}, entry, "2026-09-03T00:00:00Z")
+	finishDropStaging(root, "proj", staging, []string{a, b}, stagedDropDigests(staging), entry, "2026-09-03T00:00:00Z")
 	if entry.LastDropProcessed != "2026-09-03T00:00:00Z" {
 		t.Errorf("stamp must advance when anything was consumed; got %q", entry.LastDropProcessed)
 	}
@@ -74,12 +75,12 @@ func TestFinishDropStagingKeepsDeferred(t *testing.T) {
 	// Nothing consumed (e.g. the model call failed before reading) →
 	// nothing removed, stamp untouched.
 	entry.LastDropProcessed = ""
-	finishDropStaging("proj", staging, nil, entry, "2026-09-04T00:00:00Z")
+	finishDropStaging(root, "proj", staging, nil, stagedDropDigests(staging), entry, "2026-09-04T00:00:00Z")
 	if entry.LastDropProcessed != "" || len(stagedDrops(staging)) != 1 {
 		t.Errorf("no-consumption call must be a no-op; stamp=%q left=%v", entry.LastDropProcessed, stagedDrops(staging))
 	}
 
-	finishDropStaging("proj", staging, []string{c}, entry, "2026-09-05T00:00:00Z")
+	finishDropStaging(root, "proj", staging, []string{c}, stagedDropDigests(staging), entry, "2026-09-05T00:00:00Z")
 	if dirExists(staging) {
 		t.Error("staging dir must be removed once empty")
 	}
@@ -160,5 +161,82 @@ func TestCollectDropFilesDoesNotRestageSameDrop(t *testing.T) {
 	}
 	if staged := stagedDrops(dropStagingDir(root, "proj")); len(staged) != 1 {
 		t.Fatalf("want 1 staged copy after 3 collections, got %v", staged)
+	}
+}
+
+// TestUnprocessedDropFilesSkipsWorktreeCopyOfProcessedDrop: a new
+// worktree gets a copy of the gitignored drop dir, so an already
+// processed drop reappears with a fresh mtime. Same bytes must not be
+// collected (and LLM-extracted) again; a genuinely new drop still is.
+func TestUnprocessedDropFilesSkipsWorktreeCopyOfProcessedDrop(t *testing.T) {
+	mainPath, wt := t.TempDir(), t.TempDir()
+	processedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	original := writeDrop(t, filepath.Join(mainPath, ".claude", "testkb"), "old.md", "already absorbed")
+	if err := os.Chtimes(original, processedAt.Add(-time.Hour), processedAt.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "old.md", "already absorbed")
+	fresh := writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "new.md", "new insight")
+	entry := &ProjectEntry{Name: "proj", Path: mainPath, Worktrees: []string{wt}, LastDropProcessed: processedAt.Format(time.RFC3339)}
+
+	got := unprocessedDropFiles("testkb", entry, nil)
+	if len(got) != 1 || got[0] != fresh {
+		t.Fatalf("want only the new drop %s, got %v", fresh, got)
+	}
+}
+
+// TestUnprocessedDropFilesContentRules covers the other content cases:
+// the ledger stands in when the original is gone, identical new drops
+// in two checkouts count once, and an unparseable stamp still means
+// nothing is new.
+func TestUnprocessedDropFilesContentRules(t *testing.T) {
+	ledgerOnly := dropDigestSet{sha256.Sum256([]byte("absorbed, original deleted")): {}}
+	cases := []struct {
+		name     string
+		stamp    string
+		consumed dropDigestSet
+		mainBody string // "" = no drop in the main checkout
+		wtBody   string
+		want     int
+	}{
+		{"ledger covers a copy whose original is gone", "", ledgerOnly, "", "absorbed, original deleted", 0},
+		{"identical new drop in main and worktree counts once", "", nil, "same new drop", "same new drop", 1},
+		{"different new drops both count", "", nil, "from main", "from worktree", 2},
+		{"unparseable stamp means nothing is new", "not-a-time", nil, "x", "y", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mainPath, wt := t.TempDir(), t.TempDir()
+			if tc.mainBody != "" {
+				writeDrop(t, filepath.Join(mainPath, ".claude", "testkb"), "note.md", tc.mainBody)
+			}
+			writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "note.md", tc.wtBody)
+			entry := &ProjectEntry{Name: "proj", Path: mainPath, Worktrees: []string{wt}, LastDropProcessed: tc.stamp}
+			if got := unprocessedDropFiles("testkb", entry, tc.consumed); len(got) != tc.want {
+				t.Errorf("want %d unprocessed, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// TestFinishDropStagingRecordsConsumedDigests: consumed drops — including
+// one parked in drops-unextracted/ before finishDropStaging runs — go into
+// the ledger; a deferred drop does not, so a later copy of it is collected.
+func TestFinishDropStagingRecordsConsumedDigests(t *testing.T) {
+	root := t.TempDir()
+	staging := dropStagingDir(root, "proj")
+	used := writeDrop(t, staging, "used.md", "used")
+	parked := writeDrop(t, staging, "parked.md", "parked")
+	writeDrop(t, staging, "deferred.md", "deferred")
+	digests := stagedDropDigests(staging)
+	parkUnextractedDrops(root, "proj", []string{parked})
+
+	finishDropStaging(root, "proj", staging, []string{used, parked}, digests, &ProjectEntry{Name: "proj"}, "2026-09-03T00:00:00Z")
+
+	ledger := loadConsumedDrops(root)
+	for body, want := range map[string]bool{"used": true, "parked": true, "deferred": false} {
+		if _, got := ledger[sha256.Sum256([]byte(body))]; got != want {
+			t.Errorf("%s: in ledger = %v, want %v", body, got, want)
+		}
 	}
 }

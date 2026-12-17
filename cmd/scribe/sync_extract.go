@@ -396,6 +396,9 @@ func (s *SyncCmd) extractProject(root string, manifest *Manifest, pname string, 
 	// counts as consumed; the envelope path reports exactly what fit in
 	// its files block and the rest stays staged.
 	consumedDrops := stagedDrops(dropStaging)
+	// Digests now: drops the model parks are gone from staging by the
+	// time finishDropStaging records them as consumed.
+	dropDigests := stagedDropDigests(dropStaging)
 	if len(consumedDrops) > 0 {
 		kb := kbName(root)
 		dropInstruction = fmt.Sprintf(
@@ -493,7 +496,7 @@ func (s *SyncCmd) extractProject(root string, manifest *Manifest, pname string, 
 	}
 
 	// Remove the drops the model saw; anything deferred stays staged.
-	finishDropStaging(pname, dropStaging, consumedDrops, entry, timestamp)
+	finishDropStaging(root, pname, dropStaging, consumedDrops, dropDigests, entry, timestamp)
 
 	return manifest.save()
 }
