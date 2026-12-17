@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -293,11 +294,15 @@ func ensureRepoYAML(root, projectPath, pname, domain string) {
 // that the next sync would collect: top-level *.md under .claude/<kb>/
 // in the main checkout plus recorded worktrees (drop files written in a
 // worktree can be branch-specific and never appear in the main checkout),
-// filtered to those newer than last_drop_processed. Shared by
-// collectDropFiles and `scribe status` so the status backlog counts
-// exactly the set sync will pick up.
-func unprocessedDropFiles(kb string, entry *ProjectEntry) []string {
-	var unprocessed []string
+// newer than last_drop_processed, and whose bytes are not already
+// processed. Processed bytes are those in the consumed ledger plus those
+// of any drop at or before the stamp: a new worktree copies the
+// gitignored drop dir, so an old drop reappears there with a fresh
+// mtime. Identical new drops in two checkouts are returned once.
+// Shared by collectDropFiles and `scribe status` so the status backlog
+// counts exactly the set sync will pick up.
+func unprocessedDropFiles(kb string, entry *ProjectEntry, consumed dropDigestSet) []string {
+	var newer, older []string
 	for _, base := range entry.collectionPaths() {
 		dropDir := filepath.Join(base, ".claude", kb)
 		if !dirExists(dropDir) {
@@ -307,7 +312,41 @@ func unprocessedDropFiles(kb string, entry *ProjectEntry) []string {
 		if err != nil || len(drops) == 0 {
 			continue
 		}
-		unprocessed = append(unprocessed, filterNewerThan(drops, entry.LastDropProcessed)...)
+		dirNewer := filterNewerThan(drops, entry.LastDropProcessed)
+		isNewer := make(map[string]bool, len(dirNewer))
+		for _, d := range dirNewer {
+			isNewer[d] = true
+		}
+		for _, d := range drops {
+			if !isNewer[d] {
+				older = append(older, d)
+			}
+		}
+		newer = append(newer, dirNewer...)
+	}
+	// Most runs find nothing newer: skip hashing the old drops then.
+	if len(newer) == 0 {
+		return nil
+	}
+	processed := dropDigestSet{}
+	maps.Copy(processed, consumed)
+	for _, d := range older {
+		if data, err := readRegularFile(d); err == nil {
+			processed[sha256.Sum256(data)] = struct{}{}
+		}
+	}
+	var unprocessed []string
+	for _, d := range newer {
+		data, err := readRegularFile(d)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		if _, done := processed[sum]; done {
+			continue
+		}
+		processed[sum] = struct{}{}
+		unprocessed = append(unprocessed, d)
 	}
 	return unprocessed
 }
@@ -319,6 +358,7 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 	totalDrops := 0
 	kb := kbName(root)
 	cfg := loadConfig(root)
+	consumed := loadConsumedDrops(root)
 
 	// pname comes from entry.Name, NOT the manifest map key: the key is
 	// now a canonical filesystem path (see manifest.go), and staging dir
@@ -330,7 +370,7 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 		pname := entry.Name
-		unprocessed := unprocessedDropFiles(kb, entry)
+		unprocessed := unprocessedDropFiles(kb, entry, consumed)
 		if len(unprocessed) == 0 {
 			continue
 		}
@@ -341,7 +381,10 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 
-		staged := stagedDropDigests(staging)
+		staged := dropDigestSet{}
+		for _, d := range stagedDropDigests(staging) {
+			staged[d] = struct{}{}
+		}
 		for _, d := range unprocessed {
 			data, err := readRegularFile(d)
 			if err != nil {

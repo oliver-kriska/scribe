@@ -4,6 +4,19 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new git worktree no longer sends old drop files to the model
+  again.** Worktrees copy the gitignored `.claude/<kb>/` drop dir, so
+  every processed drop came back with a fresh mtime and was collected
+  and extracted again. A drop now counts as processed by its content:
+  its sha256 is in a per-machine ledger of consumed drops
+  (`output/consumed-drops.txt`), or matches a drop older than
+  `last_drop_processed`. A parked drop is recorded too; edit it to
+  retry it. `scribe status` uses the same rule, and now also the same
+  sources filter, so its pending count matches what sync collects
+  (#189).
+
 ## [0.7.9] — 2026-12-10
 
 A daily budget stop now ends absorb and contextualize cleanly instead of
