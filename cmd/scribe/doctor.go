@@ -358,9 +358,15 @@ func checkDeps(cfg *ScribeConfig) []check {
 			continue
 		}
 
+		required := depRequired(d, cfg)
 		path, err := exec.LookPath(d.Binary)
 		switch {
-		case err == nil && cronKnown && !reachableFromCron(path, cronPath):
+		case d.Binary == "claude" && !required && err != nil:
+			out = append(out, check{
+				Section: "deps", Name: d.Name, Status: statusOK,
+				Detail: "not installed (not required for provider: " + strings.TrimSpace(cfg.LLM.Provider) + ")",
+			})
+		case err == nil && (d.Binary != "claude" || required) && cronKnown && !reachableFromCron(path, cronPath):
 			// Found interactively but unreachable from a scheduled run:
 			// the failure mode that hid a dead qmd for weeks. Warn rather
 			// than FAIL — an interactive-only install still works for
@@ -372,7 +378,7 @@ func checkDeps(cfg *ScribeConfig) []check {
 			})
 		case err == nil:
 			out = append(out, check{Section: "deps", Name: d.Name, Status: statusOK, Detail: path})
-		case d.Required:
+		case required:
 			out = append(out, check{Section: "deps", Name: d.Name, Status: statusFail, Detail: "not found in PATH", Fix: d.Fix})
 		default:
 			out = append(out, check{Section: "deps", Name: d.Name, Status: statusWarn, Detail: "not found (optional)", Fix: d.Fix})
@@ -504,13 +510,17 @@ func checkConfig(root string, cfg *ScribeConfig) []check {
 		}
 	}
 
+	// Claude Code projects dir: optional. Discovery already treats an
+	// absent directory as empty, so Codex/Amp/Ollama users without
+	// Claude Code installed should get WARN, not FAIL (matching
+	// codex_sessions_dir below).
 	if dirExists(cfg.ClaudeProjectsDir) {
 		out = append(out, check{Section: "config", Name: "claude_projects_dir", Status: statusOK, Detail: cfg.ClaudeProjectsDir})
 	} else {
 		out = append(out, check{
-			Section: "config", Name: "claude_projects_dir", Status: statusFail,
-			Detail: cfg.ClaudeProjectsDir + " does not exist",
-			Fix:    "edit scribe.yaml or install Claude Code",
+			Section: "config", Name: "claude_projects_dir", Status: statusWarn,
+			Detail: cfg.ClaudeProjectsDir + " does not exist (optional — Claude Code project discovery skipped)",
+			Fix:    "only needed if you use Claude Code; set claude_projects_dir in scribe.yaml or install Claude Code",
 		})
 	}
 
