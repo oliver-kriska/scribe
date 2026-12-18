@@ -41,7 +41,7 @@ func TestPlanExtractions_HeldProjectsDoNotTakeSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	jobs := planExtractions(root, cfg, m, []string{"a", "b", "c"})
+	jobs := planExtractions(root, cfg, m, []string{"a", "b", "c"}, false)
 	if len(jobs) != 2 {
 		t.Fatalf("want 2 jobs (held-with-drops + small), got %d: %+v", len(jobs), jobs)
 	}
@@ -50,6 +50,38 @@ func TestPlanExtractions_HeldProjectsDoNotTakeSlots(t *testing.T) {
 	}
 	if j := jobs[1]; j.entry.Name != "c-small" || j.dropsOnly || len(j.changed) != 2 {
 		t.Fatalf("small project: want a normal job with 2 changed files, got %+v", j)
+	}
+}
+
+// A held project with a new, not yet staged drop: the real run stages
+// the drop before planning and gets a drops-only job. A dry run stages
+// nothing and must plan the same job instead of printing SKIP.
+func TestPlanExtractions_DryRunSeesUnstagedDrops(t *testing.T) {
+	tests := []struct {
+		name         string
+		dryRun       bool
+		wantDropsJob bool
+	}{
+		{name: "dry run plans drops-only job", dryRun: true, wantDropsJob: true},
+		{name: "real run without staging skips", dryRun: false, wantDropsJob: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			proj := writeProject(t, 5)
+			writeDrop(t, filepath.Join(proj, ".claude", "testkb"), "handoff.md", "note")
+			cfg := &ScribeConfig{Sync: SyncConfig{MaxExtractFiles: 3}}
+			m := &Manifest{Projects: map[string]*ProjectEntry{"a": {Name: "held", Path: proj}}}
+
+			jobs := planExtractions(root, cfg, m, []string{"a"}, tc.dryRun)
+			gotDropsJob := len(jobs) == 1 && jobs[0].dropsOnly
+			if gotDropsJob != tc.wantDropsJob || (!tc.wantDropsJob && len(jobs) != 0) {
+				t.Fatalf("want drops-only job=%v, got %+v", tc.wantDropsJob, jobs)
+			}
+		})
 	}
 }
 

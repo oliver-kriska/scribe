@@ -335,6 +335,12 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 
+		if s.DryRun {
+			logMsg("sync", " [%s] would collect %d drop file(s)", pname, len(unprocessed))
+			totalDrops += len(unprocessed)
+			continue
+		}
+
 		staging := filepath.Join(root, "output", "drops-"+pname)
 		if err := os.MkdirAll(staging, 0o755); err != nil {
 			logMsg("sync", " [%s] mkdir %s: %v", pname, staging, err)
