@@ -52,13 +52,13 @@ jobs:
       # Ubuntu's packaged pandoc is both older than the flags this script uses
       # and free to change under us. The version here must match PANDOC_PIN in
       # site/build-docs.sh.
-      - name: Install pandoc 3.10.2
+      - name: Install pandoc 3.14
         run: |
           curl -fsSL -o /tmp/pandoc.deb \
-            https://github.com/jgm/pandoc/releases/download/3.10.2/pandoc-3.10.2-1-amd64.deb
+            https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-1-amd64.deb
           # Verify before installing as root: the release asset is not
           # signed, so pin its digest (bump together with the version).
-          echo "6c06b69b49ae95087573631a6fcafb233ab7ab51e5cfa73f7539d6c964a2640d  /tmp/pandoc.deb" | sha256sum -c -
+          echo "dedb81f20345b76d7168ba551d90abceb707977fece789a79874094fe3833915  /tmp/pandoc.deb" | sha256sum -c -
           sudo dpkg -i /tmp/pandoc.deb
           pandoc --version | head -1
 

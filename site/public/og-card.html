@@ -2,139 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=1200, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
 <title>scribe social card</title>
 <style>
-  :root {
-    --bg: oklch(99% 0.002 240);
-    --surface: oklch(100% 0 0);
-    --fg: oklch(18% 0.012 250);
-    --muted: oklch(46% 0.012 250);
-    --border: oklch(92% 0.005 250);
-    --accent: oklch(55% 0.18 255);
-    --accent-soft: oklch(96% 0.025 255);
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; width: 1200px; height: 630px; }
-  body {
-    background: var(--bg);
-    color: var(--fg);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
-  }
-  .card {
-    position: relative;
-    display: grid;
-    grid-template-columns: 548px 456px;
-    gap: 52px;
-    width: 1200px;
-    height: 630px;
-    padding: 78px 72px 80px;
-    overflow: hidden;
-    background: var(--bg);
-  }
-  .card::before,
-  .card::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: var(--border);
-  }
-  .card::before { top: 80px; }
-  .card::after { bottom: 80px; }
-  .copy,
-  .pipeline { position: relative; z-index: 1; }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    height: 56px;
-  }
-  .mark {
-    display: block;
-    width: 56px;
-    height: 56px;
-    border-radius: 11px;
-    background: var(--accent);
-    color: #fff;
-  }
-  .brand__name { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; }
-  .eyebrow {
-    margin-top: 47px;
-    color: var(--muted);
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 15px;
-    letter-spacing: 0.08em;
-    white-space: nowrap;
-  }
-  h1 {
-    margin: 72px 0 0;
-    font-size: 64px;
-    font-weight: 600;
-    line-height: 1.12;
-    letter-spacing: -0.038em;
-  }
-  h1 span { color: var(--accent); }
-  .lede { margin-top: 37px; color: var(--muted); font-size: 22px; line-height: 1.45; }
-  .pipeline {
-    align-self: center;
-    display: grid;
-    gap: 16px;
-    padding-left: 52px;
-    border-left: 1px solid var(--border);
-  }
-  .stage {
-    display: grid;
-    grid-template-columns: 50px 1fr;
-    gap: 0;
-    align-items: center;
-    min-height: 100px;
-    padding: 20px 30px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-  }
-  .stage:first-child { background: var(--accent-soft); border-color: oklch(78% 0.11 255); }
-  .stage__num { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 18px; }
-  .stage:first-child .stage__num,
-  .stage:first-child .stage__title { color: var(--accent); }
-  .stage__title { font-size: 24px; font-weight: 600; }
-  .stage__desc { grid-column: 2; margin-top: -22px; color: var(--muted); font-size: 16px; }
-  .foot {
-    position: absolute;
-    z-index: 1;
-    left: 72px;
-    right: 72px;
-    bottom: 25px;
-    display: flex;
-    justify-content: space-between;
-    color: var(--muted);
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 15px;
-    letter-spacing: 0.03em;
-  }
-  .foot strong { color: var(--fg); font-size: 18px; }
+  body { margin: 0; background: #f5f5f2; }
+  img { display: block; max-width: 100%; height: auto; margin: auto; }
 </style>
 </head>
 <body>
-<main class="card">
-  <section class="copy">
-    <div class="brand">
-      <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" transform="translate(17.5 45.5) scale(1.35)" d="M17.266-20.313c1.668 1.067 2.625 2.903 2.871 5.508H14.57c-.078-.715-.281-1.281-.605-1.699-.613-.754-1.652-1.133-3.125-1.133-1.211 0-2.074.188-2.59.567-.512.379-.77.82-.77 1.328 0 .637.274 1.102.821 1.387.547.301 2.48.813 5.8 1.543 2.216.52 3.876 1.309 4.981 2.363 1.094 1.067 1.64 2.402 1.64 4.004 0 2.11-.784 3.832-2.355 5.164C16.801.055 14.375.723 11.094.723c-3.348 0-5.817-.708-7.414-2.122C2.086-2.808 1.289-4.609 1.289-6.797h5.645c.117.989.371 1.692.761 2.11.692.742 1.965 1.113 3.828 1.113 1.094 0 1.961-.164 2.61-.489.644-.324.964-.812.964-1.464 0-.625-.261-1.102-.78-1.426-.52-.324-2.454-.887-5.802-1.68-2.41-.598-4.109-1.348-5.097-2.246-.988-.887-1.484-2.16-1.484-3.828 0-1.965.769-3.656 2.316-5.066 1.543-1.414 3.711-2.122 6.512-2.122 2.656 0 4.824.528 6.504 1.582z"/></svg>
-      <span class="brand__name">scribe</span>
-    </div>
-    <p class="eyebrow">SINGLE GO BINARY · RUNS ON CRON · SELF-HOSTED</p>
-    <h1>Your knowledge base, <span>written by your tools.</span></h1>
-    <p class="lede">Git history, coding-agent sessions, and saved links compiled into a private, searchable markdown wiki.</p>
-  </section>
-  <section class="pipeline" aria-label="Capture, triage, compile">
-    <div class="stage"><span class="stage__num">01</span><span class="stage__title">Capture</span><span class="stage__desc">commits · sessions · links</span></div>
-    <div class="stage"><span class="stage__num">02</span><span class="stage__title">Triage</span><span class="stage__desc">filter noise before inference</span></div>
-    <div class="stage"><span class="stage__num">03</span><span class="stage__title">Compile</span><span class="stage__desc">plain markdown · qmd search</span></div>
-  </section>
-  <footer class="foot"><strong>getscribe.dev</strong><span>OPEN SOURCE · LOCAL-FIRST · MIT</span></footer>
-</main>
+<img src="/og-v5.png" width="1200" height="630" alt="scribe: Find the fix from another repo. Cross-project memory for Claude Code, Codex and Amp." />
 </body>
 </html>
