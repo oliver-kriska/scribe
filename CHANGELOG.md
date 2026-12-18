@@ -4,6 +4,29 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.10] — 2026-12-18
+
+Non-Anthropic setups no longer require the Claude CLI or a Claude Code
+projects directory to pass `scribe init` and `scribe doctor`.
+
+### Changed
+
+- **Provider-aware `claude` CLI check in `scribe init` and `scribe doctor`.**
+  `claude` is now required only when top-level `llm.provider` is unset or
+  `anthropic`, or when any per-op override (`absorb.*`, `relations`,
+  `session_mine`, `dream`, `assess`, `deep_ingest`, `extract`) routes to
+  `anthropic`. Pure Ollama and OpenAI-compatible setups treat a missing
+  `claude` binary as optional in `scribe init` and `OK` in `scribe doctor`,
+  and skip the cron-PATH warning for an unused `claude` binary while keeping
+  warnings intact for other optional tools.
+
+### Fixed
+
+- **`scribe doctor --section config` no longer fails when `~/.claude/projects` is absent.**
+  Missing `claude_projects_dir` now reports `WARN` (matching
+  `codex_sessions_dir`) instead of `FAIL`, so Codex, Amp, and Ollama-only
+  machines without Claude Code installed get a clean exit code.
+
 ## [0.7.9] — 2026-12-10
 
 A daily budget stop now ends absorb and contextualize cleanly instead of
