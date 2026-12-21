@@ -747,6 +747,12 @@ func TestPullRebaseSignalStopsScheduledPull(t *testing.T) {
 	clone := setupCloneContentConflict(t, rel, "{}\n",
 		`{"a.md":"2026-06-10T10:00:00Z"}`+"\n", `{"b.md":"2026-06-10T11:00:00Z"}`+"\n")
 	slowMergeOn(t, clone, rel)
+	// The driver marks when it starts: by then git has written the rebase
+	// state (onto included), so a SIGTERM leaves a rebase that aborts
+	// cleanly. Waiting only for the rebase dir raced git writing onto
+	// ("invalid onto: ''") on slow CI runners.
+	started := filepath.Join(t.TempDir(), "merge-started")
+	mustGit(t, clone, "config", "merge.slow.driver", "touch "+shellQuote(started)+" && sleep 30")
 	t.Setenv("SCRIBE_GIT_TIMEOUT", "30s")
 	forceGitMode(t, false)
 	type raised struct {
@@ -782,9 +788,9 @@ func TestPullRebaseSignalStopsScheduledPull(t *testing.T) {
 	// Signal only while the pull's handler is installed: the rebase has
 	// begun and the merge driver is sleeping.
 	deadline := time.Now().Add(10 * time.Second)
-	for !rebaseInProgress(clone) {
+	for !fileExists(started) || !rebaseInProgress(clone) {
 		if time.Now().After(deadline) {
-			t.Fatal("the rebase never began")
+			t.Fatal("the rebase never reached the merge driver")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
