@@ -4,6 +4,16 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.11] — 2026-12-21
+
+Builds on Go 1.26.12, which fixes GO-2026-7052. Drop files are now judged
+by content, so new git worktrees and dry runs stop sending old drops to the
+model again.
+
+### Security
+
+- Built with Go 1.26.12 (fixes GO-2026-7052) and `golang.org/x/net` 0.65.0.
+
 ### Added
 
 - `identities.email_stopwords` in `scribe.yaml`: single email addresses that
