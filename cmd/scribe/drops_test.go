@@ -417,6 +417,26 @@ func TestDropLedgerSeedDeferredWhileDropDirUnreadable(t *testing.T) {
 	}
 }
 
+// TestDropLedgerUnreadableHoldsDropsAndKeepsLedger: a ledger that exists
+// but cannot be read (here a directory in its place) is never replaced by
+// a fresh seed, and nothing is staged until it is fixed.
+func TestDropLedgerUnreadableHoldsDropsAndKeepsLedger(t *testing.T) {
+	root := t.TempDir()
+	proj := t.TempDir()
+	writeDrop(t, filepath.Join(proj, ".claude", "testkb"), "new.md", "new")
+	entry := &ProjectEntry{Name: "proj", Path: proj}
+	ledger := consumedDropsLedgerPath(root, entry)
+	if err := os.MkdirAll(ledger, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ensureDropLedger(root, "testkb", entry) {
+		t.Fatal("an unreadable ledger must not count as ready")
+	}
+	if !dirExists(ledger) {
+		t.Fatal("the unreadable ledger was replaced")
+	}
+}
+
 // TestCollectDropFilesDryRunWritesNothing: --dry-run counts the drops it
 // would collect but stages none, so a later real sync does not extract
 // copies a dry run left behind.

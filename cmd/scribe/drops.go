@@ -215,7 +215,13 @@ func processedDropDigests(root, kb string, entry *ProjectEntry) dropDigestSet {
 func ensureDropLedger(root, kb string, entry *ProjectEntry) bool {
 	_, exists, err := loadConsumedDrops(root, entry)
 	if exists {
-		return err == nil
+		if err != nil {
+			// Not overwritten (it may hold real history), but loud: until
+			// it is readable this project's drops are not collected.
+			logPhaseDegraded("sync", "drop ledger", " [%s] ledger unreadable, drops held until it is fixed: %v", entry.Name, err)
+			return false
+		}
+		return true
 	}
 	seed, complete := seedDropDigests(kb, entry)
 	if !complete {
