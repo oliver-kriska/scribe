@@ -162,3 +162,53 @@ func TestCollectDropFilesDoesNotRestageSameDrop(t *testing.T) {
 		t.Fatalf("want 1 staged copy after 3 collections, got %v", staged)
 	}
 }
+
+// TestCollectDropFilesDryRunWritesNothing: --dry-run counts the drops it
+// would collect but stages none, so a later real sync does not extract
+// copies a dry run left behind.
+func TestCollectDropFilesDryRunWritesNothing(t *testing.T) {
+	tests := []struct {
+		name       string
+		dryRun     bool
+		wantStaged int
+	}{
+		{name: "dry run stages nothing", dryRun: true, wantStaged: 0},
+		{name: "real run stages the drop", dryRun: false, wantStaged: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			proj := t.TempDir()
+			writeDrop(t, filepath.Join(proj, ".claude", "testkb"), "note.md", "body")
+			// Already extracted and unchanged, so only the drop can
+			// schedule it.
+			entry := &ProjectEntry{
+				Name:          "proj",
+				Path:          proj,
+				LastSHA:       "deadbeef",
+				LastExtracted: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			}
+			m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
+
+			s := &SyncCmd{DryRun: tc.dryRun}
+			if n := s.collectDropFiles(root, m); n != 1 {
+				t.Fatalf("want 1 drop counted, got %d", n)
+			}
+			staging := dropStagingDir(root, "proj")
+			if got := len(stagedDrops(staging)); got != tc.wantStaged {
+				t.Errorf("want %d staged, got %d", tc.wantStaged, got)
+			}
+			if tc.dryRun && dirExists(staging) {
+				t.Errorf("dry run must not create %s", staging)
+			}
+			// The real run stages the drop before planning; the dry run
+			// must plan the same extraction without staging it.
+			if got := s.projectsNeedingExtraction(root, m); len(got) != 1 {
+				t.Errorf("drop must schedule the project; got %v", got)
+			}
+		})
+	}
+}

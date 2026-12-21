@@ -33,6 +33,16 @@ func stagedDrops(staging string) []string {
 	return drops
 }
 
+// dropsToExtract counts the drops an extraction of this project reads:
+// the staged ones, or under --dry-run, which stages nothing, the ones a
+// real run would stage first.
+func dropsToExtract(root, kb string, entry *ProjectEntry, dryRun bool) int {
+	if n := len(stagedDrops(dropStagingDir(root, entry.Name))); n > 0 || !dryRun {
+		return n
+	}
+	return len(unprocessedDropFiles(kb, entry))
+}
+
 // stagedDropDigests hashes every staged drop once, so collection can
 // skip a drop whose bytes are already staged without re-reading the
 // whole staging dir per drop (the scan was quadratic: 85 drops against

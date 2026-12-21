@@ -36,7 +36,7 @@ func exceedsExtractFileCap(cfg *ScribeConfig, changedCount int) bool {
 // via the errgroup context; already-running extractions finish naturally.
 func (s *SyncCmd) extract(root string, manifest *Manifest) (int, error) {
 	cfg := loadConfig(root)
-	jobs := planExtractions(root, cfg, manifest, s.projectsNeedingExtraction(root, manifest))
+	jobs := planExtractions(root, cfg, manifest, s.projectsNeedingExtraction(root, manifest), s.DryRun)
 
 	logMsg("sync", "%d projects need extraction (max: %d)", len(jobs), s.Max)
 	if len(jobs) == 0 {
@@ -164,8 +164,9 @@ type extractJob struct {
 // A held project with staged drops still gets a drops-only job:
 // handoffs are small, and leaving them staged until someone runs deep
 // is how they piled up unextracted for months.
-func planExtractions(root string, cfg *ScribeConfig, manifest *Manifest, keys []string) []extractJob {
+func planExtractions(root string, cfg *ScribeConfig, manifest *Manifest, keys []string, dryRun bool) []extractJob {
 	var jobs []extractJob
+	kb := kbName(root)
 	for _, key := range keys {
 		entry := manifest.Projects[key]
 		changed := gitChangedFiles(entry.Path, entry.LastSHA, extractScanPatterns)
@@ -173,7 +174,7 @@ func planExtractions(root string, cfg *ScribeConfig, manifest *Manifest, keys []
 			jobs = append(jobs, extractJob{entry: entry, changed: changed})
 			continue
 		}
-		if len(stagedDrops(dropStagingDir(root, entry.Name))) > 0 {
+		if dropsToExtract(root, kb, entry, dryRun) > 0 {
 			jobs = append(jobs, extractJob{entry: entry, dropsOnly: true, held: len(changed)})
 			continue
 		}
@@ -191,6 +192,7 @@ func (s *SyncCmd) projectsNeedingExtraction(root string, manifest *Manifest) []s
 	cfg := loadConfig(root)
 	manifestDirty := false
 	unchanged := 0
+	kb := kbName(root)
 
 	// s.Extract is resolved once, up front, to a *ProjectEntry — a CLI-typed
 	// Name or a full path both work (manifest.resolve). Filtering below
@@ -255,7 +257,7 @@ func (s *SyncCmd) projectsNeedingExtraction(root string, manifest *Manifest) []s
 		// usually gitignored, so the SHA never moves) must not wait for
 		// an unrelated commit — and drops deferred past the files budget
 		// need the follow-up extraction that consumes them.
-		if n := len(stagedDrops(dropStagingDir(root, entry.Name))); n > 0 {
+		if n := dropsToExtract(root, kb, entry, s.DryRun); n > 0 {
 			logMsg("sync", " [%s] %d staged drop file(s) — extracting", entry.Name, n)
 			result = append(result, key)
 			continue
