@@ -6,7 +6,6 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -293,50 +292,34 @@ func ensureRepoYAML(root, projectPath, pname, domain string) {
 // unprocessedDropFiles returns the drop files in a project's checkout(s)
 // that the next sync would collect: top-level *.md under .claude/<kb>/
 // in the main checkout plus recorded worktrees (drop files written in a
-// worktree can be branch-specific and never appear in the main checkout),
-// newer than last_drop_processed, and whose bytes are not already
-// processed. Processed bytes are those in the consumed ledger plus those
-// of any drop at or before the stamp: a new worktree copies the
-// gitignored drop dir, so an old drop reappears there with a fresh
-// mtime. Identical new drops in two checkouts are returned once.
-// Shared by collectDropFiles and `scribe status` so the status backlog
-// counts exactly the set sync will pick up.
-func unprocessedDropFiles(kb string, entry *ProjectEntry, consumed dropDigestSet) []string {
-	var newer, older []string
+// worktree can be branch-specific and never appear in the main checkout)
+// whose bytes the project has not consumed yet (processedDropDigests).
+// Content alone decides, not mtime: a new worktree copies the gitignored
+// drop dir, so an old drop reappears with a fresh mtime, and a drop
+// written mid-extraction is older than the stamp that run sets. Only
+// regular files count, as only they are staged. Identical new drops in
+// two checkouts are returned once. Shared by collectDropFiles, dry-run
+// planning and `scribe status`, so all three count the same set.
+func unprocessedDropFiles(root, kb string, entry *ProjectEntry) []string {
+	var drops []string
 	for _, base := range entry.collectionPaths() {
 		dropDir := filepath.Join(base, ".claude", kb)
 		if !dirExists(dropDir) {
 			continue
 		}
-		drops, err := filepath.Glob(filepath.Join(dropDir, "*.md"))
-		if err != nil || len(drops) == 0 {
+		found, err := filepath.Glob(filepath.Join(dropDir, "*.md"))
+		if err != nil {
 			continue
 		}
-		dirNewer := filterNewerThan(drops, entry.LastDropProcessed)
-		isNewer := make(map[string]bool, len(dirNewer))
-		for _, d := range dirNewer {
-			isNewer[d] = true
-		}
-		for _, d := range drops {
-			if !isNewer[d] {
-				older = append(older, d)
-			}
-		}
-		newer = append(newer, dirNewer...)
+		drops = append(drops, found...)
 	}
-	// Most runs find nothing newer: skip hashing the old drops then.
-	if len(newer) == 0 {
+	if len(drops) == 0 {
 		return nil
 	}
-	processed := dropDigestSet{}
-	maps.Copy(processed, consumed)
-	for _, d := range older {
-		if data, err := readRegularFile(d); err == nil {
-			processed[sha256.Sum256(data)] = struct{}{}
-		}
-	}
+	processed := processedDropDigests(root, kb, entry)
+	seen := dropDigestSet{}
 	var unprocessed []string
-	for _, d := range newer {
+	for _, d := range drops {
 		data, err := readRegularFile(d)
 		if err != nil {
 			continue
@@ -345,7 +328,10 @@ func unprocessedDropFiles(kb string, entry *ProjectEntry, consumed dropDigestSet
 		if _, done := processed[sum]; done {
 			continue
 		}
-		processed[sum] = struct{}{}
+		if _, dup := seen[sum]; dup {
+			continue
+		}
+		seen[sum] = struct{}{}
 		unprocessed = append(unprocessed, d)
 	}
 	return unprocessed
@@ -358,7 +344,6 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 	totalDrops := 0
 	kb := kbName(root)
 	cfg := loadConfig(root)
-	consumed := loadConsumedDrops(root)
 
 	// pname comes from entry.Name, NOT the manifest map key: the key is
 	// now a canonical filesystem path (see manifest.go), and staging dir
@@ -370,8 +355,17 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 		pname := entry.Name
-		unprocessed := unprocessedDropFiles(kb, entry, consumed)
+		if !s.DryRun {
+			ensureDropLedger(root, kb, entry)
+		}
+		unprocessed := unprocessedDropFiles(root, kb, entry)
 		if len(unprocessed) == 0 {
+			continue
+		}
+
+		if s.DryRun {
+			logMsg("sync", " [%s] would collect %d drop file(s)", pname, len(unprocessed))
+			totalDrops += len(unprocessed)
 			continue
 		}
 

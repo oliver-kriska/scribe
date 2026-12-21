@@ -43,4 +43,4 @@ jobs:
           workingDirectory: site
           command: deploy
           # Pinned for reproducibility; bump when you bump the local wrangler.
-          wranglerVersion: "4.95.0"
+          wranglerVersion: "4.175.0"

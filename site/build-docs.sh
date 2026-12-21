@@ -26,7 +26,7 @@ command -v pandoc >/dev/null || { echo "pandoc not found — brew install pandoc
 # same markdown and the check would fail for a reason nobody could see. CI
 # installs this exact version (see .github/workflows/ci.yml); keep the two in
 # lockstep, and bump both in the same commit as the regenerated HTML.
-PANDOC_PIN="3.10.2"
+PANDOC_PIN="3.14"
 PANDOC_HAVE="$(pandoc --version | head -1 | awk '{print $2}')"
 if [[ "$PANDOC_HAVE" != "$PANDOC_PIN" ]]; then
   echo "warning: pandoc $PANDOC_HAVE, pinned $PANDOC_PIN — output may differ from CI" >&2
@@ -34,8 +34,8 @@ fi
 
 # slug | source .md | kicker | <title> (page name only) | meta description
 DOCS=$(cat <<'LIST'
-setup|setup.md|Runbook|Setup runbook|Zero-to-running setup for scribe: personal, Ollama, hosted provider, team, several machines, and Linux scheduling.
-topologies|topologies.md|Reference|Topologies|Every way to write to a scribe KB — one machine, several machines, a team — what each coordinates, and what it does not.
+setup|setup.md|Setup guide|Set up scribe with your coding agent or terminal|Install scribe, choose local Ollama or a hosted model, review repositories and check your first sync. Includes team and Linux setup.
+topologies|topologies.md|Multi-machine guide|Share a wiki across machines and teams|When to enable team mode, how scribe merges concurrent Git changes and which jobs to run on just one machine.
 vs|vs.md|Comparison|scribe compared with RAG, AnythingLLM, Obsidian, and OpenWiki|When to choose scribe (getscribe.dev), a DIY vector-DB RAG pipeline, AnythingLLM, an Obsidian markdown vault, or LangChain OpenWiki.
 LIST
 )
@@ -48,6 +48,13 @@ while IFS='|' read -r slug md kicker title desc; do
   [[ -f "$src" ]] || { echo "missing $src" >&2; exit 1; }
 
   body=$(pandoc "$src" --from=gfm --to=html5 --syntax-highlighting=none)
+  # Keep agent prompts pointing to Markdown. Readers follow links to rendered guides.
+  body=${body//href=\"https:\/\/getscribe.dev\/#/href=\"\/#}
+  body=${body//href=\"https:\/\/getscribe.dev\/topologies.md/href=\"\/topologies}
+  if [[ "$slug" != setup ]]; then
+    body=${body//href=\"https:\/\/getscribe.dev\/setup.md/href=\"\/setup}
+  fi
+  toc=$(printf '%s' "$body" | perl -0ne 'while (m{<h2\s+id="([^"]+)">(.*?)</h2>}gs) { print qq{<a href="#$1">$2</a>\n} }')
   # Tables must scroll inside their own box, never the page body.
   body=$(printf '%s' "$body" | perl -0pe 's{<table>}{<div class="table-scroll"><table>}g; s{</table>}{</table></div>}g')
 
@@ -89,7 +96,7 @@ schema = [
         "name": "scribe (getscribe.dev) compared with RAG, AnythingLLM, Obsidian, and LangChain OpenWiki",
         "description": "When to choose scribe (getscribe.dev), a DIY vector-DB RAG pipeline, AnythingLLM, an Obsidian markdown vault, or LangChain OpenWiki.",
         "datePublished": "2026-09-02",
-        "dateModified": "2026-10-23",
+        "dateModified": "2026-12-17",
         "isPartOf": {"@id": "https://getscribe.dev/#website"},
     },
     {
@@ -97,7 +104,7 @@ schema = [
         "@type": "FAQPage",
         "@id": "https://getscribe.dev/vs#faq",
         "url": "https://getscribe.dev/vs",
-        "dateModified": "2026-10-23",
+        "dateModified": "2026-12-17",
         "mainEntity": [
             {
                 "@type": "Question",
@@ -116,13 +123,14 @@ PY
   fi
 
   rendered=$(
-    TITLE="$title" DESC="$desc" SLUG="$slug" MD="$md" KICKER="$kicker" BODY="$body" SCHEMA="$schema" \
+    TITLE="$title" DESC="$desc" SLUG="$slug" MD="$md" KICKER="$kicker" TOC="$toc" BODY="$body" SCHEMA="$schema" \
     perl -0pe '
       s/__TITLE__/$ENV{TITLE}/g;
       s/__DESC__/$ENV{DESC}/g;
       s/__SLUG__/$ENV{SLUG}/g;
       s/__MD__/$ENV{MD}/g;
       s/__KICKER__/$ENV{KICKER}/g;
+      s/__TOC__/$ENV{TOC}/g;
       s/__BODY__/$ENV{BODY}/g;
       s/__SCHEMA__/$ENV{SCHEMA}/g;
     ' "$TPL"

@@ -730,8 +730,7 @@ func countScopedPendingSessions(root string, cfg *ScribeConfig, processed map[st
 // other projects' `.claude/<kb-name>/` directories — the exact set the
 // next sync's collect phase would pick up (same enumeration via
 // unprocessedDropFiles: approved, source-allowed projects only, main
-// checkout plus worktrees, newer than last_drop_processed, bytes not yet
-// processed). Returns paths, not a count, so the caller can classify
+// checkout plus worktrees, bytes the project has not consumed yet). Returns paths, not a count, so the caller can classify
 // each file against the strictness gate.
 func pendingDropFiles(root string) []string {
 	manifest, err := loadManifest(root)
@@ -740,13 +739,12 @@ func pendingDropFiles(root string) []string {
 	}
 	kb := kbName(root)
 	cfg := loadConfig(root)
-	consumed := loadConsumedDrops(root)
 	var files []string
 	for _, entry := range manifest.Projects {
 		if !entry.IsApproved() || !sourceAllowed(cfg, entry.Path) {
 			continue
 		}
-		files = append(files, unprocessedDropFiles(kb, entry, consumed)...)
+		files = append(files, unprocessedDropFiles(root, kb, entry)...)
 	}
 	return files
 }

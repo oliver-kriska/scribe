@@ -39,7 +39,7 @@ type depSpec struct {
 }
 
 var scribeDeps = []depSpec{
-	{Name: "claude", Binary: "claude", Required: true, Note: "Claude Code CLI — required for session extraction", Fix: "curl -fsSL https://claude.ai/install.sh | bash"},
+	{Name: "claude", Binary: "claude", Required: true, Note: "Claude Code CLI — required only when using the anthropic provider", Fix: "curl -fsSL https://claude.ai/install.sh | bash"},
 	{Name: "ccrider", Binary: "ccrider", Required: true, Note: "session database — required for `scribe triage`", Fix: "brew install --cask neilberkman/tap/ccrider"},
 	{Name: "qmd", Binary: "qmd", Required: true, Note: "semantic search index over the KB", Fix: "npm install -g @tobilu/qmd"},
 	{Name: "sqlite3", Binary: "sqlite3", Required: true, Note: "required by ccrider + capture", Fix: "brew install sqlite3 / apt install sqlite3"},
@@ -47,6 +47,50 @@ var scribeDeps = []depSpec{
 	{Name: "trafilatura", Binary: "trafilatura", Required: false, Note: "URL → markdown (fallback: Jina Reader)", Fix: "pipx install trafilatura"},
 	{Name: "jq", Binary: "jq", Required: false, Note: "JSON helpers in fzf preview + manual triage", Fix: "brew install jq / apt install jq"},
 	{Name: "fzf", Binary: "fzf", Required: false, Note: "`scribe triage --interactive` requires this", Fix: "brew install fzf / apt install fzf"},
+}
+
+// configNeedsClaudeCLI reports whether any LLM operation in cfg routes
+// through the Anthropic provider (which invokes `claude -p`). Nil cfg or an
+// empty top-level llm.provider defaults to anthropic. When top-level
+// llm.provider is non-anthropic (e.g. ollama, together, groq, fireworks,
+// openai-compat), claude is only required if a per-op override explicitly
+// selects anthropic.
+func configNeedsClaudeCLI(cfg *ScribeConfig) bool {
+	if cfg == nil {
+		return true
+	}
+	base := strings.ToLower(strings.TrimSpace(cfg.LLM.Provider))
+	if base == "" || base == "anthropic" {
+		return true
+	}
+	overrides := []string{
+		cfg.Absorb.Contextualize.Provider,
+		cfg.Absorb.FactsProvider,
+		cfg.Absorb.Pass1Provider,
+		cfg.Absorb.Pass2Provider,
+		cfg.Absorb.SinglePassProvider,
+		cfg.Relations.Provider,
+		cfg.SessionMine.Provider,
+		cfg.Dream.Provider,
+		cfg.Assess.Provider,
+		cfg.DeepIngest.Provider,
+		cfg.Extract.Provider,
+	}
+	for _, p := range overrides {
+		if strings.EqualFold(strings.TrimSpace(p), "anthropic") {
+			return true
+		}
+	}
+	return false
+}
+
+// depRequired reports whether d is required for cfg. The claude CLI is only
+// required when cfg routes at least one LLM op through anthropic.
+func depRequired(d depSpec, cfg *ScribeConfig) bool {
+	if d.Binary == "claude" {
+		return configNeedsClaudeCLI(cfg)
+	}
+	return d.Required
 }
 
 // InitCmd creates a new scribe knowledge base, or checks/upgrades an existing
@@ -350,7 +394,7 @@ func (c *InitCmd) runBootstrap() error {
 	// inline, so a missing required binary surfaces now instead of on
 	// the first cron-driven sync.
 	fmt.Println("\nSelf-test (dependencies):")
-	if missing := printDepsCheck(); missing > 0 {
+	if missing := printDepsCheck(loadConfig(abs)); missing > 0 {
 		fmt.Printf("  %d required dependency(ies) missing — install them before `scribe sync`\n", missing)
 	}
 
@@ -647,11 +691,8 @@ func gitIdentityConfigured(root string) bool {
 func (c *InitCmd) runStatus(root string) error {
 	fmt.Printf("KB root: %s\n\n", root)
 
-	fmt.Println("Dependencies:")
-	missingRequired := printDepsCheck()
-
 	cfgPath := filepath.Join(root, "scribe.yaml")
-	fmt.Println("\nConfig (scribe.yaml):")
+	fmt.Println("Config (scribe.yaml):")
 	if fileExists(cfgPath) {
 		fmt.Printf("  %s (present)\n", cfgPath)
 		// Top up missing sections with their commented defaults so long-
@@ -682,7 +723,11 @@ func (c *InitCmd) runStatus(root string) error {
 	}
 
 	cfg := loadConfig(root)
-	fmt.Printf("  owner_name:          %s\n", cfg.OwnerName)
+
+	fmt.Println("\nDependencies:")
+	missingRequired := printDepsCheck(cfg)
+
+	fmt.Printf("\n  owner_name:          %s\n", cfg.OwnerName)
 	fmt.Printf("  domains:             %s\n", strings.Join(cfg.AllDomains(), ", "))
 	fmt.Printf("  claude_projects_dir: %s\n", cfg.ClaudeProjectsDir)
 	codexStatus := cfg.CodexSessionsDir

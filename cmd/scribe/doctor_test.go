@@ -722,3 +722,107 @@ func TestAttentionReportCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigNeedsClaudeCLI(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  *ScribeConfig
+		want bool
+	}{
+		{"nil config defaults to anthropic", nil, true},
+		{"empty provider defaults to anthropic", &ScribeConfig{}, true},
+		{"explicit anthropic", &ScribeConfig{LLM: LLMConfig{Provider: "anthropic"}}, true},
+		{"ollama only", &ScribeConfig{LLM: LLMConfig{Provider: "ollama"}}, false},
+		{"together only", &ScribeConfig{LLM: LLMConfig{Provider: "together"}}, false},
+		{"ollama with anthropic pass2 override", &ScribeConfig{
+			LLM:    LLMConfig{Provider: "ollama"},
+			Absorb: AbsorbConfig{Pass2Provider: "anthropic"},
+		}, true},
+		{"together with anthropic dream override", &ScribeConfig{
+			LLM:   LLMConfig{Provider: "together"},
+			Dream: DreamConfig{Provider: "anthropic"},
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := configNeedsClaudeCLI(tc.cfg); got != tc.want {
+				t.Errorf("configNeedsClaudeCLI() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckDeps_ClaudeOptionalForNonAnthropic(t *testing.T) {
+	// Create a fake PATH containing every required non-claude binary, but NOT claude.
+	binDir := t.TempDir()
+	for _, name := range []string{"ccrider", "qmd", "sqlite3", "git"} {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir)
+
+	findClaude := func(checks []check) check {
+		for _, c := range checks {
+			if c.Name == "claude" {
+				return c
+			}
+		}
+		t.Fatalf("claude check missing from %+v", checks)
+		return check{}
+	}
+
+	ollamaCfg := &ScribeConfig{LLM: LLMConfig{Provider: "ollama"}}
+	if missing := printDepsCheck(ollamaCfg); missing != 0 {
+		t.Errorf("printDepsCheck(ollama) missing = %d, want 0", missing)
+	}
+	gotOllama := findClaude(checkDeps(ollamaCfg))
+	if gotOllama.Status != statusOK {
+		t.Errorf("checkDeps(ollama) claude status = %s (%s), want OK", gotOllama.Status, gotOllama.Detail)
+	}
+
+	anthropicCfg := &ScribeConfig{LLM: LLMConfig{Provider: "anthropic"}}
+	if missing := printDepsCheck(anthropicCfg); missing != 1 {
+		t.Errorf("printDepsCheck(anthropic) missing = %d, want 1", missing)
+	}
+	gotAnthropic := findClaude(checkDeps(anthropicCfg))
+	if gotAnthropic.Status != statusFail {
+		t.Errorf("checkDeps(anthropic) claude status = %s (%s), want FAIL", gotAnthropic.Status, gotAnthropic.Detail)
+	}
+}
+
+func TestCheckConfig_MissingClaudeProjectsDirIsWarn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	kb := t.TempDir()
+
+	// Seed minimal KB config (ollama, no Claude Code home) + empty ccrider DB file.
+	ccriderDB := filepath.Join(kb, "sessions.db")
+	if err := os.WriteFile(ccriderDB, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := "llm:\n  provider: ollama\n  model: gemma3:4b\nccrider_db: " + ccriderDB + "\n"
+	if err := os.WriteFile(filepath.Join(kb, "scribe.yaml"), []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := loadConfig(kb)
+	checks := checkConfig(kb, cfg)
+	var claudeDir *check
+	for i := range checks {
+		c := &checks[i]
+		if c.Status == statusFail {
+			t.Errorf("unexpected FAIL in no-Claude home checkConfig: %+v", *c)
+		}
+		if c.Name == "claude_projects_dir" {
+			claudeDir = c
+		}
+	}
+	if claudeDir == nil {
+		t.Fatalf("claude_projects_dir check missing from %+v", checks)
+	}
+	if claudeDir.Status != statusWarn {
+		t.Errorf("claude_projects_dir status = %s (%s), want WARN", claudeDir.Status, claudeDir.Detail)
+	}
+}

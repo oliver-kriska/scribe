@@ -9,13 +9,44 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 - **A new git worktree no longer sends old drop files to the model
   again.** Worktrees copy the gitignored `.claude/<kb>/` drop dir, so
   every processed drop came back with a fresh mtime and was collected
-  and extracted again. A drop now counts as processed by its content:
-  its sha256 is in a per-machine ledger of consumed drops
-  (`output/consumed-drops.txt`), or matches a drop older than
-  `last_drop_processed`. A parked drop is recorded too; edit it to
-  retry it. `scribe status` uses the same rule, and now also the same
-  sources filter, so its pending count matches what sync collects
-  (#189).
+  and extracted again. A drop now counts as processed by its content
+  alone: its sha256 is in the project's per-machine ledger of consumed
+  drops (`output/consumed-drops/<project>.txt`, shared by the project's
+  worktrees). The first real sync seeds the ledger from
+  `last_drop_processed`, so nothing already extracted runs again; after
+  that mtime no longer decides, so a drop written while an extraction
+  runs is no longer skipped. A parked drop is recorded too; to retry it,
+  edit its source or move it back into `output/drops-<project>/`.
+  `scribe status` and dry-run planning use the same rule, and status
+  now also the same sources filter, so its pending count matches what
+  sync collects (#189).
+- **`scribe sync --dry-run` no longer stages drop files.** It logs what it
+  would collect; a later real sync used to extract the copies a dry run
+  left in `output/drops-<project>/`. Dry-run planning still schedules a
+  project whose only work is new drops (#191).
+
+## [0.7.10] — 2026-12-18
+
+Non-Anthropic setups no longer require the Claude CLI or a Claude Code
+projects directory to pass `scribe init` and `scribe doctor`.
+
+### Changed
+
+- **Provider-aware `claude` CLI check in `scribe init` and `scribe doctor`.**
+  `claude` is now required only when top-level `llm.provider` is unset or
+  `anthropic`, or when any per-op override (`absorb.*`, `relations`,
+  `session_mine`, `dream`, `assess`, `deep_ingest`, `extract`) routes to
+  `anthropic`. Pure Ollama and OpenAI-compatible setups treat a missing
+  `claude` binary as optional in `scribe init` and `OK` in `scribe doctor`,
+  and skip the cron-PATH warning for an unused `claude` binary while keeping
+  warnings intact for other optional tools.
+
+### Fixed
+
+- **`scribe doctor --section config` no longer fails when `~/.claude/projects` is absent.**
+  Missing `claude_projects_dir` now reports `WARN` (matching
+  `codex_sessions_dir`) instead of `FAIL`, so Codex, Amp, and Ollama-only
+  machines without Claude Code installed get a clean exit code.
 
 ## [0.7.9] — 2026-12-10
 

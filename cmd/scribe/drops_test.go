@@ -168,8 +168,9 @@ func TestCollectDropFilesDoesNotRestageSameDrop(t *testing.T) {
 // worktree gets a copy of the gitignored drop dir, so an already
 // processed drop reappears with a fresh mtime. Same bytes must not be
 // collected (and LLM-extracted) again; a genuinely new drop still is.
+// No ledger yet, so the stamp-based seed decides what is processed.
 func TestUnprocessedDropFilesSkipsWorktreeCopyOfProcessedDrop(t *testing.T) {
-	mainPath, wt := t.TempDir(), t.TempDir()
+	root, mainPath, wt := t.TempDir(), t.TempDir(), t.TempDir()
 	processedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	original := writeDrop(t, filepath.Join(mainPath, ".claude", "testkb"), "old.md", "already absorbed")
 	if err := os.Chtimes(original, processedAt.Add(-time.Hour), processedAt.Add(-time.Hour)); err != nil {
@@ -179,7 +180,7 @@ func TestUnprocessedDropFilesSkipsWorktreeCopyOfProcessedDrop(t *testing.T) {
 	fresh := writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "new.md", "new insight")
 	entry := &ProjectEntry{Name: "proj", Path: mainPath, Worktrees: []string{wt}, LastDropProcessed: processedAt.Format(time.RFC3339)}
 
-	got := unprocessedDropFiles("testkb", entry, nil)
+	got := unprocessedDropFiles(root, "testkb", entry)
 	if len(got) != 1 || got[0] != fresh {
 		t.Fatalf("want only the new drop %s, got %v", fresh, got)
 	}
@@ -187,33 +188,155 @@ func TestUnprocessedDropFilesSkipsWorktreeCopyOfProcessedDrop(t *testing.T) {
 
 // TestUnprocessedDropFilesContentRules covers the other content cases:
 // the ledger stands in when the original is gone, identical new drops
-// in two checkouts count once, and an unparseable stamp still means
-// nothing is new.
+// in two checkouts count once, and an unparseable stamp seeds every
+// existing drop as processed (the stamp-only collector collected none).
 func TestUnprocessedDropFilesContentRules(t *testing.T) {
-	ledgerOnly := dropDigestSet{sha256.Sum256([]byte("absorbed, original deleted")): {}}
 	cases := []struct {
 		name     string
 		stamp    string
-		consumed dropDigestSet
-		mainBody string // "" = no drop in the main checkout
+		ledger   []string // nil = no ledger file (not migrated)
+		mainBody string   // "" = no drop in the main checkout
 		wtBody   string
 		want     int
 	}{
-		{"ledger covers a copy whose original is gone", "", ledgerOnly, "", "absorbed, original deleted", 0},
+		{"ledger covers a copy whose original is gone", "", []string{"absorbed, original deleted"}, "", "absorbed, original deleted", 0},
 		{"identical new drop in main and worktree counts once", "", nil, "same new drop", "same new drop", 1},
 		{"different new drops both count", "", nil, "from main", "from worktree", 2},
-		{"unparseable stamp means nothing is new", "not-a-time", nil, "x", "y", 0},
+		{"unparseable stamp seeds every existing drop", "not-a-time", nil, "x", "y", 0},
+		{"an empty ledger seeds nothing, whatever the stamp", "not-a-time", []string{}, "x", "y", 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mainPath, wt := t.TempDir(), t.TempDir()
+			root, mainPath, wt := t.TempDir(), t.TempDir(), t.TempDir()
 			if tc.mainBody != "" {
 				writeDrop(t, filepath.Join(mainPath, ".claude", "testkb"), "note.md", tc.mainBody)
 			}
 			writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "note.md", tc.wtBody)
+			if tc.ledger != nil {
+				var ds []dropDigest
+				for _, b := range tc.ledger {
+					ds = append(ds, sha256.Sum256([]byte(b)))
+				}
+				if err := appendDropLedger(consumedDropsLedgerPath(root, "proj"), ds); err != nil {
+					t.Fatal(err)
+				}
+			}
 			entry := &ProjectEntry{Name: "proj", Path: mainPath, Worktrees: []string{wt}, LastDropProcessed: tc.stamp}
-			if got := unprocessedDropFiles("testkb", entry, tc.consumed); len(got) != tc.want {
+			if got := unprocessedDropFiles(root, "testkb", entry); len(got) != tc.want {
 				t.Errorf("want %d unprocessed, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
+// TestDropLedgerSeedsOnceThenContentDecides: the stamp is consulted once,
+// when a real sync writes the ledger. A drop written later with an older
+// mtime (mid-extraction, before that run moved the stamp) is collected
+// then, as is its worktree copy's first sighting; a dry run writes no
+// ledger.
+func TestDropLedgerSeedsOnceThenContentDecides(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj := t.TempDir()
+	dropDir := filepath.Join(proj, ".claude", "testkb")
+	stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	old := writeDrop(t, dropDir, "old.md", "absorbed long ago")
+	if err := os.Chtimes(old, stamp.Add(-time.Hour), stamp.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	entry := &ProjectEntry{Name: "proj", Path: proj, LastDropProcessed: stamp.Format(time.RFC3339)}
+	m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
+	ledger := consumedDropsLedgerPath(root, "proj")
+
+	if n := (&SyncCmd{DryRun: true}).collectDropFiles(root, m); n != 0 {
+		t.Fatalf("dry run: want 0 drops, got %d", n)
+	}
+	if fileExists(ledger) {
+		t.Fatal("a dry run must not write the drop ledger")
+	}
+	if n := (&SyncCmd{}).collectDropFiles(root, m); n != 0 {
+		t.Fatalf("seeding run: want 0 drops, got %d", n)
+	}
+	if !fileExists(ledger) {
+		t.Fatal("a real sync must write the seeded ledger")
+	}
+
+	// Written after the seed but dated before the stamp.
+	late := writeDrop(t, dropDir, "late.md", "written mid-extraction")
+	if err := os.Chtimes(late, stamp.Add(-time.Minute), stamp.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := unprocessedDropFiles(root, "testkb", entry); len(got) != 1 || got[0] != late {
+		t.Fatalf("want the late drop collected, got %v", got)
+	}
+}
+
+// TestDropLedgerIsPerProject: bytes consumed in one project do not hide
+// the same handoff in an unrelated project.
+func TestDropLedgerIsPerProject(t *testing.T) {
+	root := t.TempDir()
+	body := "shared template text"
+	if err := recordConsumedDrops(root, "alpha", []dropDigest{sha256.Sum256([]byte(body))}); err != nil {
+		t.Fatal(err)
+	}
+	alpha, beta := t.TempDir(), t.TempDir()
+	writeDrop(t, filepath.Join(alpha, ".claude", "testkb"), "note.md", body)
+	b := writeDrop(t, filepath.Join(beta, ".claude", "testkb"), "note.md", body)
+	if got := unprocessedDropFiles(root, "testkb", &ProjectEntry{Name: "alpha", Path: alpha}); len(got) != 0 {
+		t.Errorf("alpha consumed it: want 0, got %v", got)
+	}
+	if got := unprocessedDropFiles(root, "testkb", &ProjectEntry{Name: "beta", Path: beta}); len(got) != 1 || got[0] != b {
+		t.Errorf("beta never consumed it: want %s, got %v", b, got)
+	}
+}
+
+// TestCollectDropFilesDryRunWritesNothing: --dry-run counts the drops it
+// would collect but stages none, so a later real sync does not extract
+// copies a dry run left behind.
+func TestCollectDropFilesDryRunWritesNothing(t *testing.T) {
+	tests := []struct {
+		name       string
+		dryRun     bool
+		wantStaged int
+	}{
+		{name: "dry run stages nothing", dryRun: true, wantStaged: 0},
+		{name: "real run stages the drop", dryRun: false, wantStaged: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			proj := t.TempDir()
+			writeDrop(t, filepath.Join(proj, ".claude", "testkb"), "note.md", "body")
+			// Already extracted and unchanged, so only the drop can
+			// schedule it.
+			entry := &ProjectEntry{
+				Name:          "proj",
+				Path:          proj,
+				LastSHA:       "deadbeef",
+				LastExtracted: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			}
+			m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
+
+			s := &SyncCmd{DryRun: tc.dryRun}
+			if n := s.collectDropFiles(root, m); n != 1 {
+				t.Fatalf("want 1 drop counted, got %d", n)
+			}
+			staging := dropStagingDir(root, "proj")
+			if got := len(stagedDrops(staging)); got != tc.wantStaged {
+				t.Errorf("want %d staged, got %d", tc.wantStaged, got)
+			}
+			if tc.dryRun && dirExists(staging) {
+				t.Errorf("dry run must not create %s", staging)
+			}
+			// The real run stages the drop before planning; the dry run
+			// must plan the same extraction without staging it.
+			if got := s.projectsNeedingExtraction(root, m); len(got) != 1 {
+				t.Errorf("drop must schedule the project; got %v", got)
 			}
 		})
 	}
@@ -233,7 +356,10 @@ func TestFinishDropStagingRecordsConsumedDigests(t *testing.T) {
 
 	finishDropStaging(root, "proj", staging, []string{used, parked}, digests, &ProjectEntry{Name: "proj"}, "2026-09-03T00:00:00Z")
 
-	ledger := loadConsumedDrops(root)
+	ledger, ok := loadConsumedDrops(root, "proj")
+	if !ok {
+		t.Fatal("finishDropStaging must write the ledger")
+	}
 	for body, want := range map[string]bool{"used": true, "parked": true, "deferred": false} {
 		if _, got := ledger[sha256.Sum256([]byte(body))]; got != want {
 			t.Errorf("%s: in ledger = %v, want %v", body, got, want)

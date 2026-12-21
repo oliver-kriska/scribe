@@ -1,16 +1,26 @@
-# scribe — an LLM wiki, written by your tools
+# scribe: cross-project memory for coding agents
 
-> scribe is the compiled, LLM-written knowledge base — the [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) Andrej Karpathy described, as a single-binary CLI: plain markdown in git, no vector DB, no RAG. It's memory your AI agents read before they decide, not a second brain you maintain and never reopen. It turns your git repos, coding-agent sessions, and self-sent links into a curated knowledge base with BM25 and local vector search. It mines every provider indexed by ccrider — Claude Code, Codex CLI, Copilot CLI, OpenCode, Pi, Antigravity, and Amp when imported by ccrider. Project discovery covers Claude Code and Codex; the query-KB + write-drop-files handshake also reaches Amp. Cross-project, cron-driven, runs 100% on local Ollama with zero API spend. In team mode, a small team points every machine at one git-backed KB — with a trust layer, a deterministic secret-scan commit gate, and per-git-remote approval keeping secrets, private client repos, and hostile config changes out of shared history.
+> scribe is a CLI that turns Git repos, coding sessions and saved links into a private Markdown wiki. Claude Code, Codex and Amp can search it before they act — in one repo, across projects, or shared with your team — to find a previous fix, a decision or a tool you ruled out. You own the files and their Git history. Works locally with Ollama, or with Anthropic and OpenAI-compatible providers.
 
-**License:** MIT · **Repo:** <https://github.com/oliver-kriska/scribe> · **Maintainer's KB:** 8,128 articles as of Aug 2026, zero typed by hand
+**License:** MIT · **Repo:** <https://github.com/oliver-kriska/scribe> · **[Setup guide](https://getscribe.dev/setup)**
+
+After setup, `scribe sync --dry-run --estimate` estimates the next sync without calling a model. It covers up to three projects by default. Add `--sessions` to include session mining.
+
+## Inside Scriptorium
+
+The maintainer calls his own knowledge base Scriptorium. On 17 December 2026 its Git history included 2,295 decision files, 5,457 pattern files and 2,346 solution files. These are counts of Markdown files in three directories, excluding filenames starting with `_`.
+
+- **Why did we skip Kanta?** A search for `Kanta` finds `tools/kanta.md`. The note records why the first Phoenix app stayed with Gettext `.po` files. When the same question came up in a different app, Claude Code could cite that decision.
+- **Why did a retry send a second email?** Searching for `Oban external call worker idempotency` finds `solutions/oban-external-call-worker-idempotency.md`. The note explains how the first worker checked for an earlier delivery before calling the provider again.
+- **Why didn’t my Homebrew change ship?** `solutions/goreleaser-brews-block-source-of-truth.md` points to the `brews` block in `.goreleaser.yml`. GoReleaser generates the formula that reaches the tap, so editing this repo’s Ruby file alone won’t change what people install.
 
 ---
 
 ## What scribe is
 
-scribe is an LLM-written knowledge base pipeline. It mines four input streams — git repos, coding-agent sessions via ccrider's FTS5 index (plus optional direct Codex CLI rollouts), URLs you text yourself, and drop files from other projects — then compiles a curated wiki of decisions, patterns, learnings, tool evaluations, and research. The wiki is plain markdown with YAML frontmatter, indexed by `qmd` for BM25 keyword and semantic vector search.
+scribe implements Andrej Karpathy’s [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). It reads approved Git repos, coding-agent sessions via ccrider's FTS5 index (plus optional direct Codex CLI rollouts), saved links and drop files from other projects. Amp threads require ccrider’s opt-in importer for automatic mining. Amp can still search and contribute drop files without it. The wiki is plain Markdown with YAML frontmatter, indexed by `qmd` for BM25 keyword and semantic vector search.
 
-scribe is not a RAG pipeline. It keeps raw sources verbatim under `raw/` AND compiles a structural wiki on top — both layers are searchable. Dense sources fan out into multiple entity-first wiki pages via a two-pass absorb (not one summary per source). LLM-generated retrieval-context paragraphs get spliced into every article so embedding models catch implicit entities.
+You can search both the saved articles in `raw/articles/` and the wiki that scribe writes from them. A dense source can become several pages, one per topic. To help search find implicit references, scribe can insert a marked context paragraph before the captured article body.
 
 ## Watch: sixty seconds, start to finish
 
@@ -224,13 +234,6 @@ scribe cron install / uninstall / status
 
 Run `scribe --help` to see all 83. `scribe cron install` puts the boring ones on a schedule so you never type them again.
 
-## In practice
-
-Two real loops from the maintainer's normal use — concrete, not marketing. On how long it takes to pay off: that KB started empty on 7 April 2026 and held **553 articles two weeks later** (753 files counting the verbatim raw sources beside them), with nothing typed by hand.
-
-- **Cross-project memory.** Evaluated a Phoenix translation library for one app; months later, started a different Phoenix project with the same problem. scribe had already absorbed the verdict from the prior session (skip DB-backed Gettext, weighed against `.po` files and managed services). When Claude Code opened the new repo and asked the KB, the "skip" verdict surfaced first with the reasoning attached — no re-research. Surfaced via `qmd query "phoenix translation library"` → `tools/kanta.md · verdict: skip`.
-- **Solved twice, written once.** Fixed an Oban idempotency bug in project A; months later the same shape appeared in project B. The fix (an idempotency-key strategy for an external-call worker) was captured automatically when the post-fix session was mined. When the race reappeared, the agent grepped the KB before guessing and proposed the exact prior pattern. The second fix took fifteen minutes instead of an afternoon.
-
 ## The autonomous loop — hands-off
 
 After `scribe init` + `scribe cron install`, five things happen on their own. New work flows in, the KB grows, your private git remote stays current, and the next Claude Code, Codex, or Amp session queries what scribe just wrote.
@@ -249,9 +252,7 @@ The loop closes here: every absorb tick reindexes `qmd`; the next Claude Code, C
 
 ## Install
 
-For personal Anthropic, local Ollama, hosted-provider, team-owner, team-member,
-second-KB, and Linux recipes — plus a prompt that lets Claude Code or Codex
-perform and verify the setup — use <https://getscribe.dev/setup.md>.
+Start with the [setup tools](https://getscribe.dev/setup#install-the-cli-and-required-tools). Homebrew installs the binary, Git and SQLite. Follow the guide for qmd, ccrider, and your chosen model provider (Ollama, Anthropic, or an OpenAI-compatible API). For a new personal knowledge base, preview the work before scheduling it:
 
 ```sh
 brew tap oliver-kriska/scribe
@@ -262,6 +263,11 @@ scribe skill install
 scribe sync --discover
 scribe projects review
 scribe sync --dry-run --estimate
+```
+
+After reviewing the sources and any model costs, enable scheduled runs and verify the setup:
+
+```sh
 scribe cron install
 scribe doctor
 ```
@@ -310,16 +316,16 @@ No — and that's the point. A second brain is notes *you* read, connect, and th
 No. Every LLM op in scribe — per-project extraction, absorb (contextualize, atomic facts, pass-2), dream, assess, deep, session-mine, relations migrate — runs end-to-end against a local Ollama server. There is no remaining `claude -p` callsite in a normal `scribe sync`. A single line in `scribe.yaml` flips the whole pipeline: `llm.provider: ollama`. Per-op overrides still work if you want to keep some passes on Anthropic or a hosted API.
 
 **What does it cost to run?**
-Zero on the local-mode path (Ollama) for the entire pipeline. On a hosted OpenAI-compatible API, a full week of work billed ~$0.55 (Together); on the Anthropic path the same week billed ~$103.57 ($104.12 across all three paths) — but read the split before you budget: that was the team KB at $102.96, while the personal KB on the same machine billed $1.16. Routing is per-op in `scribe.yaml`, so the bill follows what you point at a paid provider, not how many KBs you run, and the paths handled different volumes — read each as what it actually billed, not a like-for-like race. The triage pre-filter and density scoring never call an LLM, so most session-mining work is free regardless of backend. Preview a run with `scribe sync --dry-run --estimate`: it prices each queued step in dollars, sizing extraction and session mining (with `--sessions`) from your own ledger's per-call medians and absorb from the queued sources, and with a daily cost ceiling set it shows how much of today's budget is left; `scribe cost` reconciles every token to the cent across providers and KBs.
+Local Ollama has no API fees. In a seven-day sample on one machine, different workloads cost $103.57 on Anthropic and $0.55 on Together. Of the $104.12 total, the team wiki accounted for $102.96 and the personal wiki for $1.16. Run `scribe sync --dry-run --estimate` to preview your own costs and `scribe cost` to review past usage.
 
 **Can a team share one KB safely?**
 Yes. A small team points every machine at one git-backed KB. A trust layer treats shared `scribe.yaml` as untrusted by default (config that repoints inference or widens ingest paths reverts until approved); a deterministic secret-scan gate holds credentials back before they hit shared git history; `allowed_remotes` keeps a teammate's unrelated or client repo out; `scribe promote` moves curated pages over with provenance; and a committed leader lease elects the single machine that runs the weekly consolidation — no server, no etcd. Pulls merge KB files by class through a git merge driver (`scribe merge-file`), so cron commits landing from every machine at once do not stop the team's syncs; only a key a person owns, such as `title` or `status`, set two different ways waits for a person.
 
 **How do I know what it writes is true?**
-You audit it the way you audit code, because it's shaped like code: markdown in git, diffable, deletable. Articles carry their provenance in frontmatter — the session or commit they came from — and the raw source stays verbatim under `raw/` next to the wiki page written from it. Wrongness gets mechanisms, not hope: `scribe contradictions list` surfaces articles that disagree with each other, `scribe stale list` tracks what has decayed, `scribe lint` enforces structure and frontmatter, and the weekly Dream cycle merges near-duplicates and prunes stubs instead of letting them pile up. When an article is wrong, `git rm` it — it's a file, not a row in a vector store.
+Check the sources in the page’s frontmatter and review the Git diff. For saved articles, scribe can insert a marked search context paragraph before the captured body in `raw/articles/`. Run `scribe contradictions list` to find conflicting notes and `scribe stale list` to see which ones need review.
 
 **What else does scribe need installed?**
-`git`, `sqlite`, and `ccrider`. The Homebrew formula pulls in the first two; `ccrider` ships as a cask, so it's one more command (`brew install --cask neilberkman/tap/ccrider`). Search needs `qmd` (`npm i -g @tobilu/qmd`), and the dependency check still expects the Claude CLI even on the Ollama profile, where it's a check and not a spend. Local mode adds Ollama itself. `scribe doctor` verifies the whole set and names whatever is missing.
+`git` and `sqlite` (installed by Homebrew), `qmd` for search (`npm i -g @tobilu/qmd`), and `ccrider` for coding-session mining (`brew install --cask neilberkman/tap/ccrider`). For model inference, choose any supported provider: local Ollama, an OpenAI-compatible API (Together, Groq, Fireworks, Hugging Face, SubQ), or Anthropic (which uses the Claude CLI). `scribe doctor` checks the tools required for your configured provider and names anything missing.
 
 **Does scribe work on Linux?**
 Yes. macOS gets LaunchAgents via `scribe cron install`; Linux gets paste-ready crontab lines from the same command. The fsnotify watcher (`scribe watch`) is not cron-friendly on either OS — run it under launchd `KeepAlive` on macOS or systemd-user on Linux. The iMessage capture step is macOS-only because it reads `chat.db`; everything else is portable. macOS release binaries are Developer ID signed and notarized, and `scribe fda` verifies `chat.db` access in the same launchd context scheduled capture uses.
@@ -352,4 +358,4 @@ Yes to both. The knowledge base is indexed by `qmd` for BM25 keyword search and 
 
 **License:** MIT
 **Source:** <https://github.com/oliver-kriska/scribe>
-**Last updated:** 2026-12-10
+**Last updated:** 2026-12-17

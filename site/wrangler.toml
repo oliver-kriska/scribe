@@ -1,5 +1,5 @@
 name = "getscribe"
-compatibility_date = "2025-01-15"
+compatibility_date = "2026-12-15"
 
 # Static-assets-only Worker. No `main` script — wrangler serves files
 # from `public/` directly. Adding a worker script later is opt-in.

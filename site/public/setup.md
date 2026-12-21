@@ -1,15 +1,14 @@
-# Set up scribe — human and coding-agent runbook
+# Set up scribe
 
-This is the zero-to-running setup guide for scribe. It is deliberately
-procedural: choose one recipe, run the commands in order, and finish with the
-verification checklist. It covers personal Anthropic, local Ollama, hosted
-providers, team owners and members, multiple KBs, and Linux scheduling.
+Start with one repo you know well. Pick a bug you fixed there, then see if your
+agent can find the fix from a different project.
 
-Public URL: <https://getscribe.dev/setup.md>
+Use the prompt below, [try one repo by hand](#try-one-repo-by-hand) or
+[choose another setup](#choose-one-profile).
 
 ## Give this guide to Claude Code, Codex, or another coding agent
 
-Paste this prompt:
+On your computer, paste this prompt into your agent:
 
 > Read https://getscribe.dev/setup.md and set up scribe on this machine.
 > Before changing anything, ask me for the setup profile, KB path, and LLM provider.
@@ -23,6 +22,22 @@ The agent should stop and ask the human for actions it cannot safely perform,
 such as signing into Claude, creating a private git repository, granting macOS
 Full Disk Access, adding a hosted-provider API key, or installing Linux crontab
 entries.
+
+## Try one repo by hand
+
+1. [Check your machine](#before-changing-anything) and [install the tools](#install-the-cli-and-required-tools).
+2. [Create a personal wiki](#personal-kb). Choose Ollama to run locally without
+   API charges, or Anthropic to use Claude. Register the wiki with qmd.
+3. Approve only the repo with the fix. Review the files and the estimated cost
+   before you schedule any runs. Follow the [verification checklist](#verification-checklist)
+   through your first sync.
+
+After the sync, open a different project and ask your agent:
+
+> Search my wiki for the fix for [describe the bug]. Which repo was it in, and
+> what did we change? Cite the note.
+
+Open the cited Markdown file and check its sources against the fix you remember.
 
 ## Choose one profile
 
@@ -86,19 +101,18 @@ brew install oliver-kriska/scribe/scribe
 ```
 
 The formula installs `git` and `sqlite`. `ccrider` ships as a cask, which a
-formula cannot depend on, so install it with the remaining required tools:
+formula cannot depend on, so install it alongside `qmd`:
 
 ```sh
 brew install --cask neilberkman/tap/ccrider
-curl -fsSL https://claude.ai/install.sh | bash
 npm install -g @tobilu/qmd
 ```
 
-Use `claude` once and complete its normal sign-in when the Anthropic provider
-will be used. The Ollama profile does not spend Anthropic tokens, but the
-current dependency check still expects the Claude CLI to be present.
+Then install whichever LLM provider you want to run:
 
-For fully local inference, also install and start Ollama:
+- **Anthropic (default):** install the Claude CLI (`curl -fsSL https://claude.ai/install.sh | bash`) and run `claude` once to complete its normal sign-in. Not needed if all ops run on Ollama or an OpenAI-compatible `/v1` endpoint.
+- **Hosted OpenAI-compatible API** (Together, Groq, Fireworks, Hugging Face, SubQ): no extra CLI required; set your provider and API key env var in `scribe.yaml` and `~/.config/scribe/config.yaml`.
+- **Fully local inference:** install and start Ollama:
 
 ```sh
 brew install --cask ollama-app
@@ -232,14 +246,26 @@ A paid absorb stopped by a ceiling or a rate limit resumes on the next run
 with only the pages it had not written yet. `scribe sync --dry-run --estimate`
 prices the queued work in dollars and shows how much of today's ceiling is left.
 
-Continue with either provider:
+With either provider, start by reviewing which repos scribe can read:
 
 ```sh
 cd "$KB"
 scribe skill install
 scribe sync --discover
 scribe projects review
+```
+
+Check the files and estimated cost before scheduling work:
+
+```sh
+scribe sync --dry-run
 scribe sync --dry-run --estimate
+```
+
+When you're ready for scheduled runs, enable them and check the setup.
+Scheduled syncs can call your model and incur costs.
+
+```sh
 scribe cron install
 scribe doctor
 ```
@@ -798,6 +824,12 @@ first real pipeline pass:
 ```sh
 scribe -C "$KB" sync
 ```
+
+Once the sync has indexed your wiki, open another project and ask your agent:
+“Search my wiki for the fix for [describe the bug]. Which repo was it in, and
+what did we change? Cite the note.” Open the cited Markdown file and check its
+sources. If nothing matches, check that the repo was approved and that the
+sync processed it. A single run extracts up to three projects by default.
 
 ## What `init`, the handshake, and skills each do
 
