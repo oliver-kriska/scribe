@@ -292,22 +292,44 @@ func ensureRepoYAML(root, projectPath, pname, domain string) {
 // unprocessedDropFiles returns the drop files in a project's checkout(s)
 // that the next sync would collect: top-level *.md under .claude/<kb>/
 // in the main checkout plus recorded worktrees (drop files written in a
-// worktree can be branch-specific and never appear in the main checkout),
-// filtered to those newer than last_drop_processed. Shared by
-// collectDropFiles and `scribe status` so the status backlog counts
-// exactly the set sync will pick up.
-func unprocessedDropFiles(kb string, entry *ProjectEntry) []string {
-	var unprocessed []string
+// worktree can be branch-specific and never appear in the main checkout)
+// whose bytes the project has not consumed yet (processedDropDigests).
+// Content alone decides, not mtime: a new worktree copies the gitignored
+// drop dir, so an old drop reappears with a fresh mtime, and a drop
+// written mid-extraction is older than the stamp that run sets. Only
+// regular files count, as only they are staged. Identical new drops in
+// two checkouts are returned once. Shared by collectDropFiles, dry-run
+// planning and `scribe status`, so all three count the same set.
+func unprocessedDropFiles(root, kb string, entry *ProjectEntry) []string {
+	var drops []string
 	for _, base := range entry.collectionPaths() {
-		dropDir := filepath.Join(base, ".claude", kb)
-		if !dirExists(dropDir) {
+		found, err := listDropFiles(base, kb)
+		if err != nil {
+			logPhaseDegraded("sync", "drop scan", " [%s] %v", entry.Name, err)
 			continue
 		}
-		drops, err := filepath.Glob(filepath.Join(dropDir, "*.md"))
-		if err != nil || len(drops) == 0 {
+		drops = append(drops, found...)
+	}
+	if len(drops) == 0 {
+		return nil
+	}
+	processed := processedDropDigests(root, kb, entry)
+	seen := dropDigestSet{}
+	var unprocessed []string
+	for _, d := range drops {
+		data, err := readRegularFile(d)
+		if err != nil {
 			continue
 		}
-		unprocessed = append(unprocessed, filterNewerThan(drops, entry.LastDropProcessed)...)
+		sum := sha256.Sum256(data)
+		if _, done := processed[sum]; done {
+			continue
+		}
+		if _, dup := seen[sum]; dup {
+			continue
+		}
+		seen[sum] = struct{}{}
+		unprocessed = append(unprocessed, d)
 	}
 	return unprocessed
 }
@@ -330,7 +352,12 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 		pname := entry.Name
-		unprocessed := unprocessedDropFiles(kb, entry)
+		// No staging until the ledger exists: a drop consumed before the
+		// seed is written would move the stamp the seed migrates from.
+		if !s.DryRun && !ensureDropLedger(root, kb, entry) {
+			continue
+		}
+		unprocessed := unprocessedDropFiles(root, kb, entry)
 		if len(unprocessed) == 0 {
 			continue
 		}
@@ -347,7 +374,10 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 
-		staged := stagedDropDigests(staging)
+		staged := dropDigestSet{}
+		for _, d := range stagedDropDigests(staging) {
+			staged[d] = struct{}{}
+		}
 		for _, d := range unprocessed {
 			data, err := readRegularFile(d)
 			if err != nil {

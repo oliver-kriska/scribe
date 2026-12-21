@@ -163,7 +163,7 @@ func parkUnextractedDrops(root, pname string, drops []string) {
 		moved++
 	}
 	if moved > 0 {
-		logMsg("sync", " [%s] extraction wrote nothing from %d drop file(s) — parked in %s for review", pname, moved, dir)
+		logMsg("sync", " [%s] extraction wrote nothing from %d drop file(s) — parked in %s for review (to retry one, edit its source drop, or move it back into %s)", pname, moved, dir, dropStagingDir(root, pname))
 		addRunStat("extract_drops_parked", moved)
 	}
 }
