@@ -4,6 +4,16 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `identities.email_stopwords` in `scribe.yaml`: single email addresses that
+  `scribe lint --identities` drops, for test accounts on public mail
+  providers where a domain stopword would also drop real people. Matching is
+  case-insensitive and ignores a `+tag`, so one entry covers every
+  plus-addressed alias. A scan that finds no unmatched mentions now clears
+  proposals left by an earlier scan, so `scribe status` stops counting
+  them. (#184)
+
 ### Fixed
 
 - **A new git worktree no longer sends old drop files to the model
@@ -12,10 +22,10 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   and extracted again. A drop now counts as processed by its content
   alone: its sha256 is in the project's per-machine ledger of consumed
   drops (one file per project under `output/consumed-drops/`, keyed by
-  the checkout path and shared by the project's worktrees). The first real sync seeds the ledger from
-  `last_drop_processed`, so nothing already extracted runs again; after
-  that mtime no longer decides, so a drop written while an extraction
-  runs is no longer skipped. A parked drop is recorded too; to retry it,
+  the checkout path and shared by the project's worktrees). The first
+  real sync seeds the ledger from `last_drop_processed`, so nothing
+  already extracted runs again; after that mtime no longer decides, so
+  a drop written while an extraction runs is no longer skipped. A parked drop is recorded too; to retry it,
   edit its source or move it back into `output/drops-<project>/`.
   `scribe status` and dry-run planning use the same rule, and status
   now also the same sources filter, so its pending count matches what
