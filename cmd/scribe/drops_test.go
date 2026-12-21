@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -336,12 +337,83 @@ func TestDropLedgerSeedDeferredWhileCheckoutMissing(t *testing.T) {
 	if fileExists(ledgerPath) {
 		t.Fatal("no ledger may be written while the seed cannot see the checkout")
 	}
+	if entry.LastDropProcessed != stamp.Format(time.RFC3339) {
+		t.Fatalf("the stamp is the migration cutoff while the seed is deferred; moved to %s", entry.LastDropProcessed)
+	}
 
 	if err := os.Rename(offline, proj); err != nil {
 		t.Fatal(err)
 	}
 	if got := unprocessedDropFiles(root, "testkb", entry); len(got) != 0 {
 		t.Errorf("the old drop must stay processed after the checkout returns, got %v", got)
+	}
+}
+
+// TestDropLedgerSeedDeferredWhileDropDirUnreadable: an unreadable drop
+// dir (or an unreadable old drop) defers the seed and stages nothing, so
+// no stamp moves and no drop written meanwhile is seeded as consumed;
+// once access is back the old drop stays processed and the new one is
+// collected.
+func TestDropLedgerSeedDeferredWhileDropDirUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions enforced")
+	}
+	for _, which := range []string{"dir", "file"} {
+		t.Run(which, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			proj := t.TempDir()
+			dropDir := filepath.Join(proj, ".claude", "testkb")
+			stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+			old := writeDrop(t, dropDir, "old.md", "absorbed long ago")
+			if err := os.Chtimes(old, stamp.Add(-time.Hour), stamp.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			entry := &ProjectEntry{Name: "proj", Path: proj, LastDropProcessed: stamp.Format(time.RFC3339)}
+			m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
+			locked := dropDir
+			if which == "file" {
+				locked = old
+				writeDrop(t, dropDir, "ready.md", "ready now")
+			}
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+			(&SyncCmd{}).collectDropFiles(root, m)
+			if fileExists(consumedDropsLedgerPath(root, entry)) {
+				t.Fatal("no ledger may be published from an incomplete scan")
+			}
+			if staged := stagedDrops(dropStagingDir(root, "proj")); len(staged) != 0 {
+				t.Fatalf("nothing may be staged before the ledger exists, got %v", staged)
+			}
+
+			if err := os.Chmod(locked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if which == "file" {
+				_ = os.Chmod(old, 0o644)
+			}
+			// Written meanwhile: newer than the cutoff, which held still.
+			fresh := writeDrop(t, dropDir, "late.md", "written while locked")
+			(&SyncCmd{}).collectDropFiles(root, m)
+			got := unprocessedDropFiles(root, "testkb", entry)
+			for _, p := range got {
+				if p == old {
+					t.Errorf("the old drop replayed after access came back: %v", got)
+				}
+			}
+			found := false
+			for _, p := range got {
+				found = found || p == fresh
+			}
+			if !found {
+				t.Errorf("the drop written while locked must be collected, got %v", got)
+			}
+		})
 	}
 }
 

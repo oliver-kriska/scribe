@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -138,7 +139,7 @@ func seedDropDigests(kb string, entry *ProjectEntry) (seed dropDigestSet, comple
 	}
 	complete = true
 	for _, base := range entry.collectionPaths() {
-		drops, err := filepath.Glob(filepath.Join(base, ".claude", kb, "*.md"))
+		drops, err := listDropFiles(base, kb)
 		if err != nil {
 			complete = false
 			continue
@@ -163,6 +164,28 @@ func seedDropDigests(kb string, entry *ProjectEntry) (seed dropDigestSet, comple
 		}
 	}
 	return seed, complete
+}
+
+// listDropFiles lists the top-level *.md entries of a checkout's
+// .claude/<kb>/ drop dir in name order. A missing dir is no drops; any
+// other failure is returned (filepath.Glob would swallow it, and the seed
+// must not mistake an unreadable dir for an empty one).
+func listDropFiles(base, kb string) ([]string, error) {
+	dir := filepath.Join(base, ".claude", kb)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var drops []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			drops = append(drops, filepath.Join(dir, e.Name()))
+		}
+	}
+	return drops, nil
 }
 
 // processedDropDigests is the set a drop's digest is checked against:
@@ -271,10 +294,10 @@ func finishDropStaging(root, pname, staging string, consumed []string, digests m
 		}
 	}
 	// Seed first if collection never did (drops staged by an older
-	// binary). When the seed is deferred, record nothing: a ledger
-	// without its seed would replay every old drop, while the stamp
-	// moved below still covers these drops when the seed runs later.
-	if ensureDropLedger(root, kbName(root), entry) {
+	// binary). When the seed is deferred, record nothing (a ledger
+	// without its seed would replay every old drop) and keep the stamp.
+	ledgerReady := ensureDropLedger(root, kbName(root), entry)
+	if ledgerReady {
 		// A failed append costs at most one re-extraction of these drops
 		// (a copy of one, or the original if it is edited back); it must
 		// not block the cleanup below.
@@ -287,7 +310,11 @@ func finishDropStaging(root, pname, staging string, consumed []string, digests m
 			logMsg("sync", " [%s] remove consumed drop %s: %v", pname, p, err)
 		}
 	}
-	if len(consumed) > 0 {
+	// Without a ledger the stamp is still the migration cutoff: moving it
+	// would let the deferred seed count a drop written meanwhile, never
+	// read, as consumed. Holding it can replay these drops once; replay
+	// beats silent loss.
+	if len(consumed) > 0 && ledgerReady {
 		entry.LastDropProcessed = timestamp
 	}
 	left := stagedDrops(staging)

@@ -303,12 +303,9 @@ func ensureRepoYAML(root, projectPath, pname, domain string) {
 func unprocessedDropFiles(root, kb string, entry *ProjectEntry) []string {
 	var drops []string
 	for _, base := range entry.collectionPaths() {
-		dropDir := filepath.Join(base, ".claude", kb)
-		if !dirExists(dropDir) {
-			continue
-		}
-		found, err := filepath.Glob(filepath.Join(dropDir, "*.md"))
+		found, err := listDropFiles(base, kb)
 		if err != nil {
+			logPhaseDegraded("sync", "drop scan", " [%s] %v", entry.Name, err)
 			continue
 		}
 		drops = append(drops, found...)
@@ -355,8 +352,10 @@ func (s *SyncCmd) collectDropFiles(root string, manifest *Manifest) int {
 			continue
 		}
 		pname := entry.Name
-		if !s.DryRun {
-			ensureDropLedger(root, kb, entry)
+		// No staging until the ledger exists: a drop consumed before the
+		// seed is written would move the stamp the seed migrates from.
+		if !s.DryRun && !ensureDropLedger(root, kb, entry) {
+			continue
 		}
 		unprocessed := unprocessedDropFiles(root, kb, entry)
 		if len(unprocessed) == 0 {
