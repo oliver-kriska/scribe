@@ -242,7 +242,7 @@ After `scribe init` + `scribe cron install`, five things happen on their own. Ne
 
 2. **The agent handshake — your tools write the notes for you (Claude Code + Codex + Amp).** `scribe init` appends maintained blocks to `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.config/amp/AGENTS.md`. Those blocks tell Claude Code, Codex, and Amp to (a) run one KB query before the first file edit, and query it again before recommending a library or making a decision, and (b) write reusable knowledge back as a drop file to `.claude/<your-kb-name>/YYYY-MM-DD-{slug}.md` with structured frontmatter.
 
-3. **Cron sweeps — drop files + research notes flow into the absorb pipeline.** Every 2 hours `scribe sync` visits each tracked project and globs `.claude/<your-kb-name>/*.md` and `.claude/research/**/*.md`. New files are fed through the same two-pass absorb; per-project timestamps track what's new.
+3. **Cron sweeps — drop files + research notes flow into the absorb pipeline.** Every 2 hours `scribe sync` visits each tracked project and globs `.claude/<your-kb-name>/*.md` and `.claude/research/**/*.md`. New files are fed through the same two-pass absorb. A file is picked up once, by its content, so the copies a new git worktree carries along are not extracted again.
 
 4. **Auto-publish — your private KB repo commits and pushes itself.** `scribe commit` runs hourly: stages every change, builds a structured commit message, and `git push`es to your origin (GitHub, Gitea, or Forgejo — no scribe-hosted backend). On non-fast-forward, it runs `git pull --rebase` and retries once; force-push is never attempted. While a rebase or merge is in progress, or `HEAD` is detached, it stages and commits nothing, so a paused rebase never picks up unrelated edits.
 
@@ -358,4 +358,4 @@ Yes to both. The knowledge base is indexed by `qmd` for BM25 keyword search and 
 
 **License:** MIT
 **Source:** <https://github.com/oliver-kriska/scribe>
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-21
