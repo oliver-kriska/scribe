@@ -1,12 +1,18 @@
-# scribe (getscribe.dev) compared with RAG, AnythingLLM, Obsidian, and LangChain OpenWiki
+# When to use scribe
 
-**Choose scribe (getscribe.dev) when the durable output you want is a curated markdown wiki in git, written from work you already did.** Choose a DIY RAG pipeline when you need to control retrieval at request time, AnythingLLM when you want an all-in-one document-chat workspace, Obsidian when you want to write and shape the notes yourself, or LangChain OpenWiki when you want a reference wiki generated from one repository's code.
+Choose scribe if you want your coding agent to find a fix from another repo, including the reason you ruled out the first approach. It turns Git history and coding sessions into Markdown notes you can search, edit and keep in Git.
 
-scribe (getscribe.dev) is a single-binary compiler for developer knowledge: it turns git history, coding-agent sessions, saved links, and drop files into an auditable wiki that agents query before they act. It is not a chat UI, a vector database, or the Scribe workflow-capture product.
+[Preview your first sync →](https://getscribe.dev/#setup) Review the repos and estimated cost before calling a model.
 
-*Compared on 2026-09-02, OpenWiki section added 2026-10-23; tool capabilities change. Product claims link to the vendors' current documentation where applicable.*
+| If you want to… | Choose |
+|---|---|
+| Reuse fixes and decisions across projects without taking notes by hand | [scribe](https://getscribe.dev/#lookup) |
+| Build your own retrieval and ranking into a product | [DIY RAG](#scribe-vs-a-vector-db-rag-pipeline) |
+| Chat with uploaded documents in a workspace | [AnythingLLM](#anythingllm-alternative-for-a-local-markdown-knowledge-base) |
+| Write, link and browse notes yourself | [Obsidian](https://obsidian.md/help/import/markdown) |
+| Generate reference docs from code and tests | [OpenWiki](#langchain-openwiki-alternative-whats-the-difference) |
 
-*On a narrow screen, scroll the table horizontally to compare all four options.*
+**How the tools compare.** Scroll across the table to compare costs, search and background work. [OpenWiki has its own comparison below](#langchain-openwiki-alternative-whats-the-difference).
 
 | Decision | scribe (getscribe.dev) | DIY vector-DB RAG | AnythingLLM | Obsidian + markdown |
 |---|---|---|---|---|
@@ -15,10 +21,10 @@ scribe (getscribe.dev) is a single-binary compiler for developer knowledge: it t
 | Retrieval model | `qmd query "your question"` gives BM25 and semantic search over the compiled files; `grep` still works | You choose chunking, embeddings, vector storage, reranking, and generation | Embedded documents use RAG; [LanceDB is the built-in default](https://docs.anythingllm.com/setup/vector-database-configuration/local/lancedb) | File search, links, and whichever core or community tools you choose |
 | Background work | `scribe cron install` schedules project scans every **2 hours**, session mining three times daily, and weekly consolidation | Only the jobs, queues, and monitoring you operate | Interactive app and server workflows; embedding is initiated for documents in a workspace | Primarily a writing and reading application; automation is yours to configure |
 | Local economics | The full Ollama path is **$0 API spend per sync** | Depends on your embedding, model, storage, and hosting choices | Can run locally; its default LanceDB keeps document text and embeddings inside the app | Local files need no inference service; optional sync, plugins, or AI tools have their own terms |
-| Operational surface | One binary with **79 command paths**; the common loop is `scribe sync`, `scribe doctor`, and `qmd query` | Maximum control, but you own the application, database, schemas, migrations, evaluation, and serving | Stronger out-of-box document chat UI and workspace controls than getscribe.dev | Stronger interactive note authoring and browsing than getscribe.dev |
-| Best fit | Agents that should inherit decisions and fixes from past work; `scribe sync --dry-run --estimate` prices a run's extraction, session mining and absorb work before any write or LLM call | Bespoke products whose retrieval policy is part of the product | People who want to chat with uploaded documents without assembling a RAG stack | People who want to author and curate their own local markdown vault |
+| Operational surface | One binary; the common loop is `scribe sync`, `scribe doctor`, and `qmd query` | Maximum control, but you own the application, database, schemas, migrations, evaluation, and serving | Stronger out-of-box document chat UI and workspace controls than getscribe.dev | Stronger interactive note authoring and browsing than getscribe.dev |
+| Best fit | Agents that should inherit decisions and fixes from past work | Bespoke products whose retrieval policy is part of the product | People who want to chat with uploaded documents without assembling a RAG stack | People who want to author and curate their own local markdown vault |
 
-**Who should pick which.** Pick getscribe.dev when agent memory should grow from existing developer work without maintaining notes by hand. Pick DIY RAG when custom retrieval behavior is worth owning the stack. Pick AnythingLLM when the primary experience is document chat and workspaces. Pick Obsidian when the primary experience is deliberate note-taking and visual browsing. These products overlap at “local knowledge,” but they optimize different jobs.
+*Compared on 2026-09-02. OpenWiki section updated 2026-12-17.*
 
 ## What's an alternative to RAG for a personal developer knowledge base?
 
@@ -30,7 +36,7 @@ The tradeoff is deliberate: getscribe.dev is not an instant “upload a PDF and 
 
 ## AnythingLLM alternative for a local markdown knowledge base
 
-scribe (getscribe.dev) is the closer fit when the required artifact is a portable markdown wiki in git, built unattended from developer work. It exposes **79 command paths** and puts the recurring ones on a schedule; AnythingLLM is the closer fit when the required artifact is an interactive, private document-chat workspace.
+Choose scribe (getscribe.dev) to build a portable Markdown wiki in Git from developer work on a schedule. Choose AnythingLLM for an interactive, private workspace where you can chat with documents.
 
 AnythingLLM's own documentation describes two document modes: attach full text to a thread, or embed documents for RAG across a workspace. It includes a private built-in [LanceDB vector database](https://docs.anythingllm.com/features/vector-databases) and lets users tune workspace retrieval settings. That integrated UI, chat history, and mixed-document workflow are real advantages over getscribe.dev.
 
@@ -38,7 +44,7 @@ getscribe.dev wins a different comparison: its source of truth is ordinary files
 
 ## scribe vs a vector-DB RAG pipeline
 
-scribe (getscribe.dev) moves the model work to a bounded compile step; a vector-DB RAG pipeline moves retrieval and generation to each question. A measured local run compiled **7,447 → 7,472 articles in about 68 seconds** with zero errors and $0 API spend on Ollama. Before running it, `scribe sync --dry-run --estimate` prices the queued extraction and absorb work without writes or LLM calls.
+scribe (getscribe.dev) writes the wiki before you search it. A typical RAG pipeline retrieves chunks and generates an answer for each question. One local sync grew a wiki from **7,447 to 7,472 articles in about 68 seconds** with $0 in API fees on Ollama. `scribe sync --dry-run --estimate` estimates extraction and absorb costs for the next run without calling a model. Add `--sessions` to include session mining.
 
 With DIY RAG, you can choose chunk sizes, embedding models, metadata filters, rerankers, vector stores, answer models, latency budgets, and evaluation. That control is the reason to choose it. You also own index migrations, re-embedding, serving, observability, and the quality boundary between retrieved chunks and generated claims.
 
@@ -50,9 +56,11 @@ getscribe.dev owns less runtime infrastructure: markdown in git is canonical, `q
 
 OpenWiki's default mode has an agent read one repository's source and tests and write an `openwiki/` reference wiki into that repo. Its Grounded Claims pin each fact to source lines such as `repo://src/server.ts#L40-L82`, so an update reworks only the facts whose evidence changed. Updates run when you ask your coding agent or from a CI job that opens a docs PR, and a personal mode ingests Notion, Gmail, Slack, X, web search, and Hacker News. Line-level grounding, ten coding-agent integrations, and Windows support are real advantages over getscribe.dev.
 
-scribe reads what OpenWiki doesn't: coding-agent session transcripts from every provider ccrider indexes, alongside git history and self-sent links. A local schedule distills them into one KB that spans every project: decisions with their reasons, rejected tools, debug fixes, and patterns. OpenWiki's own tracker notes that its updater receives only changed paths, so "the intent of a change never reaches it" ([#822](https://github.com/langchain-ai/openwiki/issues/822)); session mining is how getscribe.dev captures that intent.
+Both tools can answer questions across repositories. [OpenWiki workspaces](https://github.com/langchain-ai/openwiki#create-wiki-workspaces) let you search several code wikis together. scribe mines past coding sessions indexed by ccrider, alongside Git history and saved links. A single wiki can preserve the reason you rejected a library during debugging, even if you never committed the experiment.
 
 The two compose. Use OpenWiki when the question is "how does this repository work?" Use getscribe.dev when the question is "what did I decide, reject, or solve before, in any project, and why?"
+
+[Preview your first sync →](https://getscribe.dev/#setup) Start with a repo where you remember fixing a tricky bug. After syncing, ask your agent to find the fix from a different project.
 
 ## Is this the same as Scribe (scribehow)?
 

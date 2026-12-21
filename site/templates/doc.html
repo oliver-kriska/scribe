@@ -8,8 +8,8 @@
 <link rel="canonical" href="https://getscribe.dev/__SLUG__" />
 <meta name="robots" content="index, follow" />
 <meta name="author" content="Oliver Kriška" />
-<meta name="theme-color" content="#fafafb" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#1a1d22" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#111316" media="(prefers-color-scheme: dark)" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="shortcut icon" href="/favicon.ico" />
@@ -19,10 +19,10 @@
 <meta property="og:url" content="https://getscribe.dev/__SLUG__" />
 <meta property="og:title" content="__TITLE__ — scribe" />
 <meta property="og:description" content="__DESC__" />
-<meta property="og:image" content="https://getscribe.dev/og-v4.png" />
+<meta property="og:image" content="https://getscribe.dev/og-v5.png" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:site" content="@quatermain32" />
-<meta name="twitter:image" content="https://getscribe.dev/og-v4.png" />
+<meta name="twitter:image" content="https://getscribe.dev/og-v5.png" />
 __SCHEMA__
 <script>
   // no-FOUC theme bootstrap — same key as the home page so a choice carries over
@@ -35,196 +35,84 @@ __SCHEMA__
     } catch (_) { /* private mode etc. — fall back to system */ }
   })();
 </script>
-<style>
-  :root {
-    color-scheme: light;
-    --bg: oklch(99% 0.002 240);
-    --bg-sub: oklch(97.5% 0.003 250);
-    --surface: oklch(100% 0 0);
-    --fg: oklch(18% 0.012 250);
-    --fg-soft: oklch(32% 0.012 250);
-    --muted: oklch(54% 0.012 250);
-    --border: oklch(92% 0.005 250);
-    --border-2: oklch(95% 0.004 250);
-    --border-hover: oklch(85% 0.007 250);
-    --accent: oklch(55% 0.18 255);
-    --accent-soft: oklch(96% 0.025 255);
-    --accent-on-soft: oklch(50% 0.18 255);
-    --accent-fg: oklch(99% 0 0);
-    --accent-hover: oklch(49% 0.18 255);
-    --warn: oklch(54% 0.13 75);
-    --btn-primary-hover: oklch(28% 0.014 250);
-    --nav-bg: oklch(99% 0.002 240 / 0.82);
-    --selection: oklch(58% 0.18 255 / 0.22);
-    --code-bg: oklch(97.5% 0.003 250);
-    --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif;
-    --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
-    --font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
-    --r-xs: 4px; --r-sm: 6px; --r-md: 10px;
-  }
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-    --bg: oklch(14% 0.012 250);
-    --bg-sub: oklch(17% 0.013 250);
-    --surface: oklch(19.5% 0.014 250);
-    --fg: oklch(96% 0.005 250);
-    --fg-soft: oklch(82% 0.008 250);
-    --muted: oklch(62% 0.012 250);
-    --border: oklch(26% 0.014 250);
-    --border-2: oklch(22% 0.012 250);
-    --border-hover: oklch(36% 0.016 250);
-    --accent: oklch(70% 0.16 255);
-    --accent-soft: oklch(26% 0.06 255);
-    --accent-on-soft: oklch(70% 0.16 255);
-    --accent-fg: oklch(12% 0.012 250);
-    --accent-hover: oklch(76% 0.16 255);
-    --warn: oklch(78% 0.16 75);
-    --btn-primary-hover: oklch(86% 0.008 250);
-    --nav-bg: oklch(14% 0.012 250 / 0.82);
-    --selection: oklch(70% 0.16 255 / 0.32);
-    --code-bg: oklch(17% 0.013 250);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      color-scheme: dark;
-      --bg: oklch(14% 0.012 250);
-      --bg-sub: oklch(17% 0.013 250);
-      --surface: oklch(19.5% 0.014 250);
-      --fg: oklch(96% 0.005 250);
-      --fg-soft: oklch(82% 0.008 250);
-      --muted: oklch(62% 0.012 250);
-      --border: oklch(26% 0.014 250);
-      --border-2: oklch(22% 0.012 250);
-      --border-hover: oklch(36% 0.016 250);
-      --accent: oklch(70% 0.16 255);
-      --accent-soft: oklch(26% 0.06 255);
-      --accent-on-soft: oklch(70% 0.16 255);
-      --accent-fg: oklch(12% 0.012 250);
-      --accent-hover: oklch(76% 0.16 255);
-      --warn: oklch(78% 0.16 75);
-      --btn-primary-hover: oklch(86% 0.008 250);
-      --nav-bg: oklch(14% 0.012 250 / 0.82);
-      --selection: oklch(70% 0.16 255 / 0.32);
-      --code-bg: oklch(17% 0.013 250);
-    }
-  }
-
-  *, *::before, *::after { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { animation: none !important; transition: none !important; } }
-  body {
-    margin: 0; background: var(--bg); color: var(--fg);
-    font-family: var(--font-body);
-    font-size: clamp(15px, 0.92vw + 12px, 16.5px); line-height: 1.62;
-    -webkit-font-smoothing: antialiased;
-  }
-  ::selection { background: var(--selection); }
-
-  /* ---- top bar ---- */
-  .bar {
-    position: sticky; top: 0; z-index: 20;
-    display: flex; align-items: center; gap: 14px;
-    padding: 10px max(20px, calc((100% - 1080px) / 2));
-    background: var(--nav-bg); backdrop-filter: saturate(180%) blur(12px);
-    border-bottom: 1px solid var(--border);
-  }
-  .brand { display: inline-flex; align-items: center; gap: 9px; font-family: var(--font-display); font-weight: 600; font-size: 15px; letter-spacing: -0.014em; color: var(--fg); text-decoration: none; }
-  .brand__mark { width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; font-size: 14px; font-weight: 700; }
-  .brand__mark svg { width: 100%; height: 100%; }
-  .bar__spacer { flex: 1; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 7px;
-    font-size: 13.5px; font-weight: 500; letter-spacing: -0.008em;
-    padding: 6px 11px; border-radius: var(--r-sm);
-    border: 1px solid var(--border); background: var(--surface); color: var(--fg-soft);
-    text-decoration: none; cursor: pointer; font-family: inherit;
-    transition: border-color .14s ease, color .14s ease, background .14s ease;
-  }
-  .btn:hover { border-color: var(--border-hover); color: var(--fg); }
-  .btn:focus-visible, .brand:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
-  .btn--md { background: var(--accent-soft); border-color: transparent; color: var(--accent-on-soft); }
-  .btn--md:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-on-soft); }
-  .btn svg { width: 14px; height: 14px; flex: none; }
-  @media (max-width: 620px) { .btn__label { display: none; } .btn { padding: 6px 9px; } }
-
-  /* ---- layout ---- */
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px 96px; }
-  .doc { max-width: 74ch; }
-  .doc--vs { max-width: none; }
-  .doc--vs > h1, .doc--vs > h2, .doc--vs > p { max-width: 74ch; }
-  .doc__kicker { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.09em; color: var(--accent); margin: 40px 0 10px; }
-
-  /* ---- prose ---- */
-  .doc h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(28px, 3.2vw + 6px, 40px); line-height: 1.1; letter-spacing: -0.026em; margin: 0 0 14px; text-wrap: pretty; }
-  .doc h2 { font-family: var(--font-display); font-weight: 600; font-size: clamp(21px, 1.4vw + 14px, 26px); line-height: 1.2; letter-spacing: -0.02em; margin: 48px 0 12px; padding-top: 16px; border-top: 1px solid var(--border-2); text-wrap: pretty; }
-  .doc h3 { font-family: var(--font-display); font-weight: 600; font-size: 17.5px; letter-spacing: -0.014em; margin: 30px 0 8px; }
-  .doc h4 { font-weight: 600; font-size: 15.5px; margin: 22px 0 6px; color: var(--fg-soft); }
-  .doc p { margin: 0 0 15px; }
-  .doc a { color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; transition: border-color .14s ease; }
-  .doc a:hover { border-bottom-color: currentColor; }
-  .doc ul, .doc ol { margin: 0 0 15px; padding-left: 22px; }
-  .doc li { margin: 0 0 6px; }
-  .doc li > ul, .doc li > ol { margin-top: 6px; }
-  .doc strong { font-weight: 600; color: var(--fg); }
-  .doc hr { border: 0; border-top: 1px solid var(--border); margin: 36px 0; }
-  .doc blockquote { margin: 0 0 15px; padding: 10px 16px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--r-sm) var(--r-sm) 0; color: var(--fg-soft); }
-  .doc blockquote p:last-child { margin-bottom: 0; }
-
-  /* ---- code ---- */
-  .doc code { font-family: var(--font-mono); font-size: 0.875em; background: var(--code-bg); border: 1px solid var(--border-2); border-radius: var(--r-xs); padding: 0.12em 0.36em; }
-  .doc pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; overflow-x: auto; margin: 0 0 18px; }
-  .doc pre code { background: none; border: 0; padding: 0; font-size: 13px; line-height: 1.55; }
-
-  /* ---- tables: must scroll inside themselves, never the page ---- */
-  .table-scroll { overflow-x: auto; margin: 0 0 18px; border: 1px solid var(--border); border-radius: var(--r-md); }
-  .doc table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
-  .doc--vs table { min-width: 900px; }
-  .doc thead th { text-align: left; font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.045em; color: var(--muted); background: var(--bg-sub); padding: 9px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-  .doc tbody td { padding: 10px 14px; border-bottom: 1px solid var(--border-2); vertical-align: top; }
-  .doc tbody tr:last-child td { border-bottom: 0; }
-  .doc td code { white-space: nowrap; }
-
-  .foot { max-width: 74ch; margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 13.5px; color: var(--muted); }
-  .foot a { color: var(--accent); text-decoration: none; }
-  .foot a:hover { text-decoration: underline; }
-  @media (max-width: 620px) { .bar .btn { min-width: 44px; min-height: 44px; justify-content: center; } }
-</style>
+<link rel="stylesheet" href="/site.css" />
+<link rel="stylesheet" href="/guides.css" />
+<script defer src="/plausible.js"></script>
+<script defer src="/site.js"></script>
 </head>
 <body>
+<a class="skip" href="#guide">Skip to guide</a>
 <header class="bar">
-  <a class="brand" href="/"><span class="brand__mark"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" transform="translate(17.5 45.5) scale(1.35)" d="M17.266-20.313c1.668 1.067 2.625 2.903 2.871 5.508H14.57c-.078-.715-.281-1.281-.605-1.699-.613-.754-1.652-1.133-3.125-1.133-1.211 0-2.074.188-2.59.567-.512.379-.77.82-.77 1.328 0 .637.274 1.102.821 1.387.547.301 2.48.813 5.8 1.543 2.216.52 3.876 1.309 4.981 2.363 1.094 1.067 1.64 2.402 1.64 4.004 0 2.11-.784 3.832-2.355 5.164C16.801.055 14.375.723 11.094.723c-3.348 0-5.817-.708-7.414-2.122C2.086-2.808 1.289-4.609 1.289-6.797h5.645c.117.989.371 1.692.761 2.11.692.742 1.965 1.113 3.828 1.113 1.094 0 1.961-.164 2.61-.489.644-.324.964-.812.964-1.464 0-.625-.261-1.102-.78-1.426-.52-.324-2.454-.887-5.802-1.68-2.41-.598-4.109-1.348-5.097-2.246-.988-.887-1.484-2.16-1.484-3.828 0-1.965.769-3.656 2.316-5.066 1.543-1.414 3.711-2.122 6.512-2.122 2.656 0 4.824.528 6.504 1.582z"/></svg></span>scribe</a>
-  <span class="bar__spacer"></span>
-  <a class="btn btn--md" href="/__MD__" data-md>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/><path d="M9 11h2"/></svg>
-    <span class="btn__label">Markdown</span>
-  </a>
-  <button class="btn" type="button" id="theme" aria-label="Toggle colour theme">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-    <span class="btn__label">Theme</span>
-  </button>
+  <div class="site-header">
+    <a href="/" class="wordmark" aria-label="SCRIBE home">
+      <svg class="wordmark-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l12-5M4 14h16M4 19h16"/></svg>
+      SCRIBE
+    </a>
+    <nav class="site-nav" aria-label="Guides">
+      <a class="nav-link" href="/setup">Setup</a>
+      <a class="nav-link" href="/topologies">Machines</a>
+      <a class="nav-link" href="/vs">Compare</a>
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle theme">
+        <svg class="ico-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 9.2A5.5 5.5 0 0 1 6.8 3a5.5 5.5 0 1 0 6.2 6.2z"/></svg>
+        <svg class="ico-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg>
+      </button>
+    </nav>
+  </div>
 </header>
-<main class="wrap">
-  <p class="doc__kicker">__KICKER__</p>
-  <article class="doc doc--__SLUG__">
+<main>
+  <aside>
+    <details class="contents">
+      <summary>On this page</summary>
+      <nav aria-label="On this page">
+__TOC__
+      </nav>
+    </details>
+    <a href="/__MD__" data-md>Markdown ↗</a>
+  </aside>
+  <article id="guide" class="doc doc--__SLUG__">
+    <span class="tag">__KICKER__</span>
 __BODY__
   </article>
-  <footer class="foot">
-    <p>Source of truth for this page is <a href="/__MD__">__MD__</a> — the same file coding agents read. <a href="/">Back to scribe</a> · <a href="https://github.com/oliver-kriska/scribe">GitHub</a></p>
-  </footer>
 </main>
+<footer class="site-footer">
+  <div class="engraving-slot">
+    <img class="footer__art" src="/library.webp" width="1600" height="336" loading="lazy" decoding="async" alt="" />
+  </div>
+  <nav aria-label="Resources">
+    <a href="/">scribe home</a>
+    <a href="/#setup">Preview your first sync →</a>
+    <a href="https://github.com/oliver-kriska/scribe">GitHub</a>
+    <a href="#">Back to top ↑</a>
+  </nav>
+</footer>
 <script>
-  (function () {
-    var btn = document.getElementById('theme');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-      var root = document.documentElement;
-      var isDark = root.getAttribute('data-theme') === 'dark' ||
-        (!root.hasAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      var next = isDark ? 'light' : 'dark';
-      root.setAttribute('data-theme', next);
-      try { localStorage.setItem('scribe-theme', next); } catch (_) {}
-    });
-  })();
+  document.querySelector('.site-nav a[href="/__SLUG__"]').setAttribute('aria-current', 'page');
+  const contents = document.querySelector('.contents');
+  const wide = matchMedia('(min-width: 960px)');
+  contents.open = wide.matches;
+  wide.addEventListener('change', () => { contents.open = wide.matches; });
+  contents.addEventListener('click', event => {
+    if (!wide.matches && event.target.closest('a')) contents.open = false;
+  });
+  contents.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      contents.open = false;
+      contents.querySelector('summary').focus();
+    }
+  });
+
+  // Only setup recipes get copy controls. Recovery examples can discard work.
+  document.querySelectorAll('.doc--setup pre, .doc--setup blockquote').forEach((block, i) => {
+    const prompt = block.matches('blockquote');
+    const target = block.firstElementChild;
+    target.id = block.matches('blockquote:first-of-type') ? 'code-agent' : `recipe-${i}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.copyTarget = target.id;
+    button.setAttribute('aria-live', 'polite');
+    button.textContent = prompt ? 'Copy prompt' : 'Copy';
+    block.prepend(button);
+  });
 </script>
 </body>
 </html>

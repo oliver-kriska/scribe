@@ -221,26 +221,27 @@ func promptInitProceed(plan []initAction) bool {
 }
 
 // printDepsCheck probes PATH for every scribe dependency and prints one
-// line each; returns how many REQUIRED ones are missing. Shared by
+// line each; returns how many REQUIRED ones are missing for cfg. Shared by
 // bootstrap's self-test phase and `scribe init` status mode.
-func printDepsCheck() int {
+func printDepsCheck(cfg *ScribeConfig) int {
 	missingRequired := 0
 	for _, d := range scribeDeps {
+		required := depRequired(d, cfg)
 		path, err := exec.LookPath(d.Binary)
 		status := path
 		if err != nil {
 			status = "MISSING"
-			if d.Required {
+			if required {
 				missingRequired++
 			} else {
 				status = "missing (optional)"
 			}
 		}
 		fmt.Printf("  %-13s %s\n", d.Name, status)
-		if d.Note != "" && (err != nil || d.Required) {
+		if d.Note != "" && (err != nil || required) {
 			fmt.Printf("               %s\n", d.Note)
 		}
-		if err != nil && d.Fix != "" {
+		if err != nil && required && d.Fix != "" {
 			fmt.Printf("               fix: %s\n", d.Fix)
 		}
 	}

@@ -1,20 +1,17 @@
-# Topologies — who writes to your KB, and what that costs
+# One wiki on several machines
 
-`scribe` is single-user by design, but a KB is a plain git repository, so more
-than one machine can write to it. This page covers every supported arrangement,
-what coordination each one needs, and what is still on you.
+If your laptop and desktop both write to the same knowledge base (KB), use
+`team: true` even if you're the only person reading it. If only one machine
+writes, leave it off.
 
-For the exact commands, see the [setup runbook](https://getscribe.dev/setup.md).
-This page is the reference behind it.
+Follow the [setup guide](https://getscribe.dev/setup.md) for commands, or
+read on to see which jobs scribe coordinates and how it merges changes.
 
 ## The only question that matters
 
-Not how many people. **How many machines write to one KB.**
-
-A solo developer with a desktop and a laptop has exactly the same coordination
-problem as a five-person team, because the thing being coordinated is concurrent
-git writes, not humans. `scribe.yaml` spells that switch `team: true`, which is
-a misleading name — read it as *multi-writer*.
+**How many machines write to this wiki?** Count each machine that commits to
+the same Git repo. Set `team: true` in `scribe.yaml` when two or more machines
+can make changes independently.
 
 | Your situation | Writers per KB | `team: true` |
 |---|---|---|

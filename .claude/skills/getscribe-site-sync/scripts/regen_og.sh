@@ -54,7 +54,13 @@ fi
 OUT="$PUB/og-v$next_n.png"
 [ ! -e "$OUT" ] || { echo "FATAL: refusing to overwrite $OUT"; exit 1; }
 
-rsvg-convert -w 1200 -h 630 "$TMPL" -o "$OUT"
+# librsvg restricts external images to the template directory. Embed the site's engraving.
+perl -MMIME::Base64 -0777 -e '
+  my $art = encode_base64(scalar <>, "");
+  my $svg = <>;
+  $svg =~ s/__LIBRARY__/$art/;
+  print $svg;
+' "$PUB/library.webp" "$TMPL" | rsvg-convert -w 1200 -h 630 -o "$OUT"
 echo "regenerated $OUT ($(wc -c <"$OUT" | tr -d ' ') bytes, 1200x630)"
-echo "Next: update og:image, twitter:image, and TechArticle.image to /og-v$next_n.png."
+echo "Next: update og:image, twitter:image, TechArticle.image and og-card.html to /og-v$next_n.png."
 echo "Tip: open it and eyeball the text — rsvg uses system font substitution."
