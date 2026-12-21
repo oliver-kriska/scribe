@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -78,28 +80,30 @@ func stagedDropDigests(staging string) map[string]dropDigest {
 // same bytes handed to an unrelated project are a separate handoff.
 // shortcut: grows by 65 bytes per consumed drop and is never compacted;
 // prune it if one ever reaches megabytes.
-func consumedDropsLedgerPath(root, pname string) string {
-	// pname is a file name, never a path (same rule as drop parking).
-	segment := pname
-	if !safePathSegment(segment) {
-		segment = "unnamed"
-	}
-	return filepath.Join(root, "output", "consumed-drops", segment+".txt")
+
+// consumedDropsLedgerPath names a project's ledger by its canonical
+// checkout path, not its display name: `projects add` can rename an
+// entry and a freed name can be reused by an unrelated project, which
+// would hand one project's history to another.
+func consumedDropsLedgerPath(root string, entry *ProjectEntry) string {
+	sum := sha256.Sum256([]byte(canonicalizePath(entry.Path)))
+	return filepath.Join(root, "output", "consumed-drops", hex.EncodeToString(sum[:8])+".txt")
 }
 
-// loadConsumedDrops reads a project's ledger and reports whether it
-// exists. A missing ledger means the project has not been migrated yet
-// (see seedDropDigests); an unreadable one is logged and treated as
-// missing, so the stamp-based seed still covers old drops.
-func loadConsumedDrops(root, pname string) (dropDigestSet, bool) {
-	consumed := dropDigestSet{}
-	path := consumedDropsLedgerPath(root, pname)
+// loadConsumedDrops reads a project's ledger. exists is false when the
+// file is missing: the project has not been migrated yet (see
+// seedDropDigests). Any other failure is returned as err, so a ledger
+// that exists but cannot be read is never mistaken for a missing one
+// and overwritten by a fresh seed.
+func loadConsumedDrops(root string, entry *ProjectEntry) (consumed dropDigestSet, exists bool, err error) {
+	consumed = dropDigestSet{}
+	path := consumedDropsLedgerPath(root, entry)
 	f, err := os.Open(path)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			logPhaseDegraded("sync", "drop ledger", " read %s: %v", path, err)
+		if os.IsNotExist(err) {
+			return consumed, false, nil
 		}
-		return consumed, false
+		return consumed, true, err
 	}
 	defer f.Close()
 	scanner := bufio.NewScanner(f)
@@ -110,10 +114,7 @@ func loadConsumedDrops(root, pname string) (dropDigestSet, bool) {
 		}
 		consumed[dropDigest(raw)] = struct{}{}
 	}
-	if err := scanner.Err(); err != nil {
-		logPhaseDegraded("sync", "drop ledger", " read %s: %v", path, err)
-	}
-	return consumed, true
+	return consumed, true, scanner.Err()
 }
 
 // seedDropDigests is the one-time migration from the mtime stamp to the
@@ -121,14 +122,27 @@ func loadConsumedDrops(root, pname string) (dropDigestSet, bool) {
 // not newer than last_drop_processed, which is what the stamp-only
 // collector treated as processed. An empty stamp seeds nothing (every
 // drop is new); an unparseable one seeds everything, as the stamp-only
-// collector then collected nothing.
-func seedDropDigests(kb string, entry *ProjectEntry) dropDigestSet {
-	seed := dropDigestSet{}
+// collector then collected nothing. complete is false when the scan
+// could not see everything (the main checkout is missing, say on an
+// unmounted volume, or a drop could not be read): such a seed is fine
+// for a read-only count but must not be written as the migration.
+// Worktrees that are gone are skipped: they only ever held copies or
+// branch work the stamp already moved past.
+func seedDropDigests(kb string, entry *ProjectEntry) (seed dropDigestSet, complete bool) {
+	seed = dropDigestSet{}
 	if entry.LastDropProcessed == "" {
-		return seed
+		return seed, true
 	}
+	if !dirExists(entry.Path) {
+		return seed, false
+	}
+	complete = true
 	for _, base := range entry.collectionPaths() {
-		drops, _ := filepath.Glob(filepath.Join(base, ".claude", kb, "*.md"))
+		drops, err := filepath.Glob(filepath.Join(base, ".claude", kb, "*.md"))
+		if err != nil {
+			complete = false
+			continue
+		}
 		newer := map[string]bool{}
 		for _, d := range filterNewerThan(drops, entry.LastDropProcessed) {
 			newer[d] = true
@@ -137,12 +151,18 @@ func seedDropDigests(kb string, entry *ProjectEntry) dropDigestSet {
 			if newer[d] {
 				continue
 			}
-			if data, err := readRegularFile(d); err == nil {
+			data, err := readRegularFile(d)
+			switch {
+			case err == nil:
 				seed[sha256.Sum256(data)] = struct{}{}
+			case !errors.Is(err, errNotRegularFile):
+				// A symlink is never collected; anything else unread
+				// might be an old drop the seed would miss.
+				complete = false
 			}
 		}
 	}
-	return seed
+	return seed, complete
 }
 
 // processedDropDigests is the set a drop's digest is checked against:
@@ -150,49 +170,60 @@ func seedDropDigests(kb string, entry *ProjectEntry) dropDigestSet {
 // (and always for read-only callers such as dry runs and scribe status,
 // which never write it) the stamp-based seed.
 func processedDropDigests(root, kb string, entry *ProjectEntry) dropDigestSet {
-	if consumed, ok := loadConsumedDrops(root, entry.Name); ok {
+	consumed, exists, err := loadConsumedDrops(root, entry)
+	if err != nil {
+		logPhaseDegraded("sync", "drop ledger", " [%s] read ledger: %v", entry.Name, err)
+	}
+	if exists && err == nil {
 		return consumed
 	}
-	return seedDropDigests(kb, entry)
+	seed, _ := seedDropDigests(kb, entry)
+	maps.Copy(seed, consumed)
+	return seed
 }
 
 // ensureDropLedger writes a project's seeded ledger once, so the stamp
-// stops deciding anything afterwards. Real syncs only: it runs before
-// collection and before finishDropStaging records digests (and moves
-// the stamp), so the seed always sees the stamp it migrates from.
-func ensureDropLedger(root, kb string, entry *ProjectEntry) {
-	if _, ok := loadConsumedDrops(root, entry.Name); ok {
-		return
+// stops deciding anything afterwards, and reports whether the ledger
+// exists afterwards. Real syncs only: it runs before collection and
+// before finishDropStaging records digests (and moves the stamp), so the
+// seed always sees the stamp it migrates from. An incomplete seed is not
+// written (the next sync retries), and the seed is published atomically,
+// so an interrupted write never leaves a half-migrated ledger.
+func ensureDropLedger(root, kb string, entry *ProjectEntry) bool {
+	_, exists, err := loadConsumedDrops(root, entry)
+	if exists {
+		return err == nil
 	}
-	seed := make([]dropDigest, 0)
-	for d := range seedDropDigests(kb, entry) {
-		seed = append(seed, d)
+	seed, complete := seedDropDigests(kb, entry)
+	if !complete {
+		logPhaseDegraded("sync", "drop ledger", " [%s] seed deferred: could not scan every drop dir (checkout missing or unreadable)", entry.Name)
+		return false
 	}
-	if err := appendDropLedger(consumedDropsLedgerPath(root, entry.Name), seed); err != nil {
+	var sb strings.Builder
+	for d := range seed {
+		sb.WriteString(hex.EncodeToString(d[:]))
+		sb.WriteByte('\n')
+	}
+	if err := writeFileAtomic(consumedDropsLedgerPath(root, entry), []byte(sb.String()), 0o644); err != nil {
 		logPhaseDegraded("sync", "drop ledger", " [%s] seed ledger: %v", entry.Name, err)
+		return false
 	}
+	return true
 }
 
-// recordConsumedDrops appends digests to a project's ledger.
-func recordConsumedDrops(root, pname string, digests []dropDigest) error {
+// recordConsumedDrops appends digests to a project's existing ledger.
+// It never creates one: a ledger without its seed would mark the
+// project migrated and replay every old drop.
+func recordConsumedDrops(root string, entry *ProjectEntry, digests []dropDigest) error {
 	if len(digests) == 0 {
 		return nil
 	}
-	return appendDropLedger(consumedDropsLedgerPath(root, pname), digests)
-}
-
-// appendDropLedger appends digests to the ledger at path, creating it
-// (even with no digests, which marks a project migrated).
-func appendDropLedger(path string, digests []dropDigest) error {
 	var sb strings.Builder
 	for _, d := range digests {
 		sb.WriteString(hex.EncodeToString(d[:]))
 		sb.WriteByte('\n')
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(consumedDropsLedgerPath(root, entry), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
@@ -225,9 +256,10 @@ func stagedDropDest(staging, src string) string {
 // removes them from staging and stamps the manifest. digests maps each
 // staged path to its digest, taken before dispatch (parked drops have
 // moved by now). Drops still staged afterwards are logged and left for
-// the next extraction. The stamp advances whenever anything was
-// consumed: it gates *collection* (sources newer than it are copied
-// again), and every staged file was already collected.
+// the next extraction. The stamp still advances whenever anything was
+// consumed, but once a project's ledger exists it decides nothing: it
+// only seeds that ledger (ensureDropLedger), and collection goes by
+// content.
 func finishDropStaging(root, pname, staging string, consumed []string, digests map[string]dropDigest, entry *ProjectEntry, timestamp string) {
 	if !dirExists(staging) {
 		return
@@ -239,12 +271,16 @@ func finishDropStaging(root, pname, staging string, consumed []string, digests m
 		}
 	}
 	// Seed first if collection never did (drops staged by an older
-	// binary): recording into a missing ledger would skip the migration.
-	ensureDropLedger(root, kbName(root), entry)
-	// A failed write costs at most one re-extraction of a copy whose
-	// original is gone; it must not block the cleanup below.
-	if err := recordConsumedDrops(root, pname, consumedDigests); err != nil {
-		logPhaseDegraded("sync", "drop ledger", " [%s] record consumed drops: %v", pname, err)
+	// binary). When the seed is deferred, record nothing: a ledger
+	// without its seed would replay every old drop, while the stamp
+	// moved below still covers these drops when the seed runs later.
+	if ensureDropLedger(root, kbName(root), entry) {
+		// A failed append costs at most one re-extraction of these drops
+		// (a copy of one, or the original if it is edited back); it must
+		// not block the cleanup below.
+		if err := recordConsumedDrops(root, entry, consumedDigests); err != nil {
+			logPhaseDegraded("sync", "drop ledger", " [%s] record consumed drops: %v", pname, err)
+		}
 	}
 	for _, p := range consumed {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {

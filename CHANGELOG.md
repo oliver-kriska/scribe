@@ -11,8 +11,8 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   every processed drop came back with a fresh mtime and was collected
   and extracted again. A drop now counts as processed by its content
   alone: its sha256 is in the project's per-machine ledger of consumed
-  drops (`output/consumed-drops/<project>.txt`, shared by the project's
-  worktrees). The first real sync seeds the ledger from
+  drops (one file per project under `output/consumed-drops/`, keyed by
+  the checkout path and shared by the project's worktrees). The first real sync seeds the ledger from
   `last_drop_processed`, so nothing already extracted runs again; after
   that mtime no longer decides, so a drop written while an extraction
   runs is no longer skipped. A parked drop is recorded too; to retry it,

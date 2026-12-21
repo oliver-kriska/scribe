@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,16 +213,14 @@ func TestUnprocessedDropFilesContentRules(t *testing.T) {
 				writeDrop(t, filepath.Join(mainPath, ".claude", "testkb"), "note.md", tc.mainBody)
 			}
 			writeDrop(t, filepath.Join(wt, ".claude", "testkb"), "note.md", tc.wtBody)
-			if tc.ledger != nil {
-				var ds []dropDigest
-				for _, b := range tc.ledger {
-					ds = append(ds, sha256.Sum256([]byte(b)))
-				}
-				if err := appendDropLedger(consumedDropsLedgerPath(root, "proj"), ds); err != nil {
-					t.Fatal(err)
-				}
+			var ds []dropDigest
+			for _, b := range tc.ledger {
+				ds = append(ds, sha256.Sum256([]byte(b)))
 			}
 			entry := &ProjectEntry{Name: "proj", Path: mainPath, Worktrees: []string{wt}, LastDropProcessed: tc.stamp}
+			if tc.ledger != nil {
+				writeDropLedger(t, root, entry, ds)
+			}
 			if got := unprocessedDropFiles(root, "testkb", entry); len(got) != tc.want {
 				t.Errorf("want %d unprocessed, got %v", tc.want, got)
 			}
@@ -248,7 +247,7 @@ func TestDropLedgerSeedsOnceThenContentDecides(t *testing.T) {
 	}
 	entry := &ProjectEntry{Name: "proj", Path: proj, LastDropProcessed: stamp.Format(time.RFC3339)}
 	m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
-	ledger := consumedDropsLedgerPath(root, "proj")
+	ledger := consumedDropsLedgerPath(root, entry)
 
 	if n := (&SyncCmd{DryRun: true}).collectDropFiles(root, m); n != 0 {
 		t.Fatalf("dry run: want 0 drops, got %d", n)
@@ -273,22 +272,76 @@ func TestDropLedgerSeedsOnceThenContentDecides(t *testing.T) {
 	}
 }
 
+// writeDropLedger stands in for a migrated project's ledger.
+func writeDropLedger(t *testing.T, root string, entry *ProjectEntry, digests []dropDigest) {
+	t.Helper()
+	var sb strings.Builder
+	for _, d := range digests {
+		sb.WriteString(hex.EncodeToString(d[:]) + "\n")
+	}
+	if err := writeFileAtomic(consumedDropsLedgerPath(root, entry), []byte(sb.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestDropLedgerIsPerProject: bytes consumed in one project do not hide
-// the same handoff in an unrelated project.
+// the same handoff in an unrelated project, even one enrolled later
+// under the first project's old name after a rename.
 func TestDropLedgerIsPerProject(t *testing.T) {
 	root := t.TempDir()
 	body := "shared template text"
-	if err := recordConsumedDrops(root, "alpha", []dropDigest{sha256.Sum256([]byte(body))}); err != nil {
-		t.Fatal(err)
-	}
 	alpha, beta := t.TempDir(), t.TempDir()
+	a := &ProjectEntry{Name: "alpha", Path: alpha}
+	writeDropLedger(t, root, a, []dropDigest{sha256.Sum256([]byte(body))})
 	writeDrop(t, filepath.Join(alpha, ".claude", "testkb"), "note.md", body)
 	b := writeDrop(t, filepath.Join(beta, ".claude", "testkb"), "note.md", body)
-	if got := unprocessedDropFiles(root, "testkb", &ProjectEntry{Name: "alpha", Path: alpha}); len(got) != 0 {
-		t.Errorf("alpha consumed it: want 0, got %v", got)
+
+	a.Name = "alpha-renamed"
+	if got := unprocessedDropFiles(root, "testkb", a); len(got) != 0 {
+		t.Errorf("alpha keeps its history across a rename: want 0, got %v", got)
 	}
-	if got := unprocessedDropFiles(root, "testkb", &ProjectEntry{Name: "beta", Path: beta}); len(got) != 1 || got[0] != b {
-		t.Errorf("beta never consumed it: want %s, got %v", b, got)
+	if got := unprocessedDropFiles(root, "testkb", &ProjectEntry{Name: "alpha", Path: beta}); len(got) != 1 || got[0] != b {
+		t.Errorf("beta under alpha's old name never consumed it: want %s, got %v", b, got)
+	}
+}
+
+// TestDropLedgerSeedDeferredWhileCheckoutMissing: with the main checkout
+// unmounted, the seed cannot see the old drops, so neither collection
+// nor finishDropStaging may write a ledger that marks the project
+// migrated; the old drop stays processed once the checkout is back.
+func TestDropLedgerSeedDeferredWhileCheckoutMissing(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("kb_name: testkb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	proj := filepath.Join(parent, "proj")
+	stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	old := writeDrop(t, filepath.Join(proj, ".claude", "testkb"), "old.md", "absorbed long ago")
+	if err := os.Chtimes(old, stamp.Add(-time.Hour), stamp.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	entry := &ProjectEntry{Name: "proj", Path: proj, LastDropProcessed: stamp.Format(time.RFC3339)}
+	ledgerPath := consumedDropsLedgerPath(root, entry)
+	offline := filepath.Join(parent, "offline")
+	if err := os.Rename(proj, offline); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &Manifest{Projects: map[string]*ProjectEntry{proj: entry}}
+	(&SyncCmd{}).collectDropFiles(root, m)
+	staging := dropStagingDir(root, "proj")
+	used := writeDrop(t, staging, "new.md", "new")
+	finishDropStaging(root, "proj", staging, []string{used}, stagedDropDigests(staging), entry, time.Now().UTC().Format(time.RFC3339))
+	if fileExists(ledgerPath) {
+		t.Fatal("no ledger may be written while the seed cannot see the checkout")
+	}
+
+	if err := os.Rename(offline, proj); err != nil {
+		t.Fatal(err)
+	}
+	if got := unprocessedDropFiles(root, "testkb", entry); len(got) != 0 {
+		t.Errorf("the old drop must stay processed after the checkout returns, got %v", got)
 	}
 }
 
@@ -356,9 +409,9 @@ func TestFinishDropStagingRecordsConsumedDigests(t *testing.T) {
 
 	finishDropStaging(root, "proj", staging, []string{used, parked}, digests, &ProjectEntry{Name: "proj"}, "2026-09-03T00:00:00Z")
 
-	ledger, ok := loadConsumedDrops(root, "proj")
-	if !ok {
-		t.Fatal("finishDropStaging must write the ledger")
+	ledger, ok, err := loadConsumedDrops(root, &ProjectEntry{Name: "proj"})
+	if !ok || err != nil {
+		t.Fatalf("finishDropStaging must write the ledger (exists %v, err %v)", ok, err)
 	}
 	for body, want := range map[string]bool{"used": true, "parked": true, "deferred": false} {
 		if _, got := ledger[sha256.Sum256([]byte(body))]; got != want {
