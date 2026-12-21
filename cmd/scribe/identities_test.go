@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -190,6 +192,97 @@ func TestRunIdentitiesCheck_NoMentions(t *testing.T) {
 	}
 	if !strings.Contains(out, "no unmatched person-mentions") {
 		t.Errorf("expected empty-KB message, got:\n%s", out)
+	}
+}
+
+// An empty scan clears proposals left by an earlier one (an address since
+// stopworded), so scribe status stops counting them; a dry run leaves the
+// file alone, and a missing file is not created.
+func TestRunIdentitiesCheck_NoMentionsClearsStaleProposals(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("domains: [acme]\nidentities:\n  email_stopwords: [e2e-test-user@corp.example]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCRIBE_KB", root)
+	writeKBFile(t, root, "wiki/notes.md",
+		"---\ntitle: \"Notes\"\n---\n\nLogin as e2e-test-user+run-7@corp.example.\n")
+	proposals := filepath.Join(root, "wiki", "_identity-proposals.md")
+
+	var err error
+	captureLintStdout(t, func() { err = runIdentitiesCheck("", false) })
+	if err != nil {
+		t.Fatalf("scan without proposals file: %v", err)
+	}
+	if fileExists(proposals) {
+		t.Fatal("an empty scan must not create the proposals file")
+	}
+
+	stale := "# Identity proposals\n\n### E2E Test User\n- e2e-test-user@corp.example\n"
+	writeKBFile(t, root, "wiki/_identity-proposals.md", stale)
+	captureLintStdout(t, func() { err = runIdentitiesCheck("", true) })
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if got, _ := os.ReadFile(proposals); string(got) != stale {
+		t.Fatalf("dry run rewrote the proposals file:\n%s", got)
+	}
+
+	captureLintStdout(t, func() { err = runIdentitiesCheck("", false) })
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	got, err := os.ReadFile(proposals)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countProposalItems(string(got), "wiki/_identity-proposals.md"); n != 0 {
+		t.Errorf("stale proposals still pending (%d):\n%s", n, got)
+	}
+
+	// A file already without blocks is left alone: an old timestamp
+	// survives a repeat empty scan.
+	cleared := []byte("# Identity proposals — scanned 2020-01-01T00:00:00Z\n\nNo unmatched person-mentions found.\n")
+	if err := os.WriteFile(proposals, cleared, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	captureLintStdout(t, func() { err = runIdentitiesCheck("", false) })
+	if err != nil {
+		t.Fatalf("repeat scan: %v", err)
+	}
+	if again, _ := os.ReadFile(proposals); !bytes.Equal(again, cleared) {
+		t.Errorf("repeat empty scan rewrote a file with no proposals:\n%s", again)
+	}
+}
+
+// The default proposals path symlinked out of the KB is neither read
+// nor written: the outside target has no blocks, so only the read guard
+// can refuse it.
+func TestRunIdentitiesCheck_NoMentionsRefusesSymlinkOutsideKB(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "scribe.yaml"), []byte("domains: [acme]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SCRIBE_KB", root)
+	outside := filepath.Join(t.TempDir(), "secret.md")
+	if err := os.WriteFile(outside, []byte("not a proposals file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "wiki", "_identity-proposals.md")); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	captureLintStdout(t, func() { err = runIdentitiesCheck("", false) })
+	if err == nil {
+		t.Fatal("want an error for a proposals path that leaves the KB")
+	}
+	if got, _ := os.ReadFile(outside); string(got) != "not a proposals file\n" {
+		t.Errorf("outside file changed: %q", got)
 	}
 }
 
