@@ -266,6 +266,11 @@ deep:
 #     - another_noise_handle
 #   email_domain_stopwords:
 #     - internal-company-test.example
+#   # Single addresses (e.g. a test account on a public provider).
+#   # Case-insensitive; a +tag is ignored, so this also drops
+#   # e2e-test-user+run-42@freemail.example.
+#   email_stopwords:
+#     - e2e-test-user@freemail.example
 
 # Absorb pipeline: raw/articles/*.md → wiki pages.
 # Leave a field unset to inherit the default (shown in comments below).

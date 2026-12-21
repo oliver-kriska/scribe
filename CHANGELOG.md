@@ -4,6 +4,16 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `identities.email_stopwords` in `scribe.yaml`: single email addresses that
+  `scribe lint --identities` drops, for test accounts on public mail
+  providers where a domain stopword would also drop real people. Matching is
+  case-insensitive and ignores a `+tag`, so one entry covers every
+  plus-addressed alias. A scan that finds no unmatched mentions now clears
+  proposals left by an earlier scan, so `scribe status` stops counting
+  them. (#184)
+
 ## [0.7.10] — 2026-12-18
 
 Non-Anthropic setups no longer require the Claude CLI or a Claude Code
