@@ -1,0 +1,55 @@
+<main>
+  <aside>
+    <details class="contents">
+      <summary>On this page</summary>
+      <nav aria-label="On this page">
+__TOC__
+      </nav>
+    </details>
+    <a href="/__MD__" data-md>Markdown ↗</a>
+  </aside>
+  <article id="guide" class="doc doc--__SLUG__">
+    <span class="tag">__KICKER__</span>
+__BODY__
+  </article>
+</main>
+<footer class="site-footer">
+  <div class="engraving-slot">
+    <img class="footer__art" src="/library.webp" width="1600" height="336" loading="lazy" decoding="async" alt="" />
+  </div>
+  <nav aria-label="Resources">
+    <a href="/">scribe home</a>
+    <a href="/#setup">Preview your first sync →</a>
+    <a href="https://github.com/oliver-kriska/scribe">GitHub</a>
+    <a href="#">Back to top ↑</a>
+  </nav>
+</footer>
+<script>
+  document.querySelector('.site-nav a[href="/__SLUG__"]').setAttribute('aria-current', 'page');
+  const contents = document.querySelector('.contents');
+  const wide = matchMedia('(min-width: 960px)');
+  contents.open = wide.matches;
+  wide.addEventListener('change', () => { contents.open = wide.matches; });
+  contents.addEventListener('click', event => {
+    if (!wide.matches && event.target.closest('a')) contents.open = false;
+  });
+  contents.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      contents.open = false;
+      contents.querySelector('summary').focus();
+    }
+  });
+
+  // Only setup recipes get copy controls. Recovery examples can discard work.
+  document.querySelectorAll('.doc--setup pre, .doc--setup blockquote').forEach((block, i) => {
+    const prompt = block.matches('blockquote');
+    const target = block.firstElementChild;
+    target.id = block.matches('blockquote:first-of-type') ? 'code-agent' : `recipe-${i}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.copyTarget = target.id;
+    button.setAttribute('aria-live', 'polite');
+    button.textContent = prompt ? 'Copy prompt' : 'Copy';
+    block.prepend(button);
+  });
+</script>

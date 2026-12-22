@@ -1,0 +1,123 @@
+<div class="page-shell">
+  <main id="guide" class="main-col">
+    <div class="guide-meta-row">
+      <span class="tag">Updated {date} · {tables} tables, {rows} rows</span>
+      <a class="md-link" href="/models.md" aria-label="View Markdown source models.md">models.md ↗</a>
+    </div>
+    {title}
+    {lead}
+    <div class="pick-grid">
+      <article class="pick-card">
+        <div>
+          <span class="pick-kicker">Most valid sessions</span>
+          <h2 class="pick-model">{session[0]}</h2>
+        </div>
+        <div class="pick-stats">
+          <span><strong>{session[3]}</strong> valid sessions</span>
+          <span><strong>{session[4]}</strong> session score</span>
+          <span><strong>{session[1]}</strong> / page</span>
+        </div>
+      </article>
+      <article class="pick-card">
+        <div>
+          <span class="pick-kicker">Lowest page-writing cost</span>
+          <h2 class="pick-model">{budget[0]}</h2>
+        </div>
+        <div class="pick-stats">
+          <span><strong>{budget[1]}</strong> / page</span>
+          <span><strong>{budget[2]}</strong> page score</span>
+          <span><strong>{budget[3]}</strong> valid sessions</span>
+        </div>
+      </article>
+    </div>
+    <div class="notice-bar" role="note">
+      <span>Compare within a date only because the judging changed.</span>
+      <a href="#how-to-read-the-results">How to read the results →</a>
+    </div>
+    <details class="toc-mobile">
+      <summary>On this page <svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <nav class="toc-mobile-body" aria-label="On this page">
+        <ul class="toc-list">
+          <li><a href="#{latest_id}">{latest}</a></li>
+          {mobile_nav}
+          <li><a href="#historical-archive">Historical archive ({runs} runs)</a></li>
+          <li><a href="#how-to-read-the-results">How to read the results</a></li>
+        </ul>
+      </nav>
+    </details>
+    <section id="{latest_id}" class="run-section">
+      <div class="section-head">
+        <h2 class="section-heading">{latest}</h2>
+        <span class="tag">Latest run</span>
+      </div>
+      {intro}
+      {overview}
+      <div class="cta-row">
+        {setup}
+        <p class="cta-note">Score bars run from 0 to 10. Cost and time bars scale to each column’s maximum.</p>
+      </div>
+      {subsections}
+    </section>
+    <section id="historical-archive" class="run-section">
+      <div class="section-head">
+        <h2 class="section-heading">Historical archive</h2>
+        <span class="tag">Compare within a date only</span>
+      </div>
+      <p class="section-sub">Earlier benchmark runs are kept here for reference. Expand a date to see the results.</p>
+      <div class="archive-list">
+        {archive}
+      </div>
+    </section>
+    <section class="run-section">
+      {methods}
+      <div class="section-sub">{notes}</div>
+    </section>
+  </main>
+  <nav class="toc-rail" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <ul class="toc-list">
+      <li><a href="#{latest_id}">{latest_nav}</a>
+        <ul class="toc-list toc-sub">{task_nav}</ul>
+      </li>
+    </ul>
+    <hr class="toc-divider">
+    <ul class="toc-list">{history_nav}</ul>
+    <hr class="toc-divider">
+    <ul class="toc-list"><li><a href="#how-to-read-the-results">How to read the results</a></li></ul>
+    <p class="toc-meta">{tables} tables · {rows} rows</p>
+  </nav>
+</div>
+<script>
+  document.querySelector('.site-nav a[href="/models"]').setAttribute('aria-current', 'page');
+</script>
+  <footer class="site-footer">
+    <div class="engraving-slot">
+      <img class="footer__art" src="/library.webp" width="1600" height="336" loading="lazy" decoding="async" alt="" />
+    </div>
+
+    <div class="footer-brand-row">
+      <a href="/" class="wordmark" aria-label="SCRIBE home">
+        <svg class="wordmark-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="6" y1="9" x2="18" y2="4" />
+          <line x1="4" y1="14" x2="20" y2="14" />
+          <line x1="4" y1="19" x2="20" y2="19" />
+        </svg>
+        <span>SCRIBE</span>
+      </a>
+      <a class="footer-tagline" href="/#setup">Preview your first sync →</a>
+    </div>
+
+    <hr class="footer-rule">
+
+    <div class="footer-legal-row">
+      <p class="footer-copyright">© 2026 <a href="https://hodinovycto.sk" rel="me">Oliver Kriška</a> · <a href="https://github.com/oliver-kriska/scribe/blob/main/LICENSE">MIT</a></p>
+      <div class="footer-socials">
+        <a href="#">Back to top ↑</a>
+        <a href="https://github.com/oliver-kriska/scribe" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg class="icon-inline" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2z" />
+          </svg>
+        </a>
+      </div>
+    </div>
+  </footer>

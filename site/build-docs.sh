@@ -56,9 +56,17 @@ while IFS='|' read -r slug md kicker title desc; do
   if [[ "$slug" != setup ]]; then
     body=${body//href=\"https:\/\/getscribe.dev\/setup.md/href=\"\/setup}
   fi
-  toc=$(printf '%s' "$body" | perl -0ne 'while (m{<h2\s+id="([^"]+)">(.*?)</h2>}gs) { print qq{<a href="#$1">$2</a>\n} }')
-  # Tables must scroll inside their own box, never the page body.
-  body=$(printf '%s' "$body" | perl -0pe 's{<table>}{<div class="table-scroll"><table>}g; s{</table>}{</table></div>}g')
+  if [[ "$slug" == models ]]; then
+    layout=models
+    content=$(printf '%s' "$body" | python3 render-models.py)
+    toc=""
+  else
+    layout=guides
+    content=$(cat templates/guides.html)
+    toc=$(printf '%s' "$body" | perl -0ne 'while (m{<h2\s+id="([^"]+)">(.*?)</h2>}gs) { print qq{<a href="#$1">$2</a>\n} }')
+    # Tables must scroll inside their own box, never the page body.
+    body=$(printf '%s' "$body" | perl -0pe 's{<table>}{<div class="table-scroll"><table>}g; s{</table>}{</table></div>}g')
+  fi
 
   schema=""
   if [[ "$slug" == "vs" ]]; then
@@ -125,8 +133,11 @@ PY
   fi
 
   rendered=$(
+    LAYOUT="$layout" CONTENT="$content" \
     TITLE="$title" DESC="$desc" SLUG="$slug" MD="$md" KICKER="$kicker" TOC="$toc" BODY="$body" SCHEMA="$schema" \
     perl -0pe '
+      s/__LAYOUT__/$ENV{LAYOUT}/g;
+      s/__CONTENT__/$ENV{CONTENT}/g;
       s/__TITLE__/$ENV{TITLE}/g;
       s/__DESC__/$ENV{DESC}/g;
       s/__SLUG__/$ENV{SLUG}/g;

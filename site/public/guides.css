@@ -79,10 +79,6 @@ td { border-top: 1px solid var(--border); }
 table:has(th:nth-child(3)) { min-width: 560px; }
 .doc--topologies .table-scroll:first-of-type table { min-width: 0; }
 .doc--topologies .table-scroll:first-of-type th:last-child { min-width: 78px; }
-.doc--models table { font-variant-numeric: tabular-nums; }
-.doc--models td:not(:first-child) { white-space: nowrap; }
-.doc--models tr > :first-child { position: sticky; left: 0; background: var(--bg-surface); width: clamp(136px, 36vw, 266px); }
-.doc--models th:not(:first-child) { overflow-wrap: normal; text-wrap: balance; }
 .doc--vs table:has(th:nth-child(5)) { min-width: 1050px; }
 .doc--vs tr:has(:nth-child(5)) > :first-child { position: sticky; left: 0; background: var(--bg-surface); width: 126px; }
 .doc--vs td:last-child a { white-space: nowrap; }
@@ -102,17 +98,6 @@ table:has(th:nth-child(3)) { min-width: 560px; }
   h1 + p { font-size: 17px; }
   th, td { padding: 10px; }
   .doc button { min-height: 40px; }
-}
-@media (max-width: 601px) {
-  .doc--models .table-scroll::before {
-    content: "Scroll for more columns ↔";
-    position: sticky;
-    left: 0;
-    display: block;
-    padding: 6px 10px;
-    color: var(--muted);
-    font-size: 13px;
-  }
 }
 @media (max-width: 540px) {
   .site-header, main, .site-footer { padding-inline: 16px; }

@@ -1,19 +1,19 @@
 # Models for scribe
 
-On Together, start with **Inkling-2-Small** for session mining or **DeepSeek Flash 1214 Spot** for lower page-writing costs. To keep the work on your machine, see the [local Ollama tests](#june-2026-local-ollama).
+Start with **Inkling-2-Small** for session mining or **DeepSeek Flash 1214 Spot** for lower page-writing costs. [Local Ollama tests below.](#june-2026-local-ollama)
 
 ## 22 December 2026: Together and SubQ
 
-All four Together models wrote 24 usable wiki pages in 24 attempts. Inkling also returned a usable result for every session. DeepSeek Spot cost about **one sixth as much per page** and missed one session.
+All four Together models wrote 24 usable pages in 24 attempts. Blind scores are out of 10. Treat differences under 0.5 as noise.
 
-| Model | Page cost | Page score | Valid sessions | Session score |
+| Model | Page cost (USD) | Page score | Valid sessions | Session score |
 |---|---:|---:|---:|---:|
 | Inkling-2-Small | $0.0097 | 8.3 | **24/24** | 7.4 |
 | DeepSeek V4.1 Flash 1214 Spot | **$0.0015** | 8.4 | 23/24 | 7.2 |
 | DeepSeek V4.1 Flash 1214 | $0.0057 | 8.7 | 23/24 | 7.7 |
 | MiniMax M3.1 Flash | $0.0025 | 6.2 | 21/24 | 6.0 |
 
-Scores are out of 10. Blind judges scored only valid replies. Treat differences under half a point as noise. Page cost is the average charge per page-writing call in US dollars, including billed reasoning tokens. [Set up Inkling or DeepSeek](https://getscribe.dev/setup.md#choosing-a-together-model).
+[Set up Inkling or DeepSeek](https://getscribe.dev/setup.md#choosing-a-together-model)
 
 ### Planning, context and project extraction
 
@@ -57,7 +57,7 @@ The same six sessions ran four times per model. This round also included SubQ's 
 
 Inkling replaced November's pick, MiniMax M3.1 Flash. Both completed every call, but Inkling quoted sources more faithfully. SubQ Savant scored similarly to Inkling and took a median of 116 seconds per session, compared with 18 seconds for Inkling.
 
-The next two tables show **valid calls · median time** for each task. Scores list **pages / sessions**. A dash means the test or score was unavailable.
+The table shows **valid calls · median time** for each task. Scores list **pages / sessions**. A dash means the test or score was unavailable.
 
 | Model | Pages | Sessions | Scores | Cost per page call |
 |---|---:|---:|---:|---:|
@@ -80,6 +80,8 @@ Hy4 spent its entire output budget without returning a page on any attempt. The 
 ## 9 November 2026: Together
 
 Together retired MiniMax M3 on 7 November. Its successor, MiniMax M3.1 Flash, had the lowest page cost and the highest scores among the four finalists tested that month. A brief provider outage accounts for the smaller sample sizes in some rows.
+
+The table shows **valid calls · median time** for each task. Scores list **pages / sessions**. A dash means the test or score was unavailable.
 
 | Model | Pages | Sessions | Scores | Cost per page call |
 |---|---:|---:|---:|---:|
@@ -123,6 +125,8 @@ Two articles tested whether the model reversed a ratio or invented a publication
 These timings depend on hardware. The two checks cover context summaries only. A model that failed here can still work for a simpler task such as listing entities. [Set up a local wiki](https://getscribe.dev/setup.md#personal-kb).
 
 ## How to read the results
+
+Page cost is the average charge per page-writing call in US dollars, including billed reasoning tokens. In the 22 December test, DeepSeek Spot cost about one sixth as much per page as Inkling and missed one session.
 
 The [benchmark harness](https://github.com/oliver-kriska/scribe/blob/main/cmd/scribe/bench_together_test.go) runs scribe's prompts and parsers. A valid page reply must contain a usable action and a body. A reply can pass that check and still misquote a source. Blind Opus judges scored samples of valid replies with the model names hidden.
 

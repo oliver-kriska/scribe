@@ -36,7 +36,7 @@
   })();
 </script>
 <link rel="stylesheet" href="/site.css" />
-<link rel="stylesheet" href="/guides.css" />
+<link rel="stylesheet" href="/models.css" />
 <script defer src="/plausible.js"></script>
 <script defer src="/site.js"></script>
 </head>
@@ -60,522 +60,495 @@
     </nav>
   </div>
 </header>
-<main>
-  <aside>
-    <details class="contents">
-      <summary>On this page</summary>
-      <nav aria-label="On this page">
-<a href="#22-december-2026-together-and-subq">22 December 2026: Together
-and SubQ</a>
-<a href="#9-december-2026-together-and-subq">9 December 2026: Together and
-SubQ</a>
-<a href="#9-november-2026-together">9 November 2026: Together</a>
-<a href="#july-and-august-2026-early-tests">July and August 2026: early
-tests</a>
-<a href="#june-2026-local-ollama">June 2026: local Ollama</a>
-<a href="#how-to-read-the-results">How to read the results</a>
+<div class="page-shell">
+  <main id="guide" class="main-col">
+    <div class="guide-meta-row">
+      <span class="tag">Updated 22 December 2026 · 8 tables, 48 rows</span>
+      <a class="md-link" href="/models.md" aria-label="View Markdown source models.md">models.md ↗</a>
+    </div>
+    <h1 id="models-for-scribe" class="guide-title">Models for scribe</h1>
+    <p class="guide-lead">Start with <strong>Inkling-2-Small</strong> for session mining or
+<strong>DeepSeek Flash 1214 Spot</strong> for lower page-writing costs.
+<a href="#june-2026-local-ollama">Local Ollama tests below.</a></p>
+    <div class="pick-grid">
+      <article class="pick-card">
+        <div>
+          <span class="pick-kicker">Most valid sessions</span>
+          <h2 class="pick-model">Inkling-2-Small</h2>
+        </div>
+        <div class="pick-stats">
+          <span><strong>24/24</strong> valid sessions</span>
+          <span><strong>7.4</strong> session score</span>
+          <span><strong>$0.0097</strong> / page</span>
+        </div>
+      </article>
+      <article class="pick-card">
+        <div>
+          <span class="pick-kicker">Lowest page-writing cost</span>
+          <h2 class="pick-model">DeepSeek V4.1 Flash 1214 Spot</h2>
+        </div>
+        <div class="pick-stats">
+          <span><strong>$0.0015</strong> / page</span>
+          <span><strong>8.4</strong> page score</span>
+          <span><strong>23/24</strong> valid sessions</span>
+        </div>
+      </article>
+    </div>
+    <div class="notice-bar" role="note">
+      <span>Compare within a date only because the judging changed.</span>
+      <a href="#how-to-read-the-results">How to read the results →</a>
+    </div>
+    <details class="toc-mobile">
+      <summary>On this page <svg class="icon-inline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <nav class="toc-mobile-body" aria-label="On this page">
+        <ul class="toc-list">
+          <li><a href="#22-december-2026-together-and-subq">22 December 2026: Together and SubQ</a></li>
+          <li><a href="#planning-context-and-project-extraction">Planning, context and project extraction</a></li>
+<li><a href="#extracting-atomic-facts">Extracting atomic facts</a></li>
+<li><a href="#speed-and-cost-per-session">Speed and cost per session</a></li>
+          <li><a href="#historical-archive">Historical archive (4 runs)</a></li>
+          <li><a href="#how-to-read-the-results">How to read the results</a></li>
+        </ul>
       </nav>
     </details>
-    <a href="/models.md" data-md>Markdown ↗</a>
-  </aside>
-  <article id="guide" class="doc doc--models">
-    <span class="tag">Benchmarks</span>
-<h1 id="models-for-scribe">Models for scribe</h1>
-<p>On Together, start with <strong>Inkling-2-Small</strong> for session
-mining or <strong>DeepSeek Flash 1214 Spot</strong> for lower
-page-writing costs. To keep the work on your machine, see the <a
-href="#june-2026-local-ollama">local Ollama tests</a>.</p>
-<h2 id="22-december-2026-together-and-subq">22 December 2026: Together
-and SubQ</h2>
-<p>All four Together models wrote 24 usable wiki pages in 24 attempts.
-Inkling also returned a usable result for every session. DeepSeek Spot
-cost about <strong>one sixth as much per page</strong> and missed one
-session.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Page cost</th>
-<th style="text-align: right;">Page score</th>
-<th style="text-align: right;">Valid sessions</th>
-<th style="text-align: right;">Session score</th>
+    <section id="22-december-2026-together-and-subq" class="run-section">
+      <div class="section-head">
+        <h2 class="section-heading">22 December 2026: Together and SubQ</h2>
+        <span class="tag">Latest run</span>
+      </div>
+      <p class="section-sub">All four Together models wrote 24 usable pages in 24 attempts. Blind
+scores are out of 10. Treat differences under 0.5 as noise.</p>
+      <div class="table-card"><table class="data-table">
+<caption>Page writing and session mining, 22 December 2026 (blind scores out of 10)</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Page cost (USD)</th>
+<th scope="col" class="num">Page score</th>
+<th scope="col" class="num">Valid sessions</th>
+<th scope="col" class="num">Session score</th>
+</tr></thead><tbody>
+<tr><th scope="row"><span class="model-cell"><span>Inkling-2-Small</span><span class="model-badge">Session mining pick</span></span></th>
+<td class="num" data-label="Page cost (USD)"><span class="metric-cell"><span class="metric-val">$0.0097</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
+<td class="num" data-label="Page score"><span class="metric-cell"><span class="metric-val">8.3</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 83.0%"></span></span></span></td>
+<td class="num" data-label="Valid sessions"><span class="session-pill session-pill-full">24/24</span></td>
+<td class="num" data-label="Session score"><span class="metric-cell"><span class="metric-val">7.4</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 74.0%"></span></span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>Inkling-2-Small</td>
-<td style="text-align: right;">$0.0097</td>
-<td style="text-align: right;">8.3</td>
-<td style="text-align: right;"><strong>24/24</strong></td>
-<td style="text-align: right;">7.4</td>
+<tr><th scope="row"><span class="model-cell"><span>DeepSeek V4.1 Flash 1214 Spot</span><span class="model-badge model-badge-blue">Lowest page cost</span></span></th>
+<td class="num" data-label="Page cost (USD)"><span class="metric-cell"><span class="metric-val metric-val-best">$0.0015</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 15.5%"></span></span></span></td>
+<td class="num" data-label="Page score"><span class="metric-cell"><span class="metric-val">8.4</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 84.0%"></span></span></span></td>
+<td class="num" data-label="Valid sessions"><span class="session-pill">23/24</span></td>
+<td class="num" data-label="Session score"><span class="metric-cell"><span class="metric-val">7.2</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 72.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4.1 Flash 1214 Spot</td>
-<td style="text-align: right;"><strong>$0.0015</strong></td>
-<td style="text-align: right;">8.4</td>
-<td style="text-align: right;">23/24</td>
-<td style="text-align: right;">7.2</td>
+<tr><th scope="row">DeepSeek V4.1 Flash 1214</th>
+<td class="num" data-label="Page cost (USD)"><span class="metric-cell"><span class="metric-val">$0.0057</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 58.8%"></span></span></span></td>
+<td class="num" data-label="Page score"><span class="metric-cell"><span class="metric-val metric-val-best">8.7</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 87.0%"></span></span></span></td>
+<td class="num" data-label="Valid sessions"><span class="session-pill">23/24</span></td>
+<td class="num" data-label="Session score"><span class="metric-cell"><span class="metric-val metric-val-best">7.7</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 77.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4.1 Flash 1214</td>
-<td style="text-align: right;">$0.0057</td>
-<td style="text-align: right;">8.7</td>
-<td style="text-align: right;">23/24</td>
-<td style="text-align: right;">7.7</td>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Page cost (USD)"><span class="metric-cell"><span class="metric-val">$0.0025</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 25.8%"></span></span></span></td>
+<td class="num" data-label="Page score"><span class="metric-cell"><span class="metric-val metric-val-low">6.2</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 62.0%"></span></span></span></td>
+<td class="num" data-label="Valid sessions"><span class="session-pill">21/24</span></td>
+<td class="num" data-label="Session score"><span class="metric-cell"><span class="metric-val metric-val-low">6.0</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 60.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;">$0.0025</td>
-<td style="text-align: right;">6.2</td>
-<td style="text-align: right;">21/24</td>
-<td style="text-align: right;">6.0</td>
-</tr>
-</tbody>
-</table></div>
-<p>Scores are out of 10. Blind judges scored only valid replies. Treat
-differences under half a point as noise. Page cost is the average charge
-per page-writing call in US dollars, including billed reasoning tokens.
-<a href="/setup#choosing-a-together-model">Set
-up Inkling or DeepSeek</a>.</p>
-<h3 id="planning-context-and-project-extraction">Planning, context and
+</tbody></table></div>
+      <div class="cta-row">
+        <a href="/setup#choosing-a-together-model" class="btn-link">Set up Inkling or DeepSeek →</a>
+        <p class="cta-note">Score bars run from 0 to 10. Cost and time bars scale to each column’s maximum.</p>
+      </div>
+      <h3 id="planning-context-and-project-extraction" class="subsection-heading">Planning, context and
 project extraction</h3>
-<p>Each cell shows <strong>score · valid calls / attempts</strong>.
+<p class="subsection-note">Each cell shows <strong>score · valid calls / attempts</strong>.
 Inkling missed five planning calls even though it completed every page
 and session. MiniMax returned the most valid project extractions, but
 its pages scored lowest.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Plan pages</th>
-<th style="text-align: right;">Add context</th>
-<th style="text-align: right;">Extract projects</th>
+<div class="table-card"><table class="data-table">
+<caption>Planning, context and project extraction, 22 December 2026</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Plan pages</th>
+<th scope="col" class="num">Add context</th>
+<th scope="col" class="num">Extract projects</th>
+</tr></thead><tbody>
+<tr><th scope="row">Inkling-2-Small</th>
+<td class="num" data-label="Plan pages"><span class="combined"><span class="metric-cell"><span class="metric-val">7.3</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 73.0%"></span></span></span> <span class="session-pill">19/24</span></span></td>
+<td class="num" data-label="Add context"><span class="combined"><span class="metric-cell"><span class="metric-val">8.4</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 84.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Extract projects"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-best">8.1</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 81.0%"></span></span></span> <span class="session-pill">13/18</span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>Inkling-2-Small</td>
-<td style="text-align: right;">7.3 · 19/24</td>
-<td style="text-align: right;">8.4 · 24/24</td>
-<td style="text-align: right;">8.1 · 13/18</td>
+<tr><th scope="row">DeepSeek 1214 Spot</th>
+<td class="num" data-label="Plan pages"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-best">7.7</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 77.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Add context"><span class="combined"><span class="metric-cell"><span class="metric-val">8.4</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 84.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Extract projects"><span class="combined"><span class="metric-cell"><span class="metric-val">7.9</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 79.0%"></span></span></span> <span class="session-pill">15/18</span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214 Spot</td>
-<td style="text-align: right;">7.7 · 24/24</td>
-<td style="text-align: right;">8.4 · 24/24</td>
-<td style="text-align: right;">7.9 · 15/18</td>
+<tr><th scope="row">DeepSeek 1214</th>
+<td class="num" data-label="Plan pages"><span class="combined"><span class="metric-cell"><span class="metric-val">7.6</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 76.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Add context"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-best">8.6</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 86.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Extract projects"><span class="combined"><span class="metric-cell"><span class="metric-val">7.7</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 77.0%"></span></span></span> <span class="session-pill">12/18</span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214</td>
-<td style="text-align: right;">7.6 · 24/24</td>
-<td style="text-align: right;">8.6 · 24/24</td>
-<td style="text-align: right;">7.7 · 12/18</td>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Plan pages"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-low">7.2</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 72.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Add context"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-low">7.7</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 77.0%"></span></span></span> <span class="session-pill session-pill-full">24/24</span></span></td>
+<td class="num" data-label="Extract projects"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-low">6.0</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 60.0%"></span></span></span> <span class="session-pill session-pill-full">18/18</span></span></td>
 </tr>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;">7.2 · 24/24</td>
-<td style="text-align: right;">7.7 · 24/24</td>
-<td style="text-align: right;">6.0 · 18/18</td>
-</tr>
-</tbody>
-</table></div>
-<p>Project results count the first attempt with a 16,384-token output
+</tbody></table></div>
+<p class="subsection-note">Project results count the first attempt with a 16,384-token output
 limit. With the 32,768-token limit scribe now requests, Inkling returned
 6 usable replies in 6 more attempts.</p>
-<h3 id="extracting-atomic-facts">Extracting atomic facts</h3>
-<p>With default reasoning, only <strong>5 of 96</strong> calls returned
+<h3 id="extracting-atomic-facts" class="subsection-heading">Extracting atomic facts</h3>
+<p class="subsection-note">With default reasoning, only <strong>5 of 96</strong> calls returned
 usable JSON. The models often spent the 8,192-token budget reasoning
 before writing an answer. If you enable
 <code>absorb.atomic_facts</code>, set
 <code>absorb.facts_reasoning</code> for the model that extracts
 facts.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Setting</th>
-<th style="text-align: right;">Valid replies</th>
-<th style="text-align: right;">Cost per call</th>
+<div class="table-card"><table class="data-table">
+<caption>Extracting atomic facts, 22 December 2026</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Setting</th>
+<th scope="col" class="num">Valid replies</th>
+<th scope="col" class="num">Cost per call</th>
+</tr></thead><tbody>
+<tr><th scope="row">Inkling-2-Small</th>
+<td class="num" data-label="Setting"><code>low</code></td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">24/24</span></td>
+<td class="num" data-label="Cost per call"><span class="metric-cell"><span class="metric-val">$0.0047</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>Inkling-2-Small</td>
-<td style="text-align: right;"><code>low</code></td>
-<td style="text-align: right;">24/24</td>
-<td style="text-align: right;">$0.0047</td>
+<tr><th scope="row">DeepSeek 1214 Spot</th>
+<td class="num" data-label="Setting"><code>off</code></td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">24/24</span></td>
+<td class="num" data-label="Cost per call"><span class="metric-cell"><span class="metric-val metric-val-best">$0.0008</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 17.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214 Spot</td>
-<td style="text-align: right;"><code>off</code></td>
-<td style="text-align: right;">24/24</td>
-<td style="text-align: right;">$0.0008</td>
+<tr><th scope="row">DeepSeek 1214</th>
+<td class="num" data-label="Setting"><code>off</code></td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">12/12</span></td>
+<td class="num" data-label="Cost per call"><span class="metric-cell"><span class="metric-val">$0.0034</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 72.3%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214</td>
-<td style="text-align: right;"><code>off</code></td>
-<td style="text-align: right;">12/12</td>
-<td style="text-align: right;">$0.0034</td>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Setting"><code>off</code></td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">24/24</span></td>
+<td class="num" data-label="Cost per call"><span class="metric-cell"><span class="metric-val">$0.0024</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 51.1%"></span></span></span></td>
 </tr>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;"><code>off</code></td>
-<td style="text-align: right;">24/24</td>
-<td style="text-align: right;">$0.0024</td>
-</tr>
-</tbody>
-</table></div>
-<p>Other providers may reject Together's <code>off</code> setting. <a
-href="https://github.com/oliver-kriska/scribe/tree/cfc9e4d506e99acb3725e0cfc04ef84e65e04fec#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">December
+</tbody></table></div>
+<p class="subsection-note">Other providers may reject Together's <code>off</code> setting. <a href="https://github.com/oliver-kriska/scribe/tree/cfc9e4d506e99acb3725e0cfc04ef84e65e04fec#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">December
 test notes and model IDs</a></p>
-<h3 id="speed-and-cost-per-session">Speed and cost per session</h3>
-<p>The same six sessions ran four times per model. This round also
+<h3 id="speed-and-cost-per-session" class="subsection-heading">Speed and cost per session</h3>
+<p class="subsection-note">The same six sessions ran four times per model. This round also
 included SubQ's Savant 1.5 at its promotional rate. DeepSeek Spot cost
 about a quarter as much per session as the standard build but took twice
 as long.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Valid sessions</th>
-<th style="text-align: right;">Median time</th>
-<th style="text-align: right;">Cost per session call</th>
+<div class="table-card"><table class="data-table">
+<caption>Speed and cost per session, 22 December 2026</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Valid sessions</th>
+<th scope="col" class="num">Median time</th>
+<th scope="col" class="num">Cost per session call</th>
+</tr></thead><tbody>
+<tr><th scope="row">Inkling-2-Small</th>
+<td class="num" data-label="Valid sessions"><span class="session-pill session-pill-full">24/24</span></td>
+<td class="num" data-label="Median time"><span class="metric-cell"><span class="metric-val">22.2s</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 44.0%"></span></span></span></td>
+<td class="num" data-label="Cost per session call"><span class="metric-cell"><span class="metric-val">$0.0104</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>Inkling-2-Small</td>
-<td style="text-align: right;">24/24</td>
-<td style="text-align: right;">22.2s</td>
-<td style="text-align: right;">$0.0104</td>
+<tr><th scope="row">DeepSeek 1214 Spot</th>
+<td class="num" data-label="Valid sessions"><span class="session-pill">23/24</span></td>
+<td class="num" data-label="Median time"><span class="metric-cell"><span class="metric-val">31.1s</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 61.7%"></span></span></span></td>
+<td class="num" data-label="Cost per session call"><span class="metric-cell"><span class="metric-val metric-val-best">$0.0018</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 17.3%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214 Spot</td>
-<td style="text-align: right;">23/24</td>
-<td style="text-align: right;">31.1s</td>
-<td style="text-align: right;">$0.0018</td>
+<tr><th scope="row">DeepSeek 1214</th>
+<td class="num" data-label="Valid sessions"><span class="session-pill">23/24</span></td>
+<td class="num" data-label="Median time"><span class="metric-cell"><span class="metric-val metric-val-best">15.4s</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 30.6%"></span></span></span></td>
+<td class="num" data-label="Cost per session call"><span class="metric-cell"><span class="metric-val">$0.0070</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 67.3%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek 1214</td>
-<td style="text-align: right;">23/24</td>
-<td style="text-align: right;">15.4s</td>
-<td style="text-align: right;">$0.0070</td>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Valid sessions"><span class="session-pill">21/24</span></td>
+<td class="num" data-label="Median time"><span class="metric-cell"><span class="metric-val">21.8s</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 43.3%"></span></span></span></td>
+<td class="num" data-label="Cost per session call"><span class="metric-cell"><span class="metric-val">$0.0044</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 42.3%"></span></span></span></td>
 </tr>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;">21/24</td>
-<td style="text-align: right;">21.8s</td>
-<td style="text-align: right;">$0.0044</td>
+<tr><th scope="row">Savant 1.5 (SubQ)</th>
+<td class="num" data-label="Valid sessions"><span class="session-pill">21/24</span></td>
+<td class="num" data-label="Median time"><span class="metric-cell"><span class="metric-val metric-val-low">50.4s</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
+<td class="num" data-label="Cost per session call"><span class="metric-cell"><span class="metric-val">$0.0024</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 23.1%"></span></span></span></td>
 </tr>
-<tr>
-<td>Savant 1.5 (SubQ)</td>
-<td style="text-align: right;">21/24</td>
-<td style="text-align: right;">50.4s</td>
-<td style="text-align: right;">$0.0024</td>
-</tr>
-</tbody>
-</table></div>
-<h2 id="9-december-2026-together-and-subq">9 December 2026: Together and
-SubQ</h2>
-<p>Inkling replaced November's pick, MiniMax M3.1 Flash. Both completed
+</tbody></table></div>
+    </section>
+    <section id="historical-archive" class="run-section">
+      <div class="section-head">
+        <h2 class="section-heading">Historical archive</h2>
+        <span class="tag">Compare within a date only</span>
+      </div>
+      <p class="section-sub">Earlier benchmark runs are kept here for reference. Expand a date to see the results.</p>
+      <div class="archive-list">
+        <details class="archive-item">
+  <summary class="archive-summary"><span class="archive-title">9 December 2026: Together and SubQ</span>
+    <svg class="archive-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 10.5 3.5 3.5 3.5-3.5"/></svg>
+  </summary>
+  <div class="archive-body" id="9-december-2026-together-and-subq"><p>Inkling replaced November's pick, MiniMax M3.1 Flash. Both completed
 every call, but Inkling quoted sources more faithfully. SubQ Savant
 scored similarly to Inkling and took a median of 116 seconds per
 session, compared with 18 seconds for Inkling.</p>
-<p>The next two tables show <strong>valid calls · median time</strong>
-for each task. Scores list <strong>pages / sessions</strong>. A dash
-means the test or score was unavailable.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Pages</th>
-<th style="text-align: right;">Sessions</th>
-<th style="text-align: right;">Scores</th>
-<th style="text-align: right;">Cost per page call</th>
+<p>The table shows <strong>valid calls · median time</strong> for each
+task. Scores list <strong>pages / sessions</strong>. A dash means the
+test or score was unavailable.</p>
+<div class="table-card"><table class="data-table">
+<caption>9 December 2026: Together and SubQ</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Pages</th>
+<th scope="col" class="num">Sessions</th>
+<th scope="col" class="num">Scores</th>
+<th scope="col" class="num">Cost per page call</th>
+</tr></thead><tbody>
+<tr><th scope="row">Inkling-2-Small</th>
+<td class="num" data-label="Pages">12/12 · 5s</td>
+<td class="num" data-label="Sessions">12/12 · 18s</td>
+<td class="num" data-label="Scores">7.6 / 7.6</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0082</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 9.8%"></span></span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>Inkling-2-Small</td>
-<td style="text-align: right;">12/12 · 5s</td>
-<td style="text-align: right;">12/12 · 18s</td>
-<td style="text-align: right;">7.6 / 7.6</td>
-<td style="text-align: right;">$0.0082</td>
+<tr><th scope="row">Savant 1.4 (SubQ)</th>
+<td class="num" data-label="Pages">11/12 · 41s</td>
+<td class="num" data-label="Sessions">10/12 · 116s</td>
+<td class="num" data-label="Scores">7.7 / 7.5</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0050</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 6.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>Savant 1.4 (SubQ)</td>
-<td style="text-align: right;">11/12 · 41s</td>
-<td style="text-align: right;">10/12 · 116s</td>
-<td style="text-align: right;">7.7 / 7.5</td>
-<td style="text-align: right;">$0.0050</td>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Pages">12/12 · 6s</td>
+<td class="num" data-label="Sessions">12/12 · 21s</td>
+<td class="num" data-label="Scores">7.0 / 7.2</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val metric-val-best">$0.0026</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 3.1%"></span></span></span></td>
 </tr>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;">12/12 · 6s</td>
-<td style="text-align: right;">12/12 · 21s</td>
-<td style="text-align: right;">7.0 / 7.2</td>
-<td style="text-align: right;">$0.0026</td>
+<tr><th scope="row">Step-5</th>
+<td class="num" data-label="Pages">12/12 · 6s</td>
+<td class="num" data-label="Sessions">12/12 · 9s</td>
+<td class="num" data-label="Scores">6.6 / 7.0</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0148</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 17.6%"></span></span></span></td>
 </tr>
-<tr>
-<td>Step-5</td>
-<td style="text-align: right;">12/12 · 6s</td>
-<td style="text-align: right;">12/12 · 9s</td>
-<td style="text-align: right;">6.6 / 7.0</td>
-<td style="text-align: right;">$0.0148</td>
+<tr><th scope="row">Muse Spark Open 816B A42B</th>
+<td class="num" data-label="Pages">12/12 · 9s</td>
+<td class="num" data-label="Sessions">12/12 · 12s</td>
+<td class="num" data-label="Scores">6.3 / 6.8</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0190</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 22.6%"></span></span></span></td>
 </tr>
-<tr>
-<td>Muse Spark Open 816B A42B</td>
-<td style="text-align: right;">12/12 · 9s</td>
-<td style="text-align: right;">12/12 · 12s</td>
-<td style="text-align: right;">6.3 / 6.8</td>
-<td style="text-align: right;">$0.0190</td>
+<tr><th scope="row">DeepSeek V4.1 Flash</th>
+<td class="num" data-label="Pages">11/12 · 4s</td>
+<td class="num" data-label="Sessions">11/12 · 9s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0051</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 6.1%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4.1 Flash</td>
-<td style="text-align: right;">11/12 · 4s</td>
-<td style="text-align: right;">11/12 · 9s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0051</td>
+<tr><th scope="row">DeepSeek V4 Pro 0813</th>
+<td class="num" data-label="Pages">12/12 · 6s</td>
+<td class="num" data-label="Sessions">10/12 · 11s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0195</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 23.2%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4 Pro 0813</td>
-<td style="text-align: right;">12/12 · 6s</td>
-<td style="text-align: right;">10/12 · 11s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0195</td>
+<tr><th scope="row">DeepSeek V4.1 Flash 1017</th>
+<td class="num" data-label="Pages">12/12 · 12s</td>
+<td class="num" data-label="Sessions">9/12 · 20s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0080</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 9.5%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4.1 Flash 1017</td>
-<td style="text-align: right;">12/12 · 12s</td>
-<td style="text-align: right;">9/12 · 20s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0080</td>
+<tr><th scope="row">Inkling</th>
+<td class="num" data-label="Pages">11/12 · 20s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0245</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 29.2%"></span></span></span></td>
 </tr>
-<tr>
-<td>Inkling</td>
-<td style="text-align: right;">11/12 · 20s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0245</td>
+<tr><th scope="row">Glimpse 1.0</th>
+<td class="num" data-label="Pages">12/12 · 24s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0262</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 31.2%"></span></span></span></td>
 </tr>
-<tr>
-<td>Glimpse 1.0</td>
-<td style="text-align: right;">12/12 · 24s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0262</td>
+<tr><th scope="row">GLM-5.3 Flash</th>
+<td class="num" data-label="Pages">10/12 · 35s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0078</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 9.3%"></span></span></span></td>
 </tr>
-<tr>
-<td>GLM-5.3 Flash</td>
-<td style="text-align: right;">10/12 · 35s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0078</td>
+<tr><th scope="row">Kimi K3.1 Pro</th>
+<td class="num" data-label="Pages">12/12 · 111s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0840</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>Kimi K3.1 Pro</td>
-<td style="text-align: right;">12/12 · 111s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0840</td>
+<tr><th scope="row">Hy4</th>
+<td class="num" data-label="Pages">0/12</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0504</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 60.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>Hy4</td>
-<td style="text-align: right;">0/12</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0504</td>
-</tr>
-</tbody>
-</table></div>
+</tbody></table></div>
 <p>Hy4 spent its entire output budget without returning a page on any
-attempt. The cost column includes those failed calls. <a
-href="https://github.com/oliver-kriska/scribe/tree/6923f176275eeab43664165e1c2961544cdd35f8#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">9
-December results</a></p>
-<h2 id="9-november-2026-together">9 November 2026: Together</h2>
-<p>Together retired MiniMax M3 on 7 November. Its successor, MiniMax
+attempt. The cost column includes those failed calls. <a href="https://github.com/oliver-kriska/scribe/tree/6923f176275eeab43664165e1c2961544cdd35f8#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">9
+December results</a></p></div>
+</details>
+<details class="archive-item">
+  <summary class="archive-summary"><span class="archive-title">9 November 2026: Together</span>
+    <svg class="archive-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 10.5 3.5 3.5 3.5-3.5"/></svg>
+  </summary>
+  <div class="archive-body" id="9-november-2026-together"><p>Together retired MiniMax M3 on 7 November. Its successor, MiniMax
 M3.1 Flash, had the lowest page cost and the highest scores among the
 four finalists tested that month. A brief provider outage accounts for
 the smaller sample sizes in some rows.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th style="text-align: right;">Pages</th>
-<th style="text-align: right;">Sessions</th>
-<th style="text-align: right;">Scores</th>
-<th style="text-align: right;">Cost per page call</th>
+<p>The table shows <strong>valid calls · median time</strong> for each
+task. Scores list <strong>pages / sessions</strong>. A dash means the
+test or score was unavailable.</p>
+<div class="table-card"><table class="data-table">
+<caption>9 November 2026: Together</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Pages</th>
+<th scope="col" class="num">Sessions</th>
+<th scope="col" class="num">Scores</th>
+<th scope="col" class="num">Cost per page call</th>
+</tr></thead><tbody>
+<tr><th scope="row">MiniMax M3.1 Flash</th>
+<td class="num" data-label="Pages">11/11 · 8s</td>
+<td class="num" data-label="Sessions">12/12 · 22s</td>
+<td class="num" data-label="Scores">8.3 / 7.6</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val metric-val-best">$0.0024</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-best" style="width: 10.4%"></span></span></span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>MiniMax M3.1 Flash</td>
-<td style="text-align: right;">11/11 · 8s</td>
-<td style="text-align: right;">12/12 · 22s</td>
-<td style="text-align: right;">8.3 / 7.6</td>
-<td style="text-align: right;">$0.0024</td>
+<tr><th scope="row">DeepSeek V4.1 Flash</th>
+<td class="num" data-label="Pages">11/11 · 4s</td>
+<td class="num" data-label="Sessions">11/12 · 8s</td>
+<td class="num" data-label="Scores">6.8 / 7.4</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0045</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 19.6%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4.1 Flash</td>
-<td style="text-align: right;">11/11 · 4s</td>
-<td style="text-align: right;">11/12 · 8s</td>
-<td style="text-align: right;">6.8 / 7.4</td>
-<td style="text-align: right;">$0.0045</td>
+<tr><th scope="row">GLM-5.3</th>
+<td class="num" data-label="Pages">12/12 · 24s</td>
+<td class="num" data-label="Sessions">12/12 · 36s</td>
+<td class="num" data-label="Scores">7.7 / 6.4</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0202</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 87.8%"></span></span></span></td>
 </tr>
-<tr>
-<td>GLM-5.3</td>
-<td style="text-align: right;">12/12 · 24s</td>
-<td style="text-align: right;">12/12 · 36s</td>
-<td style="text-align: right;">7.7 / 6.4</td>
-<td style="text-align: right;">$0.0202</td>
+<tr><th scope="row">Beam 1.0 501B A23B</th>
+<td class="num" data-label="Pages">12/12 · 8s</td>
+<td class="num" data-label="Sessions">12/12 · 21s</td>
+<td class="num" data-label="Scores">6.2 / 5.8</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0082</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 35.7%"></span></span></span></td>
 </tr>
-<tr>
-<td>Beam 1.0 501B A23B</td>
-<td style="text-align: right;">12/12 · 8s</td>
-<td style="text-align: right;">12/12 · 21s</td>
-<td style="text-align: right;">6.2 / 5.8</td>
-<td style="text-align: right;">$0.0082</td>
+<tr><th scope="row">DeepSeek V4 Pro 0813</th>
+<td class="num" data-label="Pages">11/12 · 10s</td>
+<td class="num" data-label="Sessions">12/12 · 23s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0230</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 100.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>DeepSeek V4 Pro 0813</td>
-<td style="text-align: right;">11/12 · 10s</td>
-<td style="text-align: right;">12/12 · 23s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0230</td>
+<tr><th scope="row">gpt-oss-120b</th>
+<td class="num" data-label="Pages">12/12 · 19s</td>
+<td class="num" data-label="Sessions">12/12 · 29s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0029</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 12.6%"></span></span></span></td>
 </tr>
-<tr>
-<td>gpt-oss-120b</td>
-<td style="text-align: right;">12/12 · 19s</td>
-<td style="text-align: right;">12/12 · 29s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0029</td>
+<tr><th scope="row">Ripple 65B Preview</th>
+<td class="num" data-label="Pages">12/12 · 5s</td>
+<td class="num" data-label="Sessions">12/12 · 8s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0031</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 13.5%"></span></span></span></td>
 </tr>
-<tr>
-<td>Ripple 65B Preview</td>
-<td style="text-align: right;">12/12 · 5s</td>
-<td style="text-align: right;">12/12 · 8s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0031</td>
+<tr><th scope="row">Nemotron 3.5 Super VL</th>
+<td class="num" data-label="Pages">12/12 · 37s</td>
+<td class="num" data-label="Sessions">12/12 · 42s</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0053</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 23.0%"></span></span></span></td>
 </tr>
-<tr>
-<td>Nemotron 3.5 Super VL</td>
-<td style="text-align: right;">12/12 · 37s</td>
-<td style="text-align: right;">12/12 · 42s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0053</td>
+<tr><th scope="row">Muse Glimmer 30B</th>
+<td class="num" data-label="Pages">12/12 · 74s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0147</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 63.9%"></span></span></span></td>
 </tr>
-<tr>
-<td>Muse Glimmer 30B</td>
-<td style="text-align: right;">12/12 · 74s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0147</td>
+<tr><th scope="row">GLM-5.3 Flash</th>
+<td class="num" data-label="Pages">8/9 · 118s</td>
+<td class="num" data-label="Sessions">—</td>
+<td class="num" data-label="Scores">—</td>
+<td class="num" data-label="Cost per page call"><span class="metric-cell"><span class="metric-val">$0.0059</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 25.7%"></span></span></span></td>
 </tr>
-<tr>
-<td>GLM-5.3 Flash</td>
-<td style="text-align: right;">8/9 · 118s</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">—</td>
-<td style="text-align: right;">$0.0059</td>
-</tr>
-</tbody>
-</table></div>
-<p><a
-href="https://github.com/oliver-kriska/scribe/tree/9ff22ccc6c63a6f5d13b022be520484ba327dd90#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">9
-November results and exclusions</a></p>
-<h2 id="july-and-august-2026-early-tests">July and August 2026: early
-tests</h2>
-<p>These were repeated checks on individual inputs. They measured
+</tbody></table></div>
+<p><a href="https://github.com/oliver-kriska/scribe/tree/9ff22ccc6c63a6f5d13b022be520484ba327dd90#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">9
+November results and exclusions</a></p></div>
+</details>
+<details class="archive-item">
+  <summary class="archive-summary"><span class="archive-title">July and August 2026: early tests</span>
+    <svg class="archive-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 10.5 3.5 3.5 3.5-3.5"/></svg>
+  </summary>
+  <div class="archive-body" id="july-and-august-2026-early-tests"><p>These were repeated checks on individual inputs. They measured
 response format and speed, without blind quality scores.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Model</th>
-<th>Date</th>
-<th style="text-align: right;">Valid replies</th>
-<th style="text-align: right;">Median time</th>
+<div class="table-card"><table class="data-table">
+<caption>July and August 2026: early tests</caption>
+<thead><tr><th scope="col">Model</th>
+<th scope="col" class="num">Date</th>
+<th scope="col" class="num">Valid replies</th>
+<th scope="col" class="num">Median time</th>
+</tr></thead><tbody>
+<tr><th scope="row">DeepSeek V4 Flash 0731</th>
+<td class="num" data-label="Date">10 Aug</td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">20/20</span></td>
+<td class="num" data-label="Median time">6.3s</td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>DeepSeek V4 Flash 0731</td>
-<td>10 Aug</td>
-<td style="text-align: right;">20/20</td>
-<td style="text-align: right;">6.3s</td>
+<tr><th scope="row">MiniMax M3</th>
+<td class="num" data-label="Date">10 Aug</td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">20/20</span></td>
+<td class="num" data-label="Median time">13.7s</td>
 </tr>
-<tr>
-<td>MiniMax M3</td>
-<td>10 Aug</td>
-<td style="text-align: right;">20/20</td>
-<td style="text-align: right;">13.7s</td>
+<tr><th scope="row">Gemini 3.1 Flash Lite</th>
+<td class="num" data-label="Date">14 Jul</td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">20/20</span></td>
+<td class="num" data-label="Median time">~2.1s</td>
 </tr>
-<tr>
-<td>Gemini 3.1 Flash Lite</td>
-<td>14 Jul</td>
-<td style="text-align: right;">20/20</td>
-<td style="text-align: right;">~2.1s</td>
+<tr><th scope="row">MiniMax M3</th>
+<td class="num" data-label="Date">14 Jul</td>
+<td class="num" data-label="Valid replies"><span class="session-pill session-pill-full">20/20</span></td>
+<td class="num" data-label="Median time">~8s</td>
 </tr>
-<tr>
-<td>MiniMax M3</td>
-<td>14 Jul</td>
-<td style="text-align: right;">20/20</td>
-<td style="text-align: right;">~8s</td>
-</tr>
-</tbody>
-</table></div>
+</tbody></table></div>
 <p>July used a single article about SQLite. In August, both models wrote
 a page on every attempt for a topic that had repeatedly produced empty
 pages in production. The test couldn't establish which model would
-prevent that failure.</p>
-<h2 id="june-2026-local-ollama">June 2026: local Ollama</h2>
-<p>Two articles tested whether the model reversed a ratio or invented a
+prevent that failure.</p></div>
+</details>
+<details class="archive-item">
+  <summary class="archive-summary"><span class="archive-title">June 2026: local Ollama</span>
+    <svg class="archive-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 10.5 3.5 3.5 3.5-3.5"/></svg>
+  </summary>
+  <div class="archive-body" id="june-2026-local-ollama"><p>Two articles tested whether the model reversed a ratio or invented a
 publication date when adding search context. <strong>Qwen3</strong>
 passed both checks and wrote the most detailed summaries. <strong>Gemma
 4</strong> passed both with a smaller download.</p>
-<div class="table-scroll"><table>
-<thead>
-<tr>
-<th>Ollama model</th>
-<th style="text-align: right;">Size</th>
-<th style="text-align: right;">Time per article</th>
-<th style="text-align: right;">Checks passed</th>
+<div class="table-card"><table class="data-table">
+<caption>June 2026: local Ollama</caption>
+<thead><tr><th scope="col">Ollama model</th>
+<th scope="col" class="num">Size</th>
+<th scope="col" class="num">Time per article</th>
+<th scope="col" class="num">Checks passed</th>
+</tr></thead><tbody>
+<tr><th scope="row">qwen3:30b-a3b-instruct-2507</th>
+<td class="num" data-label="Size">~19 GB</td>
+<td class="num" data-label="Time per article">15–18s</td>
+<td class="num" data-label="Checks passed"><span class="session-pill session-pill-full">2/2</span></td>
 </tr>
-</thead>
-<tbody>
-<tr>
-<td>qwen3:30b-a3b-instruct-2507</td>
-<td style="text-align: right;">~19 GB</td>
-<td style="text-align: right;">15–18s</td>
-<td style="text-align: right;">2/2</td>
+<tr><th scope="row">gemma4 (12B)</th>
+<td class="num" data-label="Size">9.6 GB</td>
+<td class="num" data-label="Time per article">25–27s</td>
+<td class="num" data-label="Checks passed"><span class="session-pill session-pill-full">2/2</span></td>
 </tr>
-<tr>
-<td>gemma4 (12B)</td>
-<td style="text-align: right;">9.6 GB</td>
-<td style="text-align: right;">25–27s</td>
-<td style="text-align: right;">2/2</td>
+<tr><th scope="row">gemma3:12b</th>
+<td class="num" data-label="Size">8.1 GB</td>
+<td class="num" data-label="Time per article">21–25s</td>
+<td class="num" data-label="Checks passed"><span class="session-pill session-pill-full">2/2</span></td>
 </tr>
-<tr>
-<td>gemma3:12b</td>
-<td style="text-align: right;">8.1 GB</td>
-<td style="text-align: right;">21–25s</td>
-<td style="text-align: right;">2/2</td>
+<tr><th scope="row">gemma3:4b</th>
+<td class="num" data-label="Size">3.3 GB</td>
+<td class="num" data-label="Time per article">9–17s</td>
+<td class="num" data-label="Checks passed"><span class="session-pill">0/2</span></td>
 </tr>
-<tr>
-<td>gemma3:4b</td>
-<td style="text-align: right;">3.3 GB</td>
-<td style="text-align: right;">9–17s</td>
-<td style="text-align: right;">0/2</td>
-</tr>
-</tbody>
-</table></div>
+</tbody></table></div>
 <p>These timings depend on hardware. The two checks cover context
 summaries only. A model that failed here can still work for a simpler
-task such as listing entities. <a
-href="/setup#personal-kb">Set up a local
-wiki</a>.</p>
-<h2 id="how-to-read-the-results">How to read the results</h2>
-<p>The <a
-href="https://github.com/oliver-kriska/scribe/blob/main/cmd/scribe/bench_together_test.go">benchmark
+task such as listing entities. <a href="/setup#personal-kb">Set up a local
+wiki</a>.</p></div>
+</details>
+      </div>
+    </section>
+    <section class="run-section">
+      <h2 id="how-to-read-the-results" class="section-heading">How to read the results</h2>
+      <div class="section-sub"><p>Page cost is the average charge per page-writing call in US dollars,
+including billed reasoning tokens. In the 22 December test, DeepSeek
+Spot cost about one sixth as much per page as Inkling and missed one
+session.</p>
+<p>The <a href="https://github.com/oliver-kriska/scribe/blob/main/cmd/scribe/bench_together_test.go">benchmark
 harness</a> runs scribe's prompts and parsers. A valid page reply must
 contain a usable action and a body. A reply can pass that check and
 still misquote a source. Blind Opus judges scored samples of valid
@@ -588,48 +561,61 @@ check claims, so a change in score across dates doesn't measure a change
 in the model alone.</p>
 <p>Providers change prices and retire models. Check the exact ID before
 switching, then use <code>scribe cost</code> to compare your own bill
-with these samples.</p>
-  </article>
-</main>
-<footer class="site-footer">
-  <div class="engraving-slot">
-    <img class="footer__art" src="/library.webp" width="1600" height="336" loading="lazy" decoding="async" alt="" />
-  </div>
-  <nav aria-label="Resources">
-    <a href="/">scribe home</a>
-    <a href="/#setup">Preview your first sync →</a>
-    <a href="https://github.com/oliver-kriska/scribe">GitHub</a>
-    <a href="#">Back to top ↑</a>
+with these samples.</p></div>
+    </section>
+  </main>
+  <nav class="toc-rail" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <ul class="toc-list">
+      <li><a href="#22-december-2026-together-and-subq">22 Dec 2026: Together &amp; SubQ</a>
+        <ul class="toc-list toc-sub"><li><a href="#planning-context-and-project-extraction">Planning &amp; extraction</a></li>
+<li><a href="#extracting-atomic-facts">Atomic facts</a></li>
+<li><a href="#speed-and-cost-per-session">Speed &amp; cost</a></li></ul>
+      </li>
+    </ul>
+    <hr class="toc-divider">
+    <ul class="toc-list"><li><a href="#9-december-2026-together-and-subq">9 Dec 2026: Together &amp; SubQ</a></li>
+<li><a href="#9-november-2026-together">9 Nov 2026: Together</a></li>
+<li><a href="#july-and-august-2026-early-tests">Jul–Aug 2026: early tests</a></li>
+<li><a href="#june-2026-local-ollama">Jun 2026: local Ollama</a></li></ul>
+    <hr class="toc-divider">
+    <ul class="toc-list"><li><a href="#how-to-read-the-results">How to read the results</a></li></ul>
+    <p class="toc-meta">8 tables · 48 rows</p>
   </nav>
-</footer>
+</div>
 <script>
   document.querySelector('.site-nav a[href="/models"]').setAttribute('aria-current', 'page');
-  const contents = document.querySelector('.contents');
-  const wide = matchMedia('(min-width: 960px)');
-  contents.open = wide.matches;
-  wide.addEventListener('change', () => { contents.open = wide.matches; });
-  contents.addEventListener('click', event => {
-    if (!wide.matches && event.target.closest('a')) contents.open = false;
-  });
-  contents.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      contents.open = false;
-      contents.querySelector('summary').focus();
-    }
-  });
-
-  // Only setup recipes get copy controls. Recovery examples can discard work.
-  document.querySelectorAll('.doc--setup pre, .doc--setup blockquote').forEach((block, i) => {
-    const prompt = block.matches('blockquote');
-    const target = block.firstElementChild;
-    target.id = block.matches('blockquote:first-of-type') ? 'code-agent' : `recipe-${i}`;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.copyTarget = target.id;
-    button.setAttribute('aria-live', 'polite');
-    button.textContent = prompt ? 'Copy prompt' : 'Copy';
-    block.prepend(button);
-  });
 </script>
+  <footer class="site-footer">
+    <div class="engraving-slot">
+      <img class="footer__art" src="/library.webp" width="1600" height="336" loading="lazy" decoding="async" alt="" />
+    </div>
+
+    <div class="footer-brand-row">
+      <a href="/" class="wordmark" aria-label="SCRIBE home">
+        <svg class="wordmark-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="6" y1="9" x2="18" y2="4" />
+          <line x1="4" y1="14" x2="20" y2="14" />
+          <line x1="4" y1="19" x2="20" y2="19" />
+        </svg>
+        <span>SCRIBE</span>
+      </a>
+      <a class="footer-tagline" href="/#setup">Preview your first sync →</a>
+    </div>
+
+    <hr class="footer-rule">
+
+    <div class="footer-legal-row">
+      <p class="footer-copyright">© 2026 <a href="https://hodinovycto.sk" rel="me">Oliver Kriška</a> · <a href="https://github.com/oliver-kriska/scribe/blob/main/LICENSE">MIT</a></p>
+      <div class="footer-socials">
+        <a href="#">Back to top ↑</a>
+        <a href="https://github.com/oliver-kriska/scribe" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg class="icon-inline" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2z" />
+          </svg>
+        </a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
