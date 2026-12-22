@@ -10,6 +10,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   chapters got no usable facts from the atomic-facts pass. Until now the only
   sign was a line per chapter in the sync log, while the articles were written
   without those facts and every run reported ok.
+- A rolling-memory note that has text but cannot be written now marks the run
+  degraded, so `scribe doctor` shows the loss.
+
+### Fixed
+
+- Blank rolling-memory notes no longer log a "domain required" error. Some
+  models send one to say a session has nothing to add; no text was lost.
 
 ## [0.7.12] — 2026-12-22
 

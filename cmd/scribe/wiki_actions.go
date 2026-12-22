@@ -508,8 +508,20 @@ func applyWikiActions(root string, env WikiActionEnvelope, opts ApplyOptions) (A
 		}
 	}
 	for i, m := range env.Meta {
+		rolling := m.Op == "rolling_memory_append"
+		if rolling && strings.TrimSpace(m.Content) == "" {
+			// A blank note is how some models say "nothing to add" (all 17
+			// domain-less notes in 32 replayed sessions, 2026-12-22). It
+			// carries nothing, so it is not an error.
+			continue
+		}
 		if err := applyMetaAction(root, m, opts); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("meta[%d] %s: %v", i, m.Op, err))
+			if rolling && !opts.DisallowMetaRolling {
+				// This one had text, and nothing retries it.
+				addRunStat("rolling_notes_dropped", 1)
+				recordDegradedMsg("rolling memory", fmt.Sprintf("note dropped: %v", err))
+			}
 			continue
 		}
 		res.Applied = append(res.Applied, metaActionLabel(m))
