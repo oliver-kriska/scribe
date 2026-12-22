@@ -292,6 +292,10 @@ What these steps do:
    Ollama health when selected. A new empty KB can have freshness warnings;
    hard failures must be fixed.
 
+When a session has nothing to add, scribe skips blank rolling-memory notes
+without logging a `domain required` error. If a note contains text and scribe
+cannot save it, `scribe doctor` shows the run as `degraded`.
+
 Optional: add a private git remote so the markdown KB is backed up:
 
 ```sh
@@ -407,11 +411,20 @@ llm:
       output: 0.24
 ```
 
+For article planning, project extraction and Dream passes, scribe requests
+up to 32,768 output tokens from hosted providers. If the provider rejects
+that limit, scribe retries with 16,384.
+
 If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `off`
-for DeepSeek or `low` for Inkling. Otherwise the model can spend the entire
-output budget on reasoning before it writes any JSON. Leaving the setting
-unset uses the model's default. Other providers may reject Together's `off`
-setting.
+for DeepSeek or `low` for Inkling. The facts pass has a separate limit of
+8,192 output tokens. With default reasoning, a model can spend all of them
+before it writes any JSON. Leaving the setting unset uses the model's
+default. Other providers may reject Together's `off` setting.
+
+An article can still finish without its facts. Run `scribe doctor --section telemetry`
+to check recent chapters from the last 30 days. With at least eight chapters
+in the sample, scribe warns if 25% or more yielded no usable facts. Look for
+`facts chapter` in the sync log to find empty or truncated replies.
 
 ### If your provider runs out of credit
 

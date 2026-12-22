@@ -184,6 +184,8 @@ sync:
 
 On Together, start with Inkling-2-Small or use `deepseek-ai/DeepSeek-V4.1-Flash-1214-spot` for lower costs. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `low` for Inkling or `off` for DeepSeek. [Compare models and past benchmarks](https://getscribe.dev/models) or [configure pricing](https://getscribe.dev/setup#choosing-a-together-model).
 
+On hosted providers, scribe requests up to 32,768 output tokens for article planning, project extraction and Dream passes. The atomic-facts pass has a separate 8,192-token limit. With at least eight recent chapters to check, `scribe doctor --section telemetry` warns if 25% or more yielded no usable facts.
+
 If the provider returns HTTP 402, scribe stops the sync and keeps unfinished work queued. `scribe doctor` shows the degraded run. Top up the account and rerun `scribe sync`.
 
 Anthropic mode (per-op model routing):
@@ -228,7 +230,7 @@ scribe sync                 # discover → extract → absorb → reindex
 scribe sync --sessions      # mine coding-agent transcripts
 scribe sync --dry-run --estimate  # dollar estimate for queued extraction + absorb work, no writes or LLM calls
 scribe doctor               # validate deps, config, cron, run freshness, Ollama
-scribe doctor --section telemetry  # flag dream model drift and refused-tool spikes
+scribe doctor --section telemetry  # missing facts, Dream drift, tool refusals
 scribe commit               # stage + push the KB to your private remote
 scribe dream                # weekly 4-phase consolidation
 scribe capture              # pull self-sent iMessage links (macOS)
@@ -239,6 +241,8 @@ scribe cron install / uninstall / status
 ```
 
 Run `scribe --help` to see all 83. `scribe cron install` puts the boring ones on a schedule so you never type them again.
+
+During session mining, scribe skips blank rolling-memory notes. If a note contains text and scribe cannot save it, `scribe doctor` shows the run as `degraded`.
 
 ## The autonomous loop — hands-off
 

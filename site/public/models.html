@@ -157,7 +157,8 @@ scores are out of 10. Treat differences under 0.5 as noise.</p>
       </div>
       <h3 id="planning-context-and-project-extraction" class="subsection-heading">Planning, context and
 project extraction</h3>
-<p class="subsection-note">Each cell shows <strong>score · valid calls / attempts</strong>.
+<p class="subsection-note">Each cell shows <strong>score · valid calls / attempts</strong>. The
+planning calls below used <strong>one chapter at a time</strong>.
 Inkling missed five planning calls even though it completed every page
 and session. MiniMax returned the most valid project extractions, but
 its pages scored lowest.</p>
@@ -189,14 +190,26 @@ its pages scored lowest.</p>
 <td class="num" data-label="Extract projects"><span class="combined"><span class="metric-cell"><span class="metric-val metric-val-low">6.0</span><span class="bar-track" aria-hidden="true"><span class="bar-fill bar-fill-muted" style="width: 60.0%"></span></span></span> <span class="session-pill session-pill-full">18/18</span></span></td>
 </tr>
 </tbody></table></div>
-<p class="subsection-note">Project results count the first attempt with a 16,384-token output
-limit. With the 32,768-token limit scribe now requests, Inkling returned
-6 usable replies in 6 more attempts.</p>
+<p class="subsection-note">On hosted providers, scribe requests up to <strong>32,768 output
+tokens</strong> for article planning (absorb pass 1), project extraction
+and Dream passes. A reasoning model can spend part of that budget before
+it writes its first word.</p>
+<p class="subsection-note"><strong>Whole articles.</strong> DeepSeek 1214 Spot returned 24/24
+usable plans for single chapters. On ten whole articles tested twice
+each, it returned 16/20 usable plans at 8,192 tokens and 20/20 at
+32,768. The longest reply used 13,170 tokens including reasoning.</p>
+<p class="subsection-note"><strong>Project extraction.</strong> The table counts first attempts
+at 16,384 tokens. Inkling returned six usable replies in six further
+attempts at 32,768.</p>
+<p class="subsection-note"><strong>Dream.</strong> Inkling-2-Small ran the same prompt ten times
+per limit. It returned 6/10 usable replies at 8,192 tokens and 10/10 at
+32,768. None of the latter used more than 7,910 tokens, so this small
+test cannot tell us whether the higher limit helped.</p>
 <h3 id="extracting-atomic-facts" class="subsection-heading">Extracting atomic facts</h3>
-<p class="subsection-note">With default reasoning, only <strong>5 of 96</strong> calls returned
-usable JSON. The models often spent the 8,192-token budget reasoning
-before writing an answer. If you enable
-<code>absorb.atomic_facts</code>, set
+<p class="subsection-note">The facts pass has its own <strong>8,192-token limit</strong>. With
+default reasoning, only <strong>5 of 96</strong> calls returned usable
+JSON. The models often spent the entire budget on reasoning. If you
+enable <code>absorb.atomic_facts</code>, set
 <code>absorb.facts_reasoning</code> for the model that extracts
 facts.</p>
 <div class="table-card"><table class="data-table">
@@ -227,6 +240,14 @@ facts.</p>
 <td class="num" data-label="Cost per call"><span class="metric-cell"><span class="metric-val">$0.0024</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width: 51.1%"></span></span></span></td>
 </tr>
 </tbody></table></div>
+<p class="subsection-note">We reran two articles with DeepSeek 1214 Spot and reasoning off
+instead of MiniMax M3.1 Flash with default reasoning. The fact count
+rose <strong>from 42 to 190</strong> on one article and <strong>from 0
+to 144</strong> on the other. Both the model and the setting changed, so
+we can't attribute the increase to the setting alone.</p>
+<p class="subsection-note">Run <code>scribe doctor --section telemetry</code> to check your own
+results. With at least eight recent chapters to check, scribe warns if
+25% or more yielded no usable facts.</p>
 <p class="subsection-note">Other providers may reject Together's <code>off</code> setting. <a href="https://github.com/oliver-kriska/scribe/tree/cfc9e4d506e99acb3725e0cfc04ef84e65e04fec#hosted-mode--openai-compatible-providers-cheap-no-local-gpu">December
 test notes and model IDs</a></p>
 <h3 id="speed-and-cost-per-session" class="subsection-heading">Speed and cost per session</h3>

@@ -17,7 +17,7 @@ All four Together models wrote 24 usable pages in 24 attempts. Blind scores are 
 
 ### Planning, context and project extraction
 
-Each cell shows **score · valid calls / attempts**. Inkling missed five planning calls even though it completed every page and session. MiniMax returned the most valid project extractions, but its pages scored lowest.
+Each cell shows **score · valid calls / attempts**. The planning calls below used **one chapter at a time**. Inkling missed five planning calls even though it completed every page and session. MiniMax returned the most valid project extractions, but its pages scored lowest.
 
 | Model | Plan pages | Add context | Extract projects |
 |---|---:|---:|---:|
@@ -26,11 +26,17 @@ Each cell shows **score · valid calls / attempts**. Inkling missed five plannin
 | DeepSeek 1214 | 7.6 · 24/24 | 8.6 · 24/24 | 7.7 · 12/18 |
 | MiniMax M3.1 Flash | 7.2 · 24/24 | 7.7 · 24/24 | 6.0 · 18/18 |
 
-Project results count the first attempt with a 16,384-token output limit. With the 32,768-token limit scribe now requests, Inkling returned 6 usable replies in 6 more attempts.
+On hosted providers, scribe requests up to **32,768 output tokens** for article planning (absorb pass 1), project extraction and Dream passes. A reasoning model can spend part of that budget before it writes its first word.
+
+**Whole articles.** DeepSeek 1214 Spot returned 24/24 usable plans for single chapters. On ten whole articles tested twice each, it returned 16/20 usable plans at 8,192 tokens and 20/20 at 32,768. The longest reply used 13,170 tokens including reasoning.
+
+**Project extraction.** The table counts first attempts at 16,384 tokens. Inkling returned six usable replies in six further attempts at 32,768.
+
+**Dream.** Inkling-2-Small ran the same prompt ten times per limit. It returned 6/10 usable replies at 8,192 tokens and 10/10 at 32,768. None of the latter used more than 7,910 tokens, so this small test cannot tell us whether the higher limit helped.
 
 ### Extracting atomic facts
 
-With default reasoning, only **5 of 96** calls returned usable JSON. The models often spent the 8,192-token budget reasoning before writing an answer. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` for the model that extracts facts.
+The facts pass has its own **8,192-token limit**. With default reasoning, only **5 of 96** calls returned usable JSON. The models often spent the entire budget on reasoning. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` for the model that extracts facts.
 
 | Model | Setting | Valid replies | Cost per call |
 |---|---:|---:|---:|
@@ -38,6 +44,10 @@ With default reasoning, only **5 of 96** calls returned usable JSON. The models 
 | DeepSeek 1214 Spot | `off` | 24/24 | $0.0008 |
 | DeepSeek 1214 | `off` | 12/12 | $0.0034 |
 | MiniMax M3.1 Flash | `off` | 24/24 | $0.0024 |
+
+We reran two articles with DeepSeek 1214 Spot and reasoning off instead of MiniMax M3.1 Flash with default reasoning. The fact count rose **from 42 to 190** on one article and **from 0 to 144** on the other. Both the model and the setting changed, so we can't attribute the increase to the setting alone.
+
+Run `scribe doctor --section telemetry` to check your own results. With at least eight recent chapters to check, scribe warns if 25% or more yielded no usable facts.
 
 Other providers may reject Together's `off` setting. [December test notes and model IDs](https://github.com/oliver-kriska/scribe/tree/cfc9e4d506e99acb3725e0cfc04ef84e65e04fec#hosted-mode--openai-compatible-providers-cheap-no-local-gpu)
 

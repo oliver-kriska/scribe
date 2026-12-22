@@ -393,6 +393,10 @@ Linux crontab entries.</li>
 qmd, and local Ollama health when selected. A new empty KB can have
 freshness warnings; hard failures must be fixed.</li>
 </ol>
+<p>When a session has nothing to add, scribe skips blank rolling-memory
+notes without logging a <code>domain required</code> error. If a note
+contains text and scribe cannot save it, <code>scribe doctor</code>
+shows the run as <code>degraded</code>.</p>
 <p>Optional: add a private git remote so the markdown KB is backed
 up:</p>
 <pre class="sh"><code>git -C &quot;$KB&quot; remote add origin git@github.com:you/my-kb.git
@@ -499,12 +503,22 @@ million tokens.</p>
     &quot;together/deepseek-ai/DeepSeek-V4.1-Flash-1214-spot&quot;:
       input: 0.06
       output: 0.24</code></pre>
+<p>For article planning, project extraction and Dream passes, scribe
+requests up to 32,768 output tokens from hosted providers. If the
+provider rejects that limit, scribe retries with 16,384.</p>
 <p>If you enable <code>absorb.atomic_facts</code>, set
 <code>absorb.facts_reasoning</code> to <code>off</code> for DeepSeek or
-<code>low</code> for Inkling. Otherwise the model can spend the entire
-output budget on reasoning before it writes any JSON. Leaving the
-setting unset uses the model's default. Other providers may reject
-Together's <code>off</code> setting.</p>
+<code>low</code> for Inkling. The facts pass has a separate limit of
+8,192 output tokens. With default reasoning, a model can spend all of
+them before it writes any JSON. Leaving the setting unset uses the
+model's default. Other providers may reject Together's <code>off</code>
+setting.</p>
+<p>An article can still finish without its facts. Run
+<code>scribe doctor --section telemetry</code> to check recent chapters
+from the last 30 days. With at least eight chapters in the sample,
+scribe warns if 25% or more yielded no usable facts. Look for
+<code>facts chapter</code> in the sync log to find empty or truncated
+replies.</p>
 <h3 id="if-your-provider-runs-out-of-credit">If your provider runs out
 of credit</h3>
 <p>When the provider returns HTTP 402, scribe stops the sync and keeps

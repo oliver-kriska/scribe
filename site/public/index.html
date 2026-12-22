@@ -3719,10 +3719,10 @@ advisory locks table-ambiguous under load.
         <div class="stage__num"><span>05</span></div>
         <div class="stage__head">
           <h3>Sunday 02:00: the Dream cycle</h3>
-          <span class="stage__pill">100% Ollama</span>
+          <span class="stage__pill">local or hosted</span>
         </div>
-        <p class="stage__body">Once a week the Dream cycle wakes up. It looks at what's grown, prunes stubs that never got fleshed out, merges near-duplicates, breaks down articles that got too dense, and surfaces contradictions for review. Links that differ from a title only by case or separators are rewritten in Go before the model starts, so its link work goes to the ones that need judgment. Runs entirely on local Ollama: no token spend, no third party touches your notes. The digest and index stay small enough for an agent to read whole; everything else is one <code>qmd</code> query away.</p>
-        <div class="stage__src">cmd/scribe/cron.go: weekly entry @ <code>Sun 02:00</code> → cmd/scribe/dream.go: <code>DreamCmd.Run()</code> → <code>prompts/dream-ollama.md</code> on gemma3:12b</div>
+        <p class="stage__body">Each week, Dream prunes stubs, merges near-duplicates, splits dense articles and flags contradictions for review. Go fixes links that differ from a title only by case or separators before the model starts. Run Dream locally with Ollama to keep your notes on your machine. On hosted providers, scribe requests up to 32,768 output tokens for Dream, article planning and project extraction.</p>
+        <div class="stage__src">cmd/scribe/cron.go: weekly entry @ <code>Sun 02:00</code> → cmd/scribe/dream.go: <code>DreamCmd.Run()</code> → cmd/scribe/dream_orchestrator.go</div>
       </article>
     </div>
 
@@ -3755,7 +3755,7 @@ advisory locks table-ambiguous under load.
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span> <span class="cmd-arg">--sessions</span>             <span class="cmd-cmt"># mine coding-agent transcripts</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe sync</span> <span class="cmd-arg">--dry-run --estimate</span>   <span class="cmd-cmt"># dollar estimate for queued extraction + absorb work, no writes or LLM calls</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe doctor</span>                      <span class="cmd-cmt"># validate deps, config, cron, run freshness, Ollama</span>
-<span class="cmd-prompt">$</span> <span class="cmd-name">scribe doctor</span> <span class="cmd-arg">--section telemetry</span>  <span class="cmd-cmt"># flag dream model drift and refused-tool spikes</span>
+<span class="cmd-prompt">$</span> <span class="cmd-name">scribe doctor</span> <span class="cmd-arg">--section telemetry</span>  <span class="cmd-cmt"># missing facts, Dream drift, tool refusals</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe commit</span>                      <span class="cmd-cmt"># stage + push the KB to your private remote</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe dream</span>                       <span class="cmd-cmt"># weekly 4-phase consolidation</span>
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe capture</span>                     <span class="cmd-cmt"># pull self-sent iMessage links (macOS)</span>
@@ -3765,7 +3765,7 @@ advisory locks table-ambiguous under load.
 <span class="cmd-prompt">$</span> <span class="cmd-name">scribe cron</span> <span class="cmd-arg">install</span> / <span class="cmd-arg">uninstall</span> / <span class="cmd-arg">status</span>
 </code></pre>
       </div>
-      <p class="commands__caption">Run <code>scribe --help</code> to see all 83. <code>scribe cron install</code> puts the boring ones on a schedule so you never type them again.</p>
+      <p class="commands__caption">After session mining, check <code>scribe doctor</code> for degraded runs. Scribe skips blank rolling-memory notes and flags any note with text it couldn't save.</p>
     </div>
   </div>
 </section>
