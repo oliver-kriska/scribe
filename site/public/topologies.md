@@ -113,9 +113,14 @@ Plan for simultaneous writes as the default, not the exception.
 
 ## What is coordinated, and what is not
 
+The team shares the wiki, but each machine has its own search index. Even
+when a teammate claims the weekly consolidation, `scribe dream` still runs
+`qmd cleanup` locally when due, at most once every six days. The daily
+`dream --hot` skips cleanup.
+
 | Job | Coordinated | How |
 |---|---|---|
-| `dream`, `dream --hot` | **yes** | committed lease; others see the claim after their pull and skip |
+| `dream`, `dream --hot` | **yes** | committed lease; others see the claim after their pull and skip consolidation |
 | `sync` project extraction | **yes** | extraction ledger; a revision a teammate already did is skipped |
 | `sync` contextualize (raw articles) | **yes** | each machine adds the retrieval-context block only to raw articles its own commits added; a teammate's article still unmarked after 7 to 14 days is taken over |
 | `sync --sessions` | no | — |

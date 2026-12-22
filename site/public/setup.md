@@ -222,6 +222,11 @@ search, and stops qmd from embedding the whole page list again after almost
 every sync. `scribe doctor` warns while no collection covers the KB or `output/` is
 indexed.
 
+The weekly `scribe dream` runs `qmd cleanup` at most once every six days per
+machine. It removes vectors from old page versions that can crowd current
+pages out of semantic search. The first cleanup of a large index can take
+15 minutes or more. The daily `scribe dream --hot` skips cleanup.
+
 ### Set a spend ceiling (Anthropic and hosted providers)
 
 `cron install` starts unattended runs over every approved project. On a paid
@@ -292,6 +297,21 @@ What these steps do:
 6. `doctor` checks dependencies, configuration, scheduling, qmd, and local
    Ollama health when selected. A new empty KB can have freshness warnings;
    hard failures must be fixed.
+
+**What goes to the model.** After the first project extraction, `scribe sync`
+prioritizes changed files. It sends diffs for long files and for changes to
+the project's `README.md` and `CLAUDE.md`. Use `--force` to request a full
+extraction. On a normal sync, scribe skips the extraction call for a project
+when new commits touch only files it ignores and no drop files are waiting.
+
+scribe reserves a quarter of `extract.max_total_chars` for the current project
+overview and the titles and paths of the closest matching pages. It asks the
+model to add to those pages. The sync log reports how many changed files
+didn't fit.
+
+**Where to find a refused page.** If the model tries to create a page at an
+existing path, scribe leaves the original alone. You can review the proposed
+text in a local `.txt` file under `output/refused-pages/<date>/` in the KB.
 
 When a session has nothing to add, scribe skips blank rolling-memory notes
 without logging a `domain required` error. If a note contains text and scribe

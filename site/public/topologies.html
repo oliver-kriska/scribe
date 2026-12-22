@@ -298,6 +298,11 @@ minute:</p>
 <p>Plan for simultaneous writes as the default, not the exception.</p>
 <h2 id="what-is-coordinated-and-what-is-not">What is coordinated, and
 what is not</h2>
+<p>The team shares the wiki, but each machine has its own search index.
+Even when a teammate claims the weekly consolidation,
+<code>scribe dream</code> still runs <code>qmd cleanup</code> locally
+when due, at most once every six days. The daily
+<code>dream --hot</code> skips cleanup.</p>
 <div class="table-scroll"><table>
 <thead>
 <tr>
@@ -310,7 +315,8 @@ what is not</h2>
 <tr>
 <td><code>dream</code>, <code>dream --hot</code></td>
 <td><strong>yes</strong></td>
-<td>committed lease; others see the claim after their pull and skip</td>
+<td>committed lease; others see the claim after their pull and skip
+consolidation</td>
 </tr>
 <tr>
 <td><code>sync</code> project extraction</td>

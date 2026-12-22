@@ -329,6 +329,11 @@ drop-file staging and absorb chunks out of search, and stops qmd from
 embedding the whole page list again after almost every sync.
 <code>scribe doctor</code> warns while no collection covers the KB or
 <code>output/</code> is indexed.</p>
+<p>The weekly <code>scribe dream</code> runs <code>qmd cleanup</code> at
+most once every six days per machine. It removes vectors from old page
+versions that can crowd current pages out of semantic search. The first
+cleanup of a large index can take 15 minutes or more. The daily
+<code>scribe dream --hot</code> skips cleanup.</p>
 <h3 id="set-a-spend-ceiling-anthropic-and-hosted-providers">Set a spend
 ceiling (Anthropic and hosted providers)</h3>
 <p><code>cron install</code> starts unattended runs over every approved
@@ -395,6 +400,21 @@ Linux crontab entries.</li>
 qmd, and local Ollama health when selected. A new empty KB can have
 freshness warnings; hard failures must be fixed.</li>
 </ol>
+<p><strong>What goes to the model.</strong> After the first project
+extraction, <code>scribe sync</code> prioritizes changed files. It sends
+diffs for long files and for changes to the project's
+<code>README.md</code> and <code>CLAUDE.md</code>. Use
+<code>--force</code> to request a full extraction. On a normal sync,
+scribe skips the extraction call for a project when new commits touch
+only files it ignores and no drop files are waiting.</p>
+<p>scribe reserves a quarter of <code>extract.max_total_chars</code> for
+the current project overview and the titles and paths of the closest
+matching pages. It asks the model to add to those pages. The sync log
+reports how many changed files didn't fit.</p>
+<p><strong>Where to find a refused page.</strong> If the model tries to
+create a page at an existing path, scribe leaves the original alone. You
+can review the proposed text in a local <code>.txt</code> file under
+<code>output/refused-pages/&lt;date&gt;/</code> in the KB.</p>
 <p>When a session has nothing to add, scribe skips blank rolling-memory
 notes without logging a <code>domain required</code> error. If a note
 contains text and scribe cannot save it, <code>scribe doctor</code>
