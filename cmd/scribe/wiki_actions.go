@@ -706,10 +706,7 @@ func carryRelatedOnOverwrite(who string, existing []byte, content string) string
 			start, end = start-1, start-1
 		}
 	}
-	out := make([]string, 0, len(lines)+len(rendered))
-	out = append(out, lines[:start]...)
-	out = append(out, rendered...)
-	out = append(out, lines[end:]...)
+	out := slices.Concat(lines[:start], rendered, lines[end:])
 	logMsg("envelope", "%s: kept %d related link(s) the overwrite would have dropped", who, carried)
 	return content[:span.YAMLStart] + strings.Join(out, "\n") + content[span.YAMLEnd:]
 }
@@ -1833,10 +1830,7 @@ func setFrontmatterScalar(content, key, value string) string {
 	}
 	// Key absent — insert right after the opening delimiter so required
 	// fields the model omitted (e.g. type) are repaired in place.
-	out := make([]string, 0, len(lines)+1)
-	out = append(out, lines[0], newLine)
-	out = append(out, lines[1:]...)
-	return strings.Join(out, "\n")
+	return strings.Join(slices.Insert(lines, 1, newLine), "\n")
 }
 
 // clampEnvelopeFrontmatter is the frontmatter half of the pre-apply

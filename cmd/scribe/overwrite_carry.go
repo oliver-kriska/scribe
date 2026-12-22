@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -499,10 +500,7 @@ func setFrontmatterList(content, key string, values []string) string {
 			start, end = start-1, start-1
 		}
 	}
-	out := make([]string, 0, len(lines)+1)
-	out = append(out, lines[:start]...)
-	out = append(out, line)
-	out = append(out, lines[end:]...)
+	out := slices.Concat(lines[:start], []string{line}, lines[end:])
 	return content[:span.YAMLStart] + strings.Join(out, "\n") + content[span.YAMLEnd:]
 }
 
@@ -528,9 +526,6 @@ func copyFrontmatterKey(content, existing, key string) (string, bool) {
 	if at > 0 && lines[at-1] == "" {
 		at--
 	}
-	out := make([]string, 0, len(lines)+ke-ks)
-	out = append(out, lines[:at]...)
-	out = append(out, oldLines[ks:ke]...)
-	out = append(out, lines[at:]...)
+	out := slices.Concat(lines[:at], oldLines[ks:ke], lines[at:])
 	return content[:span.YAMLStart] + strings.Join(out, "\n") + content[span.YAMLEnd:], true
 }

@@ -467,8 +467,7 @@ func loadPrompt(name string, vars map[string]string) (string, error) {
 		return "", fmt.Errorf("load prompt %s: %w", name, err)
 	}
 	tmpl := string(data)
-	values := make(map[string]string, len(sharedPromptVars)+len(vars))
-	maps.Copy(values, sharedPromptVars)
+	values := maps.Clone(sharedPromptVars)
 	maps.Copy(values, vars)
 	// Centralized placeholder guard. A `{{VAR}}` the caller never
 	// supplied is always a caller/prompt contract bug (e.g. session-
@@ -496,7 +495,7 @@ func loadPrompt(name string, vars map[string]string) (string, error) {
 	// One pass: an inserted value is never scanned again. Sequential
 	// ReplaceAll over a map rewrote placeholders inside values that an
 	// earlier (random-order) iteration had inserted.
-	pairs := make([]string, 0, 2*len(values))
+	var pairs []string
 	for k, v := range values {
 		pairs = append(pairs, "{{"+k+"}}", v)
 	}
