@@ -26,12 +26,12 @@
 <meta property="og:url" content="https://getscribe.dev/" />
 <meta property="og:title" content="scribe: cross-project memory for Claude Code, Codex and Amp" />
 <meta property="og:description" content="Find a fix from another repo or the reason you ruled out a library. scribe writes a private Markdown wiki from Git, coding sessions and saved links." />
-<meta property="og:image" content="https://getscribe.dev/og-v5.png" />
+<meta property="og:image" content="https://getscribe.dev/og-v6.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="scribe: Find the fix from another repo. Cross-project memory for Claude Code, Codex and Amp." />
+<meta property="og:image:alt" content="scribe: Stop teaching your agent what you already solved. Cross-project memory for Claude Code, Codex and Amp." />
 <meta property="og:locale" content="en_US" />
-<meta property="article:modified_time" content="2026-12-21T00:00:00Z" />
+<meta property="article:modified_time" content="2026-12-22T00:00:00Z" />
 
 <!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image" />
@@ -40,8 +40,8 @@
 <meta name="twitter:url" content="https://getscribe.dev/" />
 <meta name="twitter:title" content="scribe: cross-project memory for Claude Code, Codex and Amp" />
 <meta name="twitter:description" content="Find a fix from another repo or the reason you ruled out a library. scribe writes a private Markdown wiki from Git, coding sessions and saved links." />
-<meta name="twitter:image" content="https://getscribe.dev/og-v5.png" />
-<meta name="twitter:image:alt" content="scribe: Find the fix from another repo. Cross-project memory for Claude Code, Codex and Amp." />
+<meta name="twitter:image" content="https://getscribe.dev/og-v6.png" />
+<meta name="twitter:image:alt" content="scribe: Stop teaching your agent what you already solved. Cross-project memory for Claude Code, Codex and Amp." />
 
 <!-- JSON-LD: SoftwareApplication -->
 <script type="application/ld+json">
@@ -273,9 +273,9 @@
   "headline": "scribe: a cross-project LLM wiki for Claude Code, Codex and Amp",
   "description": "scribe is the compiled, LLM-written knowledge base — the 'LLM Wiki' pattern as a single-binary CLI. Plain markdown in git, no vector DB, no RAG. It mines your coding-agent sessions, git repos, and self-sent URLs into a curated wiki, searchable by BM25 keyword and local vector search, that your agents read before they decide. Local-first and capable of running 100% on Ollama.",
   "url": "https://getscribe.dev/",
-  "image": "https://getscribe.dev/og-v5.png",
+  "image": "https://getscribe.dev/og-v6.png",
   "datePublished": "2026-05-14T00:00:00+02:00",
-  "dateModified": "2026-12-21T00:00:00Z",
+  "dateModified": "2026-12-22T00:00:00Z",
   "isBasedOn": {
     "@type": "CreativeWork",
     "name": "LLM Wiki",
@@ -524,7 +524,7 @@
 
     /* Section 1: Hero */
     .hero {
-      padding-top: 44px;
+      padding-top: 32px;
       text-align: center;
     }
 
@@ -557,7 +557,7 @@
     }
 
     .command-chip-wrap {
-      margin-top: 24px;
+      margin-top: 18px;
       display: flex;
       justify-content: center;
     }
@@ -569,27 +569,70 @@
       min-height: 40px;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 12px;
       background-color: var(--chip-bg);
       color: var(--ink-primary);
       border: 1px solid var(--card-border);
-      border-radius: 6px;
-      padding: 6px 12px;
+      border-radius: 8px;
+      padding: 4px 5px 4px 14px;
       font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 12.5px;
       line-height: 18px;
       cursor: pointer;
-      transition: opacity 150ms ease;
+      transition: border-color 150ms ease;
     }
 
     .command-chip:hover {
-      opacity: 0.85;
+      border-color: var(--border-hover);
+    }
+
+    .command-chip-action {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-width: 82px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 5px;
+      background-color: light-dark(#f5f5f2, #2f333b);
+      border: 1px solid var(--card-border);
+      color: var(--accent-blue);
+      font: 500 12px/1 var(--font-sans);
+      flex-shrink: 0;
+      transition: border-color 150ms ease, color 150ms ease;
+    }
+
+    .command-chip:hover .command-chip-action {
+      border-color: var(--border-hover);
+    }
+
+    .command-chip.is-ok .command-chip-action {
+      color: var(--sage-link);
+      border-color: var(--sage-link);
+    }
+
+    .chip-ico {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    .chip-ico-check {
+      display: none;
+    }
+
+    .command-chip.is-ok .chip-ico-copy {
+      display: none;
+    }
+
+    .command-chip.is-ok .chip-ico-check {
+      display: block;
     }
 
     .command-chip-status {
-      min-width: 48px;
-      font: 500 12px var(--font-sans);
-      color: var(--accent-blue);
+      font: inherit;
+      color: inherit;
     }
 
     .hero__share {
@@ -644,7 +687,7 @@
     }
 
     .hero-terminal-wrap {
-      margin: 30px auto 0;
+      margin: 24px auto 0;
       max-width: 960px;
       text-align: left;
     }
@@ -654,7 +697,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.38fr);
       grid-template-rows: repeat(4, auto);
-      column-gap: 20px;
+      column-gap: 14px;
       row-gap: 10px;
       align-items: stretch;
     }
@@ -664,6 +707,7 @@
     }
 
     .qrow {
+      position: relative;
       grid-column: 1;
       appearance: none;
       width: 100%;
@@ -687,6 +731,20 @@
     .qrow[aria-selected="true"] {
       background: var(--bg-paper);
       border-color: var(--accent-blue);
+    }
+
+    @media (min-width: 860px) {
+      .qrow[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: -15px;
+        width: 14px;
+        height: 1.5px;
+        background-color: var(--accent-blue);
+        transform: translateY(-50%);
+        pointer-events: none;
+      }
     }
 
     .qrow-text {
@@ -835,6 +893,9 @@
       }
       .qpanel .term-header-line {
         margin-bottom: 10px;
+      }
+      .qpanel .term-prompt-repeat {
+        display: none;
       }
       .qpanel .term-bracket {
         margin: 10px 0;
@@ -1257,10 +1318,6 @@
 
       .nav-link {
         font-size: 13px;
-      }
-
-      .hero {
-        padding-top: 36px;
       }
 
       .section-heading {
@@ -2434,8 +2491,8 @@
     .hero-terminal-wrap .terminal { font-size: 12px; line-height: 1.55; padding: 16px; }
     .hero-links { gap: 16px; }
     .term-chips { display: none; }
-    .hero-terminal-wrap { margin-top: 32px; }
-    .hero-headline { font-size: clamp(30px, 9vw, 42px); line-height: 1.12; }
+    .hero-terminal-wrap { margin-top: 16px; }
+    .hero-headline { font-size: clamp(28px, 8.8vw, 40px); line-height: 1.12; }
     .reading-col, .teams-grid, .site-footer { padding-inline: 16px; }
     .code-tab { padding-inline: 10px; }
     .term-bracket { padding-inline: 10px; }
@@ -2503,8 +2560,8 @@
       </div>
 
       <h1 class="hero-headline">
-        <span class="hero-headline-blue">Solve it once.</span>
-        <span class="hero-headline-ink">Your agent finds it next time.</span>
+        <span class="hero-headline-blue">Stop teaching your agent</span>
+        <span class="hero-headline-ink">what you already solved.</span>
       </h1>
 
       <p class="hero-lead">
@@ -2514,7 +2571,11 @@
       <div class="command-chip-wrap" id="install">
         <button type="button" class="command-chip" data-copy-target="code-hero-install" aria-label="Copy install command: brew install oliver-kriska/scribe/scribe">
           <span id="code-hero-install">brew install oliver-kriska/scribe/scribe</span>
-          <span class="command-chip-status" aria-live="polite">Copy</span>
+          <span class="command-chip-action">
+            <svg class="chip-ico chip-ico-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
+            <svg class="chip-ico chip-ico-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"/></svg>
+            <span class="command-chip-status" aria-live="polite">Copy</span>
+          </span>
         </button>
       </div>
 
@@ -2555,7 +2616,7 @@
                     <span class="term-chip">qmd</span><span class="term-sep">/</span><span class="term-chip">scribe</span>
                   </span>
                 </div>
-                <div class="term-line"><span class="term-accent">&gt;</span> Why did the retry send a second email?</div>
+                <div class="term-line term-prompt-repeat"><span class="term-accent">&gt;</span> Why did the retry send a second email?</div>
                 <div class="term-line term-meta">$ qmd query "Oban external call worker idempotency"</div>
                 <div class="term-bracket">
                   <div class="term-line">We fixed this in another Phoenix app. The provider had already accepted the email when the job failed. The retry sent it again.</div>
@@ -2586,7 +2647,7 @@
                     <span class="term-chip">git</span><span class="term-sep">/</span><span class="term-chip">decisions</span>
                   </span>
                 </div>
-                <div class="term-line"><span class="term-accent">&gt;</span> Why does pass2_provider: ollama auto-flip pass2_mode?</div>
+                <div class="term-line term-prompt-repeat"><span class="term-accent">&gt;</span> Why does pass2_provider: ollama auto-flip pass2_mode?</div>
                 <div class="term-line term-meta">$ qmd query "auto-flip pass2_mode json non-anthropic provider"</div>
                 <div class="term-bracket">
                   <div class="term-line">The tools path only works with claude -p, so any non-Anthropic provider would fail without json mode. Auto-flipping makes changing the provider the single required knob.</div>
@@ -2617,7 +2678,7 @@
                     <span class="term-chip">qmd</span><span class="term-sep">/</span><span class="term-chip">BM25</span>
                   </span>
                 </div>
-                <div class="term-line"><span class="term-accent">&gt;</span> Why didn’t my Homebrew change ship?</div>
+                <div class="term-line term-prompt-repeat"><span class="term-accent">&gt;</span> Why didn’t my Homebrew change ship?</div>
                 <div class="term-line term-meta">$ qmd query "GoReleaser Homebrew formula"</div>
                 <div class="term-bracket">
                   <div class="term-line">GoReleaser generates the formula in the tap. Editing the Ruby file in this repo alone won’t change what users install.</div>
@@ -2648,7 +2709,7 @@
                     <span class="term-chip">teams</span><span class="term-sep">/</span><span class="term-chip">secret-gated</span>
                   </span>
                 </div>
-                <div class="term-line"><span class="term-accent">&gt;</span> Why did we rule out Kanta for translations?</div>
+                <div class="term-line term-prompt-repeat"><span class="term-accent">&gt;</span> Why did we rule out Kanta for translations?</div>
                 <div class="term-line term-meta">$ qmd query "Kanta gettext .po files" -c team-kb</div>
                 <div class="term-bracket">
                   <div class="term-line">Kanta imports .po files into Postgres synchronously on startup and replaces Gettext.Backend. Standard .po Gettext compiles translations into the release binary and stays reviewable in Git.</div>

@@ -23,6 +23,9 @@
 /og-v5.png
   Cache-Control: public, max-age=31536000, immutable
 
+/og-v6.png
+  Cache-Control: public, max-age=31536000, immutable
+
 /og-card.html
   Cache-Control: public, max-age=86400
 
