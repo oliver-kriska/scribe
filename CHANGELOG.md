@@ -2,10 +2,11 @@
 
 All notable changes to scribe are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows [SemVer](https://semver.org/) (pre-1.0 — minor bumps may include breaking changes).
 
-## [Unreleased]
+## [0.7.14] — 2026-12-22
 
 Project extraction now adds to the pages a KB already has instead of writing
-them again.
+them again, and the weekly dream clears outdated vectors out of qmd so semantic
+searches stop coming back short.
 
 ### Changed
 
