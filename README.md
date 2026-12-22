@@ -237,17 +237,19 @@ scribe reindexes qmd but does not create the collection. Register the KB once, n
 qmd collection add ~/my-kb --name my-kb
 ```
 
-Then keep scribe's scratch out of search. `output/` holds drop-file staging and absorb chunks, often tens of thousands of near-duplicates of real articles. qmd only takes ignore patterns from its config, so add an `ignore` list under the collection in `~/.config/qmd/index.yml` and run `qmd update`:
+Then keep scribe's scratch out of search. `output/` holds drop-file staging and absorb chunks, often tens of thousands of near-duplicates of real articles. qmd only takes ignore patterns from its config, so add an `ignore` list under the collection in `~/.config/qmd/index.yml` and run `qmd update`. Leave out `wiki/_index.md` too: it only lists the pages, but it changes on almost every sync and qmd embeds the whole file again each time:
 
 ```yaml
 collections:
   my-kb:
     path: /Users/you/my-kb
     pattern: "**/*.md"
-    ignore: ["output/**"]
+    ignore: ["output/**", "wiki/_index.md"]
 ```
 
 `scribe doctor` warns when no collection covers the KB, when `output/` is indexed, and when the index trails the newest markdown commit by more than two days.
+
+qmd never drops the vectors of old page versions by itself, and they crowd real pages out of semantic search. The weekly `scribe dream` runs `qmd cleanup` for you, at most once every six days per machine. The first cleanup of a large, old index can take 15 minutes or more.
 
 ---
 

@@ -78,6 +78,10 @@ func (d *DreamCmd) Run() error {
 	}
 	defer releaseLock(lf)
 
+	// Deferred so it also runs when another machine already did the dream:
+	// the qmd index is this machine's own.
+	defer cleanupQMDIfDue(root, cfg.LockDir)
+
 	// Team KBs coordinate the weekly dream through a committed lease so
 	// only one machine runs it per window — replaces the manual "run
 	// dream on one machine only" rule. Solo KBs skip the round-trip.

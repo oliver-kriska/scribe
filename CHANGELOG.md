@@ -27,6 +27,12 @@ them again.
   `output/refused-pages/<date>/` in the KB. It used to be lost.
 - The sync log says how many changed files did not fit
   `extract.max_total_chars`.
+- The weekly `scribe dream` runs `qmd cleanup`. qmd keeps the vectors of every
+  past version of a page, and they take up places in semantic search results.
+  On a large KB 92% of the stored vectors were outdated, and 4 of 10 test
+  searches came back short. The first cleanup can take 15 minutes or more.
+- The setup docs leave `wiki/_index.md` out of the qmd collection. It changes on
+  almost every sync, and each time qmd embedded the whole file again.
 
 ### Fixed
 

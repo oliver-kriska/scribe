@@ -2265,7 +2265,7 @@ func checkQMDIndexWith(root string, now time.Time, l qmdLookup) []check {
 		return []check{{
 			Section: "freshness", Name: name, Status: statusWarn,
 			Detail: "no qmd collection covers this KB — search cannot see it and every reindex indexes nothing",
-			Fix:    "qmd collection add " + shellQuote(root) + " --name " + shellQuote(filepath.Base(root)) + `, then add ignore: ["output/**"] under it in ~/.config/qmd/index.yml`,
+			Fix:    "qmd collection add " + shellQuote(root) + " --name " + shellQuote(filepath.Base(root)) + `, then add ignore: ["output/**", "wiki/_index.md"] under it in ~/.config/qmd/index.yml`,
 		}}
 	}
 
@@ -2310,7 +2310,7 @@ func checkQMDIndexWith(root string, now time.Time, l qmdLookup) []check {
 				// "at least": qmd exits before a large stdout pipe drains, so
 				// a big listing arrives truncated. It only ever undercounts.
 				Detail: fmt.Sprintf("output/ is indexed (at least %d files) — scribe's scratch (drop staging, absorb chunks) duplicates real articles in search", n),
-				Fix:    `add ignore: ["output/**"] under ` + col.Name + " in ~/.config/qmd/index.yml, then qmd update",
+				Fix:    `add "output/**" to ignore: under ` + col.Name + " in ~/.config/qmd/index.yml, then qmd update",
 			})
 		}
 	}
