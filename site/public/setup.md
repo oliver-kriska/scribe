@@ -387,11 +387,9 @@ member to paste one into an agent prompt.
 
 ### Choosing a Together model
 
-Start with **Inkling-2-Small** for reliability or **DeepSeek Flash** for
-lower costs. In the December 2026 benchmark, both models wrote 24 of 24 wiki
-pages. DeepSeek cost $0.0015 per page-writing call versus $0.0097 for Inkling.
-When mining sessions, Inkling returned 24 usable replies out of 24 and
-DeepSeek returned 23.
+Start with **Inkling-2-Small** for session mining or **DeepSeek Flash 1214 Spot**
+for lower page-writing costs. [Compare models and past benchmarks](https://getscribe.dev/models.md)
+to see what each call cost and how often it returned a usable result.
 
 To switch to DeepSeek, replace the `llm` block in the
 [hosted setup](#hosted-openai-compatible-provider) and keep your `sync`

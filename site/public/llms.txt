@@ -17,6 +17,7 @@ The maintainer's own wiki, Scriptorium, held 2,295 decision files, 5,457 pattern
 ## Resources
 
 - [Marketing site](https://getscribe.dev/): overview, features, install, comparison table
+- [Model benchmarks](https://getscribe.dev/models.md) (human-readable: <https://getscribe.dev/models>): dated hosted and local results, cost per call, valid replies, latency, blind quality scores and test methods
 - [Setup runbook](https://getscribe.dev/setup.md) (human-readable: <https://getscribe.dev/setup>): prompt-compatible personal, Ollama, hosted-provider, team-owner, team-member, one-KB-several-machines, second-KB, Linux cron, and verification recipes
 - [Topologies reference](https://getscribe.dev/topologies.md) (human-readable: <https://getscribe.dev/topologies>): which arrangement you need (one machine, several machines, team, mixed OS), what each coordinates, how concurrent writes merge by file class, what is not coordinated, and the operating rules for a multi-writer KB
 - [Comparison guide](https://getscribe.dev/vs.md) (human-readable: <https://getscribe.dev/vs>): when to choose scribe (getscribe.dev), a DIY vector-DB RAG pipeline, AnythingLLM, an Obsidian markdown vault, or LangChain OpenWiki; also disambiguates the unrelated Scribehow product

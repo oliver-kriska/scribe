@@ -182,7 +182,7 @@ sync:
   daily_output_token_ceiling: 2000000
 ```
 
-On Together, start with Inkling-2-Small or use `deepseek-ai/DeepSeek-V4.1-Flash-1214-spot` for lower costs. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `low` for Inkling or `off` for DeepSeek. [Compare models and configure pricing](https://getscribe.dev/setup#choosing-a-together-model).
+On Together, start with Inkling-2-Small or use `deepseek-ai/DeepSeek-V4.1-Flash-1214-spot` for lower costs. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `low` for Inkling or `off` for DeepSeek. [Compare models and past benchmarks](https://getscribe.dev/models) or [configure pricing](https://getscribe.dev/setup#choosing-a-together-model).
 
 If the provider returns HTTP 402, scribe stops the sync and keeps unfinished work queued. `scribe doctor` shows the degraded run. Top up the account and rerun `scribe sync`.
 

@@ -50,6 +50,7 @@
     </a>
     <nav class="site-nav" aria-label="Guides">
       <a class="nav-link" href="/setup">Setup</a>
+      <a class="nav-link" href="/models">Models</a>
       <a class="nav-link" href="/topologies">Machines</a>
       <a class="nav-link" href="/vs">Compare</a>
       <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle theme">
@@ -480,12 +481,11 @@ every member supplies their own key locally. Never commit a key to
 <code>scribe.yaml</code> or ask a member to paste one into an agent
 prompt.</p>
 <h3 id="choosing-a-together-model">Choosing a Together model</h3>
-<p>Start with <strong>Inkling-2-Small</strong> for reliability or
-<strong>DeepSeek Flash</strong> for lower costs. In the December 2026
-benchmark, both models wrote 24 of 24 wiki pages. DeepSeek cost $0.0015
-per page-writing call versus $0.0097 for Inkling. When mining sessions,
-Inkling returned 24 usable replies out of 24 and DeepSeek returned
-23.</p>
+<p>Start with <strong>Inkling-2-Small</strong> for session mining or
+<strong>DeepSeek Flash 1214 Spot</strong> for lower page-writing costs.
+<a href="/models">Compare models and past
+benchmarks</a> to see what each call cost and how often it returned a
+usable result.</p>
 <p>To switch to DeepSeek, replace the <code>llm</code> block in the <a
 href="#hosted-openai-compatible-provider">hosted setup</a> and keep your
 <code>sync</code> spending limits. The <code>pricing</code> key includes

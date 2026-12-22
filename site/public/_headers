@@ -83,6 +83,10 @@
   Content-Type: text/markdown; charset=utf-8
   Cache-Control: public, max-age=3600
 
+/models.md
+  Content-Type: text/markdown; charset=utf-8
+  Cache-Control: public, max-age=3600
+
 /vs.md
   Content-Type: text/markdown; charset=utf-8
   Cache-Control: public, max-age=3600
@@ -93,6 +97,9 @@
   Cache-Control: public, max-age=3600
 
 /topologies.html
+  Cache-Control: public, max-age=3600
+
+/models.html
   Cache-Control: public, max-age=3600
 
 /vs.html

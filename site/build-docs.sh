@@ -35,6 +35,7 @@ fi
 # slug | source .md | kicker | <title> (page name only) | meta description
 DOCS=$(cat <<'LIST'
 setup|setup.md|Setup guide|Set up scribe with your coding agent or terminal|Install scribe, choose local Ollama or a hosted model, review repositories and check your first sync. Includes team and Linux setup.
+models|models.md|Benchmarks|Compare models for scribe|Compare hosted and local models for writing wiki pages and mining coding sessions. See cost per call, usable replies, blind scores and past benchmarks.
 topologies|topologies.md|Multi-machine guide|Share a wiki across machines and teams|When to enable team mode, how scribe merges concurrent Git changes and which jobs to run on just one machine.
 vs|vs.md|Comparison|scribe compared with RAG, AnythingLLM, Obsidian, and OpenWiki|When to choose scribe (getscribe.dev), a DIY vector-DB RAG pipeline, AnythingLLM, an Obsidian markdown vault, or LangChain OpenWiki.
 LIST
@@ -51,6 +52,7 @@ while IFS='|' read -r slug md kicker title desc; do
   # Keep agent prompts pointing to Markdown. Readers follow links to rendered guides.
   body=${body//href=\"https:\/\/getscribe.dev\/#/href=\"\/#}
   body=${body//href=\"https:\/\/getscribe.dev\/topologies.md/href=\"\/topologies}
+  body=${body//href=\"https:\/\/getscribe.dev\/models.md/href=\"\/models}
   if [[ "$slug" != setup ]]; then
     body=${body//href=\"https:\/\/getscribe.dev\/setup.md/href=\"\/setup}
   fi
