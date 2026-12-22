@@ -53,12 +53,12 @@ Open the cited Markdown file and check its sources against the fix you remember.
 | Linux scheduling | Use the same recipe, then follow [Linux cron](#linux-cron) |
 | Not sure which applies, or want the conflict details | [Topologies reference](https://getscribe.dev/topologies.md) |
 
-Before you pick, know what each profile costs. `--provider ollama` bills
-nothing and runs at your hardware's speed. A hosted `/v1` endpoint ran a full
-week of one KB's work for well under a dollar. The Anthropic path is the
-expensive one and scales with how much you actually mine — set a
-[spend ceiling](#set-a-spend-ceiling-anthropic-and-hosted-providers) before you
-let cron loose on it.
+`--provider ollama` runs on your hardware with no API fees. In one
+[seven-day sample](https://getscribe.dev/#cost), Together billed $0.55 for
+195 calls and Anthropic billed $103.57 for 452 calls. They handled different
+workloads. For either paid provider, set a
+[spend ceiling](#set-a-spend-ceiling-anthropic-and-hosted-providers) before
+you enable scheduled syncs.
 
 The deciding question is how many machines write to one KB, not how many
 people. Two machines owned by one person need the same coordination as a
@@ -384,6 +384,42 @@ guide is that end-to-end check.
 For a team KB, the routing block is shared and trust-locked, but every member
 supplies their own key locally. Never commit a key to `scribe.yaml` or ask a
 member to paste one into an agent prompt.
+
+### Choosing a Together model
+
+Start with **Inkling-2-Small** for reliability or **DeepSeek Flash** for
+lower costs. In the December 2026 benchmark, both models wrote 24 of 24 wiki
+pages. DeepSeek cost $0.0015 per page-writing call versus $0.0097 for Inkling.
+When mining sessions, Inkling returned 24 usable replies out of 24 and
+DeepSeek returned 23.
+
+To switch to DeepSeek, replace the `llm` block in the
+[hosted setup](#hosted-openai-compatible-provider) and keep your `sync`
+spending limits. The `pricing` key includes the provider and the exact model
+ID. Prices are in US dollars per million tokens.
+
+```yaml
+llm:
+  provider: together
+  model: deepseek-ai/DeepSeek-V4.1-Flash-1214-spot
+  api_key_env: TOGETHER_API_KEY
+  pricing:
+    "together/deepseek-ai/DeepSeek-V4.1-Flash-1214-spot":
+      input: 0.06
+      output: 0.24
+```
+
+If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `off`
+for DeepSeek or `low` for Inkling. Otherwise the model can spend the entire
+output budget on reasoning before it writes any JSON. Leaving the setting
+unset uses the model's default. Other providers may reject Together's `off`
+setting.
+
+### If your provider runs out of credit
+
+When the provider returns HTTP 402, scribe stops the sync and keeps unfinished
+work queued. `scribe doctor` shows the run as `degraded`. Top up the account,
+then run `scribe sync` again to finish the pending work.
 
 ## Team owner: create and publish
 

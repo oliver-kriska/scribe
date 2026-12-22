@@ -178,7 +178,13 @@ llm:
   model: thinkingmachines/Inkling-2-Small
   base_url: https://api.together.xyz/v1
   api_key_env: TOGETHER_API_KEY
+sync:
+  daily_output_token_ceiling: 2000000
 ```
+
+On Together, start with Inkling-2-Small or use `deepseek-ai/DeepSeek-V4.1-Flash-1214-spot` for lower costs. If you enable `absorb.atomic_facts`, set `absorb.facts_reasoning` to `low` for Inkling or `off` for DeepSeek. [Compare models and configure pricing](https://getscribe.dev/setup#choosing-a-together-model).
+
+If the provider returns HTTP 402, scribe stops the sync and keeps unfinished work queued. `scribe doctor` shows the degraded run. Top up the account and rerun `scribe sync`.
 
 Anthropic mode (per-op model routing):
 
@@ -358,4 +364,4 @@ Yes to both. The knowledge base is indexed by `qmd` for BM25 keyword search and 
 
 **License:** MIT
 **Source:** <https://github.com/oliver-kriska/scribe>
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22

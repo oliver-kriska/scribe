@@ -192,13 +192,12 @@ reference</a></td>
 </tr>
 </tbody>
 </table></div>
-<p>Before you pick, know what each profile costs.
-<code>--provider ollama</code> bills nothing and runs at your hardware's
-speed. A hosted <code>/v1</code> endpoint ran a full week of one KB's
-work for well under a dollar. The Anthropic path is the expensive one
-and scales with how much you actually mine — set a <a
-href="#set-a-spend-ceiling-anthropic-and-hosted-providers">spend
-ceiling</a> before you let cron loose on it.</p>
+<p><code>--provider ollama</code> runs on your hardware with no API
+fees. In one <a href="/#cost">seven-day sample</a>,
+Together billed $0.55 for 195 calls and Anthropic billed $103.57 for 452
+calls. They handled different workloads. For either paid provider, set a
+<a href="#set-a-spend-ceiling-anthropic-and-hosted-providers">spend
+ceiling</a> before you enable scheduled syncs.</p>
 <p>The deciding question is how many machines write to one KB, not how
 many people. Two machines owned by one person need the same coordination
 as a five-person team; <a
@@ -480,6 +479,38 @@ check.</p>
 every member supplies their own key locally. Never commit a key to
 <code>scribe.yaml</code> or ask a member to paste one into an agent
 prompt.</p>
+<h3 id="choosing-a-together-model">Choosing a Together model</h3>
+<p>Start with <strong>Inkling-2-Small</strong> for reliability or
+<strong>DeepSeek Flash</strong> for lower costs. In the December 2026
+benchmark, both models wrote 24 of 24 wiki pages. DeepSeek cost $0.0015
+per page-writing call versus $0.0097 for Inkling. When mining sessions,
+Inkling returned 24 usable replies out of 24 and DeepSeek returned
+23.</p>
+<p>To switch to DeepSeek, replace the <code>llm</code> block in the <a
+href="#hosted-openai-compatible-provider">hosted setup</a> and keep your
+<code>sync</code> spending limits. The <code>pricing</code> key includes
+the provider and the exact model ID. Prices are in US dollars per
+million tokens.</p>
+<pre class="yaml"><code>llm:
+  provider: together
+  model: deepseek-ai/DeepSeek-V4.1-Flash-1214-spot
+  api_key_env: TOGETHER_API_KEY
+  pricing:
+    &quot;together/deepseek-ai/DeepSeek-V4.1-Flash-1214-spot&quot;:
+      input: 0.06
+      output: 0.24</code></pre>
+<p>If you enable <code>absorb.atomic_facts</code>, set
+<code>absorb.facts_reasoning</code> to <code>off</code> for DeepSeek or
+<code>low</code> for Inkling. Otherwise the model can spend the entire
+output budget on reasoning before it writes any JSON. Leaving the
+setting unset uses the model's default. Other providers may reject
+Together's <code>off</code> setting.</p>
+<h3 id="if-your-provider-runs-out-of-credit">If your provider runs out
+of credit</h3>
+<p>When the provider returns HTTP 402, scribe stops the sync and keeps
+unfinished work queued. <code>scribe doctor</code> shows the run as
+<code>degraded</code>. Top up the account, then run
+<code>scribe sync</code> again to finish the pending work.</p>
 <h2 id="team-owner-create-and-publish">Team owner: create and
 publish</h2>
 <p>One person creates the KB. Everyone else clones it; teammates must
