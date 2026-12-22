@@ -287,9 +287,15 @@ func TestCheckTelemetry_FastOnLargeLedger(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	limit := 500 * time.Millisecond
+	if raceEnabled {
+		// The race detector slows this several times over, and a busy CI
+		// runner has gone past 500ms with it. The budget is for real runs.
+		limit = 3 * time.Second
+	}
 	start := time.Now()
 	checkTelemetry(root, telemetryNow)
-	if el := time.Since(start); el > 500*time.Millisecond {
-		t.Errorf("checkTelemetry took %s on a ~90 MB ledger, budget is well under 1s", el)
+	if el := time.Since(start); el > limit {
+		t.Errorf("checkTelemetry took %s on a ~90 MB ledger, limit %s", el, limit)
 	}
 }
