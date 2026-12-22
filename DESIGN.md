@@ -2,244 +2,308 @@
 name: scribe
 description: Your knowledge base, written by your tools.
 colors:
-  bg: "oklch(99% 0.002 240)"
-  bg-sub: "oklch(97.5% 0.003 250)"
-  surface: "oklch(100% 0 0)"
-  fg: "oklch(18% 0.012 250)"
-  fg-soft: "oklch(32% 0.012 250)"
-  muted: "oklch(54% 0.012 250)"
-  muted-2: "oklch(53% 0.009 250)"
-  border: "oklch(92% 0.005 250)"
-  border-2: "oklch(95% 0.004 250)"
-  border-hover: "oklch(85% 0.007 250)"
-  accent: "oklch(55% 0.18 255)"
-  accent-soft: "oklch(96% 0.025 255)"
-  accent-fg: "oklch(99% 0 0)"
-  accent-hover: "oklch(49% 0.18 255)"
-  btn-primary-hover: "oklch(28% 0.014 250)"
-  success: "oklch(50% 0.15 152)"
-  warn: "oklch(54% 0.13 75)"
-  term-bg: "oklch(20% 0.014 250)"
-  term-bg-2: "oklch(24% 0.014 250)"
-  term-fg: "oklch(94% 0.005 240)"
-  term-green: "oklch(78% 0.15 150)"
-  term-cyan: "oklch(78% 0.10 220)"
-  term-yellow: "oklch(82% 0.14 90)"
-  term-blue: "oklch(74% 0.13 255)"
-  term-pink: "oklch(74% 0.16 350)"
-  term-dot-close: "oklch(62% 0.16 30)"
-  term-dot-min: "oklch(78% 0.14 90)"
-  term-dot-max: "oklch(70% 0.14 150)"
+  bg-paper: "#f5f5f2"
+  bg-surface: "#ecebe7"
+  ink-primary: "#080a09"
+  ink-body: "#525653"
+  ink-muted: "#626862"
+  accent-blue: "#003cdf"
+  accent-wordmark: "#003ec7"
+  accent-soft: "#e8edff"
+  sage-bg: "#d3dcd0"
+  sage-ink: "#42543f"
+  sage-link: "#4e644b"
+  chip-bg: "#e4e4df"
+  code-bg: "#e6e6e1"
+  code-ink: "#50554f"
+  rule: "#dededa"
+  faq-bg: "#e5e5e0"
+  faq-hover: "#ddddd7"
+  warn: "#854604"
+  bg-paper-dark: "#111316"
+  bg-surface-dark: "#181b20"
+  ink-primary-dark: "#f2f3f0"
+  ink-body-dark: "#b1b6b3"
+  ink-muted-dark: "#9da39f"
+  accent-blue-dark: "#7ea4ff"
+  accent-soft-dark: "#182238"
+  sage-bg-dark: "#1e2820"
+  sage-ink-dark: "#a4c39f"
+  chip-bg-dark: "#25282e"
+  rule-dark: "#32363b"
+  warn-dark: "#ffc481"
+  term-bg: "#0b0d11"
+  term-ink: "#d4d7d6"
+  term-muted: "#999f9b"
+  term-bracket: "#393e43"
+  term-link: "#82aaff"
+  term-ok: "#9bb896"
+  team-bg: "#0b0e1c"
+  team-headline: "#f6f6f3"
+  team-body: "#acb0be"
+  team-tag-bg: "#343744"
+  team-tag-ink: "#c5c8d5"
+  team-btn-bg: "#1c2031"
+  team-btn-ink: "#b7b8c7"
 typography:
   display:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif"
-    fontSize: "clamp(34px, 5.4vw, 68px)"
-    fontWeight: 600
-    lineHeight: 1.05
-    letterSpacing: "-0.032em"
-  headline:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif"
-    fontSize: "clamp(28px, 3.2vw + 6px, 42px)"
-    fontWeight: 600
-    lineHeight: 1.08
-    letterSpacing: "-0.026em"
-  title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif"
-    fontSize: "19px"
-    fontWeight: 600
-    lineHeight: 1.2
-    letterSpacing: "-0.014em"
-  body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif"
-    fontSize: "clamp(15px, 0.92vw + 12px, 16.5px)"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "clamp(34px, 5vw, 52px)"
     fontWeight: 400
-    lineHeight: 1.55
+    lineHeight: 1.12
+    letterSpacing: "-0.036em"
+  headline:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "28px"
+    fontWeight: 400
+    lineHeight: "36px"
+    letterSpacing: "-0.02em"
+  guide-title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "clamp(36px, 4.2vw, 54px)"
+    fontWeight: 500
+    lineHeight: 1.08
+    letterSpacing: "-0.045em"
+  title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "15px"
+    fontWeight: 500
+    lineHeight: "22px"
+    letterSpacing: "normal"
+  body:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
+    lineHeight: "24px"
     letterSpacing: "normal"
   label:
-    fontFamily: "ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace"
-    fontSize: "11.5px"
-    fontWeight: 500
-    lineHeight: 1.4
-    letterSpacing: "0.09em"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: "20px"
+    letterSpacing: "normal"
+  mono:
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: "20px"
+    letterSpacing: "normal"
 rounded:
   xs: "4px"
   sm: "6px"
   md: "10px"
   lg: "14px"
-  xl: "20px"
-  pill: "999px"
 spacing:
-  xs: "6px"
-  sm: "10px"
-  md: "14px"
-  lg: "22px"
-  xl: "32px"
+  xs: "8px"
+  sm: "14px"
+  md: "24px"
+  lg: "36px"
+  section: "120px"
 components:
-  button-primary:
-    backgroundColor: "{colors.fg}"
-    textColor: "{colors.bg}"
+  button-dark:
+    backgroundColor: "{colors.ink-primary}"
+    textColor: "{colors.bg-paper}"
     rounded: "{rounded.sm}"
-    padding: "9px 15px"
-  button-primary-hover:
-    backgroundColor: "{colors.btn-primary-hover}"
-    textColor: "{colors.bg}"
-  button-accent:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.accent-fg}"
+    padding: "8px 14px"
+    height: "36px"
+  button-team:
+    backgroundColor: "{colors.team-btn-bg}"
+    textColor: "{colors.team-btn-ink}"
     rounded: "{rounded.sm}"
-    padding: "9px 15px"
-  button-accent-hover:
-    backgroundColor: "{colors.accent-hover}"
-    textColor: "{colors.accent-fg}"
-  button-ghost:
-    backgroundColor: "transparent"
-    textColor: "{colors.fg}"
-    rounded: "{rounded.sm}"
-    padding: "9px 15px"
-  button-sm:
-    rounded: "{rounded.sm}"
-    padding: "6px 11px"
-  nav-link:
-    textColor: "{colors.muted}"
-    rounded: "{rounded.sm}"
-    padding: "6px 11px"
-  feature-card:
-    backgroundColor: "{colors.surface}"
-    rounded: "{rounded.lg}"
-    padding: "22px 22px 24px"
+    padding: "8px 14px"
+    height: "36px"
   tag:
-    backgroundColor: "{colors.bg-sub}"
-    textColor: "{colors.muted}"
+    backgroundColor: "{colors.sage-bg}"
+    textColor: "{colors.sage-ink}"
     typography: "{typography.label}"
-    rounded: "{rounded.pill}"
-    padding: "3px 7px"
-  hero-eyebrow:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.muted}"
-    rounded: "{rounded.pill}"
-    padding: "4px 11px 4px 6px"
+    rounded: "{rounded.sm}"
+    padding: "3px 8px"
+  tag-team:
+    backgroundColor: "{colors.team-tag-bg}"
+    textColor: "{colors.team-tag-ink}"
+    typography: "{typography.label}"
+    rounded: "{rounded.sm}"
+    padding: "3px 8px"
+  card:
+    backgroundColor: "{colors.bg-surface}"
+    textColor: "{colors.ink-body}"
+    rounded: "{rounded.md}"
+    padding: "16px 18px"
+  question-row:
+    backgroundColor: "{colors.bg-surface}"
+    textColor: "{colors.ink-primary}"
+    rounded: "{rounded.md}"
+    padding: "13px 15px"
+  question-row-selected:
+    backgroundColor: "{colors.bg-paper}"
+    textColor: "{colors.ink-primary}"
+  command-chip:
+    backgroundColor: "{colors.chip-bg}"
+    textColor: "{colors.ink-primary}"
+    typography: "{typography.mono}"
+    rounded: "8px"
+    padding: "4px 5px 4px 14px"
   terminal:
     backgroundColor: "{colors.term-bg}"
-    textColor: "{colors.term-fg}"
-    rounded: "{rounded.lg}"
+    textColor: "{colors.term-ink}"
+    typography: "{typography.mono}"
+    rounded: "12px"
+    padding: "18px 20px"
+  faq-item:
+    backgroundColor: "{colors.faq-bg}"
+    textColor: "{colors.ink-primary}"
+    rounded: "{rounded.sm}"
+    padding: "12px 16px"
+  table-cell:
+    textColor: "{colors.ink-body}"
+    padding: "12px 16px"
 ---
 
 # Design System: scribe
 
-## 1. Overview
+This file describes every page under `site/public/` except the social card (`og-card.html`). The source of truth is `site.css` (tokens and shared parts), then `guides.css` (Setup, Machines, Compare), `models.css` (Models), and the `<style>` block in `index.html`. If this file and the CSS disagree, the CSS is right and this file needs an update.
+
+## Overview
 
 **Creative North Star: "The Lab Notebook"**
 
-scribe's surface behaves like a careful researcher's bound notebook: dated, measured, and unwilling to assert anything it can't back with a figure. The page is a bright, near-white workspace where the only things that raise their voice are the evidence — a dark terminal showing a real run, monospace metadata carrying exact numbers, and a single blue accent that marks what matters. Tabular numerals, hairline rules, and mono labels are the notebook's ruled lines; the prose sits between them at a comfortable reading measure. Nothing is decorated for its own sake.
+scribe's site behaves like a careful researcher's bound notebook: dated, measured, and unwilling to assert anything it can't back with a figure. The page is quiet off-white paper with near-black ink. What stands out is the evidence: dark terminal panels showing a question and its answer, measured numbers, and one blue that marks what to do next.
 
-This is a **product**-register surface, not a brand campaign. It is treated like a well-tuned tool: design serves the message, restraint is the floor, and the interface disappears into the content the way scribe itself disappears into your cron schedule. The system explicitly rejects the four anti-references in PRODUCT.md — the **generic SaaS template** (gradient hero, three identical feature cards, a hero-metric block), **AI-startup slop** (purple gradients, glassmorphism, gradient text, "supercharge your workflow" copy), **corporate/enterprise** (stock photography, navy-and-gold, buzzword soup), and **over-designed editorial** (display-serif drop caps on a tool that isn't a magazine). Where most dev-tool landing pages shout, scribe states.
+It is treated as a tool, not a campaign: the design serves the message and restraint is the floor. It rejects the four anti-references in PRODUCT.md: the **generic SaaS template**, **AI-startup slop**, **corporate/enterprise**, and **over-designed editorial**.
 
-Two themes are first-class: a paper-bright light mode and a near-black `oklch(14%)` dark mode, switched by `data-theme` with a system fallback and a view-transition crossfade. The accent shifts brighter in dark mode (`oklch(70%)`) so the one bright thing stays the one bright thing.
+Two themes are first-class. Each color token is a `light-dark()` pair, chosen by the system setting or by `data-theme` on `:root`. In dark mode the blue gets lighter so it stays readable.
 
 **Key Characteristics:**
-- Evidence over adjectives: numbers in tabular mono, a live terminal, a knowledge-graph backdrop — not slogans.
-- One accent ("Prompt Blue"), spent sparingly on state and emphasis, never as decoration.
-- Flat, bordered surfaces; shadow is reserved for the hero terminal and interaction.
-- System-native type (no webfonts) + a monospace voice for all metadata and labels.
-- OKLCH throughout, dual light/dark themes, reduced-motion honored.
+- Evidence over adjectives: real questions, real terminal output, and measured numbers.
+- Off-white paper and near-black ink, with one action color (Prompt Blue) and a quiet sage for labels.
+- Large, light, tightly tracked headings in the reader's own system font. No webfonts.
+- Flat surfaces separated by hairlines and one-step tints. Shadow belongs to dark evidence panels and the videos.
+- Light and dark themes defined together with `light-dark()`, and reduced motion honored.
 
-## 2. Colors
+## Colors
 
-A restrained, near-neutral palette tinted faintly toward blue (`hue 250`), carrying exactly one saturated accent and a self-contained terminal sub-palette for the demo.
+A near-neutral palette in hex, with one saturated blue and a muted sage. Values are given as light / dark.
 
 ### Primary
-- **Prompt Blue** (`oklch(55% 0.18 255)` light / `oklch(70% 0.16 255)` dark): the single accent. Used for the terminal prompt, links, current/active state, the hero `h1` highlight word, section kickers, feature-card icons, the scroll-progress bar, and the knowledge-graph nodes. It is the only chromatic voice on the page; everything else is neutral. `accent-hover` (`oklch(49%)`) deepens it on press; `accent-soft` (`oklch(96% 0.025 255)`) is the faint wash for tinted backgrounds; `accent-fg` (near-white) is text on accent fills.
+- **Prompt Blue** (`accent-blue`, `#003cdf` / `#7ea4ff`): links, the selected question row, focus rings, the current page in the guide navigation, and the first line of the hero heading. The wordmark uses its own near-identical `#003ec7` in light mode. `accent-soft` (`#e8edff` / `#182238`) is the faint wash behind highlighted diagram nodes.
+
+### Secondary
+- **Sage** (`sage-bg` `#d3dcd0` / `#1e2820`, with `sage-ink` `#42543f` / `#a4c39f`): section tags, step numbers, and small badges. `sage-link` (`#4e644b` / `#a4c39f`) marks a successful copy and an occasional secondary link.
 
 ### Neutral
-- **Paper** (`bg` `oklch(99% 0.002 240)`): the body background. A true near-white at near-zero chroma — not a warm cream. **Subtle Paper** (`bg-sub` `oklch(97.5%)`) backs nav-hover, tags, and step circles.
-- **Card White** (`surface` `oklch(100% 0 0)`): pure white for cards, the nav pill, and inputs, lifted one tonal step above Paper.
-- **Ink** (`fg` `oklch(18% 0.012 250)`): primary text and the primary-button fill. **Soft Ink** (`fg-soft` `oklch(32%)`): secondary prose and sub-headings. **Muted** (`oklch(54%)`) and **Muted-2** (`oklch(53%)`, darkened to clear AA where it carries comment/cell text): labels, captions, and tertiary metadata.
-- **Hairline** (`border` `oklch(92%)`, `border-2` `oklch(95%)`, `border-hover` `oklch(85%)`): 1px dividers, card outlines, and the grid lines between how-it-works steps.
+- **Paper** (`bg-paper`, `#f5f5f2` / `#111316`): the page background, and the fill of the selected row and cost cards.
+- **Surface** (`bg-surface`, `#ecebe7` / `#181b20`): cards, question rows, prompt boxes, and table headers. `models.css` shifts it slightly and adds its own `bg-card`.
+- **Ink** (`ink-primary`, `#080a09` / `#f2f3f0`): headings, card titles, and the dark button. **Body Ink** (`ink-body`, `#525653` / `#b1b6b3`): prose. **Muted Ink** (`ink-muted`, `#626862` / `#9da39f`): captions and small metadata.
+- **Rule** (`rule-color`, `#dededa` / `#32363b`): section dividers and table lines. Cards use `card-border`, a 9% black or 12% white hairline.
+- **Chip, Code, and FAQ fills** (`chip-bg`, `code-bg`, `faq-bg`): one-step tints of the paper for the install command, inline code, and FAQ rows.
+- **Warn** (`#854604` / `#ffc481`): cautionary text only.
 
-### Tertiary — Terminal sub-palette
-A self-contained dark surface palette used only inside the terminal demo, so the live run reads like a real ANSI shell: `term-bg` `oklch(20%)`, `term-fg` `oklch(94%)`, with syntax roles **green** (`oklch(78% 0.15 150)`, prompt user / ok), **cyan** (host / keys), **yellow** (path / warn), **blue** (links), **pink** (sigil). `success` (`oklch(50% 0.15 152)`) and `warn` (`oklch(54% 0.13 75)`) carry status outside the terminal, tuned dark enough to read as AA body text in the comparison table (dark theme keeps the brighter values).
+### Dark panels
+These stay dark in both themes.
+- **Terminal:** `term-bg` `#0b0d11`, `term-ink` `#d4d7d6`, `term-muted` `#999f9b`, with `#82aaff` for prompts and links and `#9bb896` for success.
+- **Teams band:** `team-bg` `#0b0e1c` across the full width, with its own headline, body, tag, and button colors.
 
 ### Named Rules
-**The One Voice Rule.** Prompt Blue is the only saturated color outside the terminal. It appears on a small fraction of any screen; its rarity is what makes it read as "look here." Never introduce a second accent hue to add interest — add it with weight, size, or a number instead.
+**The One Action Color Rule.** Prompt Blue marks what you can act on, what is selected, and one phrase in the hero. Sage only labels and confirms. There is no third accent hue; add emphasis with size, weight, or a number instead.
 
-**The True-White-Not-Cream Rule.** The body background is `oklch(99% 0.002 240)` — near-zero chroma, faintly cool. It is never warmed toward beige/sand/paper-cream. Warmth is not this brand's voice.
+**The Quiet Paper Rule.** The page background is `#f5f5f2`: off-white with a trace of warmth. Don't whiten it to `#fff`, and don't push it further toward beige or cream.
 
-## 3. Typography
+## Typography
 
-**Display / Body Font:** the OS system stack — `-apple-system, BlinkMacSystemFont, 'SF Pro Display'/'SF Pro Text', 'Inter', system-ui, sans-serif`. No webfonts are loaded; the page renders in the reader's native UI font.
-**Label / Mono Font:** `ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace`.
+**Display and Body Font:** `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`
+**Mono Font:** `ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace`
 
-**Character:** one neutral sans does all structural work (headings, body, buttons, data) with weight and size carrying the hierarchy; the monospace is a distinct second voice reserved for anything that is or describes machine output — terminal text, section kickers, tags, stat units, step indices. The contrast between "human prose in the system sans" and "machine facts in mono" is the core typographic idea. Display weight is a restrained 600 (never a hairline display weight); negative tracking tightens large headings (`-0.022em` to `-0.032em`).
+No webfonts are loaded. The names after the first two are fallbacks for other systems, so Macs show the Apple system font.
+
+**Character:** one neutral sans carries headings, prose, and controls. The mono is a second voice for anything a machine printed or a reader will type.
 
 ### Hierarchy
-- **Display** (600, `clamp(34px, 5.4vw, 68px)`, lh 1.05, tracking −0.032em): the hero `h1` only. `text-wrap: pretty`, hyphenation on, to survive long compound words at narrow widths.
-- **Headline** (600, `clamp(28px, 3.2vw + 6px, 42px)`, lh 1.08, tracking −0.026em): section titles (`.s__title`).
-- **Title** (600, 19px / 16px, tracking −0.014em): step titles and feature-card `h3`s.
-- **Body** (400, `clamp(15px, 0.92vw + 12px, 16.5px)`, lh 1.55): all prose. Constrained to **58–60ch** (`.hero__sub`, `.s__sub`) so the measure stays readable.
-- **Label** (mono, 500, 11.5px, uppercase, tracking +0.09em, Prompt Blue): the section kicker (`.s__eyebrow`). Also drives tags (11px) and stat labels.
-- **Stat number** (600, 26px display, tracking −0.02em, `tabular-nums`): the hero metrics, with a smaller muted unit suffix.
+- **Display** (400, `clamp(34px, 5vw, 52px)`, line height 1.12, tracking −0.036em): the homepage heading. Its first line is Prompt Blue, its second Ink. It gets smaller below 820px.
+- **Headline** (400, 28px/36px, tracking −0.02em; 24px/30px on phones): homepage section headings.
+- **Guide title** (500, `clamp(36px, 4.2vw, 54px)`, tracking −0.045em): the `h1` on Setup, Machines, and Compare. Their `h2` is 28px at 500. The Models title is 42px at 400.
+- **Title** (500, 15px/22px): card and step titles.
+- **Body** (400, 16px/24px): prose. Text inside cards is 14px/20px.
+- **Label** (400, 14px/20px, sentence case): section tags and navigation links.
+- **Mono** (400, 12–14px): terminals, commands, paths, inline code, and table figures. The 11px scope line above each question is mono too.
 
 ### Named Rules
-**The Two-Voice Rule.** The system sans is for humans; the monospace is for machines and metadata. A label that names a number, a command, a tag, or a file is mono. Don't blur the line by setting prose in mono "to look technical," or metadata in the sans.
+**The Two-Voice Rule.** The system sans is for people; the monospace is for machine output, commands, paths, and measured figures. Don't set prose in mono to look technical.
 
-**The One-Kicker Rule.** The mono Prompt-Blue kicker labels a section **once**, as a deliberate wayfinding system — never stacked with a second eyebrow, never used decoratively mid-section. It earns its place because it doubles as the page's machine-voice motif, not because "landing pages put text above headings."
+**The Light Headline Rule.** Large headings get their weight from size and tight tracking, not from bold. Homepage headings are 400 and guide headings 500.
 
-**The Earned-Kicker Rule.** A kicker only appears when it adds a frame the heading does not already carry (e.g. "How it works", "How it compares", "Who it's for"). When the heading already names the topic ("38 subcommands. One binary.", "Search from any terminal…", "Common questions."), the kicker is dropped — its presence must mean something, not scaffold every section. As of this writing the kicker rides 7 of 10 sections, deliberately skipping the three reference sections whose headings are self-labeling. An eyebrow on *every* section is the AI-grammar tell this rule exists to prevent.
+**The One Tag Rule.** A section gets at most one sage tag above its heading, and never a second eyebrow with it.
 
-## 4. Elevation
+The older blue uppercase mono kicker (`.s__eyebrow`) survives only inside the homepage's Reference panels. Don't use it in new sections.
 
-Flat by default; shadow earns its place. Surfaces are distinguished by 1px hairline borders and one-step tonal tints (`Paper` → `Subtle Paper` → `Card White`), not by ambient shadow. Two things are allowed to lift off the page, and both are meaningful: the **hero terminal**, whose deep layered shadow marks it as the page's primary evidence object, and **interactive cards**, which raise a soft shadow and translate −1px on hover to confirm they respond. Depth is a signal here, never a default texture.
+## Layout
+
+- **Homepage:** a centered reading column up to 988px, with the header up to 1200px. The hero is centered; every other section is left-aligned with a lead of about 540–620px. Sections sit 118–120px apart, and Lookup and Setup open with a hairline.
+- **Paired sections:** short cards on the left and a dark panel on the right, in two nearly equal columns with a 32px gap. They stack at 820px.
+- **Guides:** a content column plus a 260px "On this page" column that stays in view, up to 1200px in total. Below 960px the contents list becomes a bar under the header.
+- **Models:** the same idea at 1120px, with a 220px contents column.
+- **Depth on demand:** long reference material sits in closed `<details class="surface">` panels near the end of the homepage.
+
+## Elevation & Depth
+
+Flat by default. Surfaces are told apart by hairlines and one-step tints, not by ambient shadow.
 
 ### Shadow Vocabulary
-- **Terminal** (`--shadow-terminal`: `0 1px 1px / 0 10px 30px / 0 28px 60px` stacked, ~0.04–0.10 alpha light, heavier in dark): the single hero object. Reserved for the terminal demo.
-- **Card hover** (`--shadow-card-hover`: `0 4px 14px oklch(20% 0.012 250 / 0.06)`): appears only on `:hover` of feature cards, paired with `translateY(-1px)`.
-- **Modal** (`--shadow-modal`): for the mobile menu / overlays.
+- **Evidence** (`--shadow-terminal`: `0 16px 40px rgb(0 0 0 / 14%)`): terminals, the answer panel, the install code card, and the videos.
+- **Card hover** (`--shadow-card-hover`: `0 4px 14px oklch(20% 0.012 250 / 0.06)`): only on hover, on feature cards in the Reference panels, with a 1px lift.
 
 ### Named Rules
-**The Flat-At-Rest Rule.** Cards, panels, tags, and inputs are flat with a hairline border until the user interacts. A resting surface with a drop shadow is a bug. The only standing exception is the terminal demo, because it is the literal subject of the page.
+**The Flat-At-Rest Rule.** Cards, tags, rows, and tables are flat. Only evidence (terminals, the code card, the videos) carries a shadow at rest.
 
-## 5. Components
+## Shapes
 
-Precise and restrained: tight radii (`r-xs` 4px on inline/tiny chrome → `r-xl` 20px, with interactive controls unified on `r-sm` 6px), hairline 1px borders, monospace metadata, quiet at rest and reactive on hover/focus. Same shapes everywhere; consistency is the point.
+Corners are small and tied to size: 4px for inline code, 6px for buttons, tags, and FAQ rows, 8px for the install command, 10px for cards, rows, and guide tables, 12px for terminals and cost cards, and 14px for the largest panels. Terminals add a 6px translucent border that reads as a frame. Square brackets drawn in hairlines mark the quoted answer inside a terminal. Fully round pills remain only in the Reference panels.
+
+## Components
 
 ### Buttons
-- **Shape:** `r-sm` (6px) radius — shared with small buttons, nav links, and icon chrome so every interactive control reads as one family — `display: inline-flex`, 7px icon gap, weight 500, 14px, slight negative tracking.
-- **Primary:** Ink fill (`fg`) with Paper text — the inverted, highest-emphasis action; hover lightens to `btn-primary-hover` (`oklch(28%)`).
-- **Accent:** Prompt-Blue fill with `accent-fg` text; hover → `accent-hover`. Used for the single most important conversion ("Get started").
-- **Ghost:** transparent with a 1px `border`, Ink text; hover fills `bg-sub` and shifts the border to `border-hover`.
-- **Press:** all buttons translate +0.5px on `:active` (a 60ms tactile dip). Icons are inline 14px SVG.
+- **Dark:** Ink fill with Paper text, 36px high, 6px radius, 14px at weight 400. It is the main action. It moves down 1px when pressed.
+- **Team:** the same shape in the Teams band's own colors.
+- **Text links with arrows:** secondary actions. The arrow slides 3px on hover.
+- **Copy buttons:** small and hairline-bordered, placed at the top right of the block they copy.
 
-### Tags / Chips
-- **Style:** mono 11px, Muted text on `bg-sub`, 1px `border`, pill radius (999px), 3px 7px padding. Used for capability tags under how-it-works steps. Static, non-interactive.
+### Tags
+- Sage fill, sage ink, 6px radius, 3px 8px padding, sentence case. Static. The Teams band uses `tag-team`.
 
-### Cards / Containers
-- **Feature card:** Card White on a 1px `border`, 14px radius (`r-lg`), ~22px padding. Hover → `border-hover` + Card-hover shadow + `translateY(-1px)`. A 32px tinted icon tile (Prompt-Blue glyph on `bg-sub`) leads each.
-- **How-it-works steps:** three equal cells in a single bordered container, separated by 1px grid lines (`gap: 1px` over a `border` background) rather than gaps — a ledger-grid look. Each step leads with a numbered mono index in a 22px circle.
+### Cards and rows
+- **Card:** Surface fill, hairline border, 10px radius, 14–18px padding, with a 15px title over 14px text. Setup steps add a 24px sage number tile.
+- **Cost card:** Paper fill and a 12px radius, led by a large light figure.
+- **FAQ row:** a `<details>` on the FAQ tint with a plus or minus sign and no border.
 
-### Navigation
-- **Style:** sticky, translucent `nav-bg` with `backdrop-filter: saturate(140%) blur(10px)`; a bottom hairline appears only once scrolled (`.is-scrolled`). Links are Muted, 14px, `r-sm` (6px) radius, filling `bg-sub` and going to Ink on hover. The brand mark is a 22px Ink rounded square with a mono `s` glyph. Collapses to a menu button below the `md` breakpoint; the theme toggle sits inline (icon) on desktop and full-width labeled in the mobile menu.
+### Question showcase (signature component)
+- Four question rows on the left and one dark answer panel on the right. The selected row turns to Paper with a Prompt Blue border and a short blue line that joins it to the panel. Below 860px each answer opens under its question.
 
 ### Terminal (signature component)
-- The hero's right column: a dark `term-bg` card, 14px radius, deep layered shadow, traffic-light dots, a centered mono title, and a typed body using the ANSI sub-palette with a blinking caret. This is the brand's primary proof device — a real `scribe` run, not a screenshot mockup. Min-height 340px so layout doesn't jump as lines type in.
+- A dark panel with a muted title, small chips at the top right, a blue prompt, and a bracketed answer. It shows a real scribe lookup or run; label it when an example is illustrative. The window bar with three dots appears only in the Reference panels.
 
-### Knowledge-graph backdrop (signature component)
-- A fixed full-viewport `<canvas>` at `z-index: 0`, opacity ~0.62, masked with a vertical fade + side feather so it breathes near nav and footer and keeps focus on the content column. Nodes/edges use the `--graph-*` Prompt-Blue rgba tokens. Reduced-motion lowers its opacity and (per JS) should not animate.
+### Tables
+- **Guides:** `.table-scroll` draws the border and 10px radius and scrolls sideways. The cells carry the space: 12px 16px, or 10px on small screens. The wrapper has no padding on purpose, so header fills and row lines reach the border.
+- **Models:** `.data-table` inside `.table-card`, with mono figures aligned right. Rows become stacked blocks on phones.
 
-## 6. Do's and Don'ts
+### Navigation
+- Plain 14px links, with an underline that grows from the left on hover, and a 34px theme button. The header scrolls away on the homepage and stays in view on the Setup, Machines, and Compare pages, where the current page is Prompt Blue at weight 600.
+
+### Footer engraving
+- A wide engraved illustration closes every page. It blends into the paper in light mode and is inverted and dimmed in dark mode.
+
+## Do's and Don'ts
 
 ### Do:
-- **Do** keep Prompt Blue as the only saturated color outside the terminal — spend it on state, links, and one emphasized word, never as fill-for-interest. (The One Voice Rule.)
-- **Do** set every number, command, tag, file path, and label in the monospace voice with `tabular-nums`. Receipts are the brand. (The Two-Voice Rule.)
-- **Do** keep surfaces flat with 1px hairline borders at rest; let only the terminal and hover states carry shadow. (The Flat-At-Rest Rule.)
-- **Do** hold body prose to 58–75ch and lead large headings with `text-wrap: pretty`/`balance` and negative tracking (−0.022em to −0.032em).
-- **Do** keep the body background a near-zero-chroma cool white (`oklch(99% 0.002 240)`); carry both themes through every contrast check.
-- **Do** add a visible, non-color-only `:focus-visible` ring to every interactive element (this is the one place the shipped CSS is currently silent — see audit).
+- **Do** use the tokens in `site/public/site.css`; every page loads it. Define a new color as a `light-dark()` pair there.
+- **Do** keep Prompt Blue for links, selection, focus, and the one hero phrase.
+- **Do** set commands, paths, terminal output, and table figures in mono, with `tabular-nums` where figures line up.
+- **Do** keep the global `:focus-visible` ring (2px Prompt Blue, 3px offset) on every interactive element.
+- **Do** keep prose columns narrow: about 540–640px for homepage and section leads.
+- **Do** check both themes for WCAG 2.2 AA contrast, and check the layout at phone width.
 
 ### Don't:
-- **Don't** ship the **generic SaaS template**: no gradient hero, no three identical icon+heading+text cards as the whole story, no pricing-tier grid, no big-number hero-metric block as decoration, no "Trusted by" logo wall.
-- **Don't** drift into **AI-startup slop**: no purple/violet gradients, no decorative glassmorphism, no emoji bullets, and **never** `background-clip: text` gradient text. Emphasis comes from weight, size, or the accent — one solid color.
-- **Don't** go **corporate/enterprise**: no stock-photo people, no navy-and-gold, no buzzword soup, no formal distance from a technical reader.
-- **Don't** go **over-designed editorial**: no display-serif + italic drop caps + broadsheet grid. scribe is a tool, not a magazine.
-- **Don't** warm the neutrals toward cream/sand/beige, or introduce a second accent hue. Tint stays faintly cool toward `hue 250`.
-- **Don't** put a drop shadow on a resting card, stack a second eyebrow above the mono kicker, or set prose in mono "to look technical."
-- **Don't** use `border-left`/`border-right` greater than 1px as a colored accent stripe on cards, callouts, or list items.
+- **Don't** ship the generic SaaS template: no gradient hero, identical icon cards, decorative hero metrics, or logo wall.
+- **Don't** drift into AI-startup slop: no purple gradients, glassmorphism, emoji bullets, or `background-clip: text`.
+- **Don't** go corporate: no stock photography, navy-and-gold, or buzzwords. The dark Teams band is the one navy surface.
+- **Don't** go over-designed editorial: no display serif, drop caps, or broadsheet grid.
+- **Don't** add a third accent hue, whiten the page to `#fff`, or warm it into cream.
+- **Don't** put a shadow on a resting card, or use a colored side stripe on cards, callouts, or list items.

@@ -205,12 +205,13 @@ in two repo-root files:
   terminal-dwelling developers), the "technical, honest, understated" voice,
   anti-references (no SaaS template / AI slop / corporate / over-designed
   editorial), and the WCAG 2.2 AA target. Read before changing site copy or IA.
-- **`DESIGN.md`** (+ `.impeccable/design.json` sidecar) — visual: the OKLCH
-  token system, "Prompt Blue" single-accent rule, system-native type, the
-  flat-at-rest elevation rule, and named do's/don'ts. Read before changing site
-  CSS/components so the dual light/dark themes stay on-brand.
+- **`DESIGN.md`** (+ `.impeccable/design.json` sidecar) — visual: the hex
+  `light-dark()` tokens in `site.css`, Prompt Blue as the only action color with
+  sage for labels, system-native type, the flat-at-rest elevation rule, and named
+  do's/don'ts. Read before changing site CSS/components so the dual light/dark
+  themes stay on-brand, and update it when the CSS changes.
 
-Both scope **only** `site/public/index.html`, not the Go CLI. Keep claims on the
+Both cover the pages under `site/public/`, not the Go CLI. Keep claims on the
 page backed by a concrete number/command (receipts over adjectives).
 
 ---

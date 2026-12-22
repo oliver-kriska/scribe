@@ -1,200 +1,388 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-06-23T00:00:00Z",
+  "generatedAt": "2026-12-22T00:00:00Z",
   "title": "Design System: scribe",
   "extensions": {
     "colorMeta": {
-      "accent": {
+      "accent-blue": {
         "role": "primary",
         "displayName": "Prompt Blue",
-        "canonical": "oklch(55% 0.18 255)",
-        "darkValue": "oklch(70% 0.16 255)",
+        "canonical": "#003cdf",
+        "darkValue": "#7ea4ff",
         "tonalRamp": [
-          "oklch(22% 0.10 255)",
-          "oklch(32% 0.14 255)",
-          "oklch(42% 0.17 255)",
-          "oklch(49% 0.18 255)",
-          "oklch(55% 0.18 255)",
-          "oklch(66% 0.16 255)",
-          "oklch(80% 0.10 255)",
-          "oklch(94% 0.04 255)"
+          "oklch(15% 0.081 264)",
+          "oklch(26% 0.140 264)",
+          "oklch(38% 0.205 264)",
+          "oklch(49% 0.237 264)",
+          "oklch(61% 0.189 264)",
+          "oklch(72% 0.145 264)",
+          "oklch(84% 0.097 264)",
+          "oklch(95% 0.053 264)"
         ]
       },
-      "fg": {
-        "role": "neutral",
-        "displayName": "Ink",
-        "canonical": "oklch(18% 0.012 250)",
+      "sage-bg": {
+        "role": "secondary",
+        "displayName": "Sage",
+        "canonical": "#d3dcd0",
+        "darkValue": "#1e2820",
         "tonalRamp": [
-          "oklch(14% 0.012 250)",
-          "oklch(18% 0.012 250)",
-          "oklch(28% 0.014 250)",
-          "oklch(40% 0.013 250)",
-          "oklch(54% 0.012 250)",
-          "oklch(72% 0.008 250)",
-          "oklch(88% 0.005 250)",
-          "oklch(97% 0.003 250)"
+          "oklch(15% 0.003 138)",
+          "oklch(26% 0.006 138)",
+          "oklch(38% 0.008 138)",
+          "oklch(49% 0.010 138)",
+          "oklch(61% 0.013 138)",
+          "oklch(72% 0.015 138)",
+          "oklch(84% 0.018 138)",
+          "oklch(95% 0.011 138)"
         ]
       },
-      "bg": {
+      "sage-ink": {
+        "role": "secondary",
+        "displayName": "Sage Ink",
+        "canonical": "#42543f",
+        "darkValue": "#a4c39f",
+        "tonalRamp": [
+          "oklch(15% 0.014 141)",
+          "oklch(26% 0.025 141)",
+          "oklch(38% 0.037 141)",
+          "oklch(49% 0.037 141)",
+          "oklch(61% 0.029 141)",
+          "oklch(72% 0.023 141)",
+          "oklch(84% 0.015 141)",
+          "oklch(95% 0.008 141)"
+        ]
+      },
+      "bg-paper": {
         "role": "neutral",
         "displayName": "Paper",
-        "canonical": "oklch(99% 0.002 240)",
-        "darkValue": "oklch(14% 0.012 250)",
+        "canonical": "#f5f5f2",
+        "darkValue": "#111316",
         "tonalRamp": [
-          "oklch(14% 0.012 250)",
-          "oklch(20% 0.014 250)",
-          "oklch(32% 0.014 250)",
-          "oklch(54% 0.012 250)",
-          "oklch(85% 0.007 250)",
-          "oklch(95% 0.004 250)",
-          "oklch(97.5% 0.003 250)",
-          "oklch(99% 0.002 240)"
+          "oklch(15% 0.001 106)",
+          "oklch(26% 0.001 106)",
+          "oklch(38% 0.002 106)",
+          "oklch(49% 0.002 106)",
+          "oklch(61% 0.002 106)",
+          "oklch(72% 0.003 106)",
+          "oklch(84% 0.003 106)",
+          "oklch(95% 0.004 106)"
+        ]
+      },
+      "bg-surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#ecebe7",
+        "darkValue": "#181b20",
+        "tonalRamp": [
+          "oklch(15% 0.001 95)",
+          "oklch(26% 0.002 95)",
+          "oklch(38% 0.002 95)",
+          "oklch(49% 0.003 95)",
+          "oklch(61% 0.004 95)",
+          "oklch(72% 0.004 95)",
+          "oklch(84% 0.005 95)",
+          "oklch(95% 0.005 95)"
+        ]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#080a09",
+        "darkValue": "#f2f3f0",
+        "tonalRamp": [
+          "oklch(15% 0.004 165)",
+          "oklch(26% 0.004 165)",
+          "oklch(38% 0.003 165)",
+          "oklch(49% 0.003 165)",
+          "oklch(61% 0.002 165)",
+          "oklch(72% 0.002 165)",
+          "oklch(84% 0.001 165)",
+          "oklch(95% 0.001 165)"
+        ]
+      },
+      "ink-body": {
+        "role": "neutral",
+        "displayName": "Body Ink",
+        "canonical": "#525653",
+        "darkValue": "#b1b6b3",
+        "tonalRamp": [
+          "oklch(15% 0.002 154)",
+          "oklch(26% 0.004 154)",
+          "oklch(38% 0.006 154)",
+          "oklch(49% 0.007 154)",
+          "oklch(61% 0.005 154)",
+          "oklch(72% 0.004 154)",
+          "oklch(84% 0.003 154)",
+          "oklch(95% 0.001 154)"
         ]
       },
       "term-bg": {
         "role": "tertiary",
-        "displayName": "Terminal Slate",
-        "canonical": "oklch(20% 0.014 250)",
+        "displayName": "Terminal",
+        "canonical": "#0b0d11",
         "tonalRamp": [
-          "oklch(16% 0.014 250)",
-          "oklch(20% 0.014 250)",
-          "oklch(24% 0.014 250)",
-          "oklch(30% 0.014 250)",
-          "oklch(44% 0.013 250)",
-          "oklch(64% 0.010 240)",
-          "oklch(82% 0.007 240)",
-          "oklch(94% 0.005 240)"
+          "oklch(15% 0.009 264)",
+          "oklch(26% 0.008 264)",
+          "oklch(38% 0.007 264)",
+          "oklch(49% 0.006 264)",
+          "oklch(61% 0.005 264)",
+          "oklch(72% 0.004 264)",
+          "oklch(84% 0.003 264)",
+          "oklch(95% 0.002 264)"
         ]
       },
-      "success": { "role": "tertiary", "displayName": "Status Green", "canonical": "oklch(50% 0.15 152)", "darkValue": "oklch(72% 0.14 152)" },
-      "warn": { "role": "tertiary", "displayName": "Status Amber", "canonical": "oklch(54% 0.13 75)", "darkValue": "oklch(78% 0.16 75)" }
+      "team-bg": {
+        "role": "tertiary",
+        "displayName": "Teams Band",
+        "canonical": "#0b0e1c",
+        "tonalRamp": [
+          "oklch(15% 0.026 274)",
+          "oklch(26% 0.027 274)",
+          "oklch(38% 0.023 274)",
+          "oklch(49% 0.020 274)",
+          "oklch(61% 0.016 274)",
+          "oklch(72% 0.012 274)",
+          "oklch(84% 0.009 274)",
+          "oklch(95% 0.005 274)"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Warn",
+        "canonical": "#854604",
+        "darkValue": "#ffc481",
+        "tonalRamp": [
+          "oklch(15% 0.035 57)",
+          "oklch(26% 0.062 57)",
+          "oklch(38% 0.090 57)",
+          "oklch(49% 0.105 57)",
+          "oklch(61% 0.083 57)",
+          "oklch(72% 0.064 57)",
+          "oklch(84% 0.043 57)",
+          "oklch(95% 0.023 57)"
+        ]
+      }
     },
     "typographyMeta": {
-      "display": { "displayName": "Display", "purpose": "Hero h1 only. System sans at weight 600, tight negative tracking." },
-      "headline": { "displayName": "Headline", "purpose": "Section titles (.s__title)." },
-      "title": { "displayName": "Title", "purpose": "Step titles and feature-card headings." },
-      "body": { "displayName": "Body", "purpose": "All prose, held to 58-75ch." },
-      "label": { "displayName": "Mono Kicker / Label", "purpose": "Section kickers, tags, stat labels, all machine-voice metadata. Monospace, uppercase, tracked." }
+      "display": {
+        "displayName": "Display",
+        "purpose": "Homepage heading only. Light weight, tight tracking."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Homepage section headings."
+      },
+      "guide-title": {
+        "displayName": "Guide title",
+        "purpose": "The h1 on Setup, Machines, and Compare."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card and step titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose. Text inside cards is 14px/20px."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Section tags and navigation links, in sentence case."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Terminals, commands, paths, inline code, and table figures."
+      }
     },
     "shadows": [
-      { "name": "shadow-terminal", "value": "0 1px 1px oklch(20% 0.012 250 / 0.04), 0 10px 30px oklch(20% 0.012 250 / 0.10), 0 28px 60px oklch(20% 0.012 250 / 0.08)", "purpose": "The hero terminal only — marks the page's primary evidence object." },
-      { "name": "shadow-card-hover", "value": "0 4px 14px oklch(20% 0.012 250 / 0.06)", "purpose": "Appears on feature-card :hover, paired with translateY(-1px)." },
-      { "name": "shadow-modal", "value": "0 8px 24px oklch(20% 0.012 250 / 0.08), 0 1px 2px oklch(20% 0.012 250 / 0.04)", "purpose": "Mobile menu / overlay surfaces." }
+      {
+        "name": "shadow-terminal",
+        "value": "0 16px 40px rgb(0 0 0 / 14%)",
+        "purpose": "Terminals, the answer panel, the install code card, and the videos."
+      },
+      {
+        "name": "shadow-card-hover",
+        "value": "0 4px 14px oklch(20% 0.012 250 / 0.06)",
+        "purpose": "Feature cards in the Reference panels, on hover only."
+      }
     ],
     "motion": [
-      { "name": "ease-reveal", "value": "cubic-bezier(0.2, 0.6, 0.2, 1)", "purpose": "Scroll-reveal opacity/transform (0.7s). Disabled under prefers-reduced-motion." },
-      { "name": "ease-standard", "value": "cubic-bezier(0.4, 0, 0.2, 1)", "purpose": "Theme view-transition crossfade (320ms) and default state transitions." },
-      { "name": "press", "value": "transform 60ms ease", "purpose": "Button :active +0.5px tactile dip." }
+      {
+        "name": "arrow-move",
+        "value": "transform 160ms ease-out",
+        "purpose": "Arrow slides 3px on link hover."
+      },
+      {
+        "name": "nav-underline",
+        "value": "transform 180ms ease-out",
+        "purpose": "Navigation underline grows from the left."
+      },
+      {
+        "name": "answer-panel",
+        "value": "opacity 180ms ease-out",
+        "purpose": "Answer panel crossfade in the question showcase."
+      },
+      {
+        "name": "press",
+        "value": "transform 120ms ease-out",
+        "purpose": "Buttons move down 1px when pressed."
+      }
     ],
     "breakpoints": [
-      { "name": "md", "value": "880px", "purpose": "Nav collapses to menu button; hero grid stacks to one column." },
-      { "name": "sm", "value": "560px", "purpose": "Hero h1 clamp drops; feature/audience grids go single column." }
+      {
+        "name": "guide-contents",
+        "value": "959px",
+        "purpose": "Guides become one column and the contents list becomes a bar."
+      },
+      {
+        "name": "showcase",
+        "value": "859px",
+        "purpose": "Answers open under their question."
+      },
+      {
+        "name": "pairs",
+        "value": "820px",
+        "purpose": "Paired homepage sections stack."
+      },
+      {
+        "name": "phone",
+        "value": "760px",
+        "purpose": "Smaller headings; secondary navigation and the install command are hidden."
+      },
+      {
+        "name": "guide-phone",
+        "value": "540px",
+        "purpose": "Tighter guide margins and wrapped code blocks."
+      }
     ],
     "themes": {
-      "strategy": "data-theme attribute on :root with prefers-color-scheme fallback; no-FOUC bootstrap script; view-transition crossfade on toggle.",
-      "light": "Paper oklch(99%) bg, Ink oklch(18%) text, accent oklch(55% 0.18 255).",
-      "dark": "oklch(14%) bg, oklch(96%) text, accent brightened to oklch(70% 0.16 255)."
+      "strategy": "light-dark() token pairs in site.css, driven by color-scheme; data-theme on :root overrides the system setting.",
+      "light": "Paper #f5f5f2, Ink #080a09, Prompt Blue #003cdf.",
+      "dark": "Paper #111316, Ink #f2f3f0, Prompt Blue #7ea4ff. Terminals and the Teams band stay dark in both themes."
     }
   },
   "components": [
     {
-      "name": "Primary Button",
+      "name": "Dark Button",
       "kind": "button",
-      "refersTo": "button-primary",
-      "description": "Highest-emphasis inverted action: Ink fill, Paper text.",
-      "html": "<button class=\"ds-btn ds-btn-primary\">Get started</button>",
-      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 15px; border-radius: 6px; border: 1px solid transparent; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-weight: 500; font-size: 14px; letter-spacing: -0.005em; cursor: pointer; transition: transform .06s ease, background .15s, border-color .15s; } .ds-btn:active { transform: translateY(0.5px); } .ds-btn:focus-visible { outline: 2px solid oklch(55% 0.18 255); outline-offset: 2px; } .ds-btn-primary { background: oklch(18% 0.012 250); color: oklch(99% 0.002 240); } .ds-btn-primary:hover { background: oklch(28% 0.014 250); }"
+      "refersTo": "button-dark",
+      "description": "The main action: Ink fill, Paper text.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Try it on one repo</a>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; box-sizing: border-box; padding: 8px 14px; border-radius: 6px; font: 400 14px/20px var(--font-sans); background: var(--ink-primary); color: var(--bg-paper); text-decoration: none; transition: transform 120ms ease-out; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; }"
     },
     {
-      "name": "Accent Button",
-      "kind": "button",
-      "refersTo": "button-accent",
-      "description": "Single most-important conversion. Prompt-Blue fill.",
-      "html": "<button class=\"ds-btn ds-btn-accent\">Install scribe</button>",
-      "css": ".ds-btn-accent { background: oklch(55% 0.18 255); color: oklch(99% 0 0); } .ds-btn-accent:hover { background: oklch(49% 0.18 255); }"
-    },
-    {
-      "name": "Ghost Button",
-      "kind": "button",
-      "refersTo": "button-ghost",
-      "description": "Secondary action: hairline border, fills on hover.",
-      "html": "<button class=\"ds-btn ds-btn-ghost\">View on GitHub</button>",
-      "css": ".ds-btn-ghost { background: transparent; color: oklch(18% 0.012 250); border-color: oklch(92% 0.005 250); } .ds-btn-ghost:hover { background: oklch(97.5% 0.003 250); border-color: oklch(85% 0.007 250); }"
-    },
-    {
-      "name": "Section Kicker",
-      "kind": "custom",
-      "refersTo": "label",
-      "description": "The mono Prompt-Blue wayfinding kicker above a section title. One per section, never decorative.",
-      "html": "<span class=\"ds-kicker\">How it works</span>",
-      "css": ".ds-kicker { display: inline-flex; align-items: center; gap: 8px; font-family: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.09em; color: oklch(55% 0.18 255); font-weight: 500; } .ds-kicker::before { content: ''; width: 14px; height: 1px; background: oklch(55% 0.18 255); opacity: 0.55; }"
-    },
-    {
-      "name": "Tag",
+      "name": "Section Tag",
       "kind": "chip",
       "refersTo": "tag",
-      "description": "Mono capability tag under how-it-works steps. Static, pill-shaped.",
-      "html": "<span class=\"ds-tag\">ccrider FTS5</span>",
-      "css": ".ds-tag { font-family: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size: 11px; color: oklch(54% 0.012 250); padding: 3px 7px; background: oklch(97.5% 0.003 250); border: 1px solid oklch(92% 0.005 250); border-radius: 999px; letter-spacing: 0.01em; }"
+      "description": "One per section, above the heading. Static.",
+      "html": "<span class=\"ds-tag\">In practice</span>",
+      "css": ".ds-tag { display: inline-block; font: 400 14px/20px var(--font-sans); color: var(--sage-ink); background: var(--sage-bg); padding: 3px 8px; border-radius: 6px; }"
     },
     {
-      "name": "Feature Card",
+      "name": "Card",
       "kind": "card",
-      "refersTo": "feature-card",
-      "description": "Flat-at-rest card; lifts on hover. Leads with a tinted Prompt-Blue icon tile.",
-      "html": "<article class=\"ds-feature\"><span class=\"ds-feature-icon\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg></span><h3>Cross-project memory</h3><p>Decisions and solved bugs live in <strong>one KB</strong>, not siloed per repo.</p></article>",
-      "css": ".ds-feature { background: oklch(100% 0 0); border: 1px solid oklch(92% 0.005 250); border-radius: 14px; padding: 22px 22px 24px; display: flex; flex-direction: column; gap: 10px; transition: border-color .18s ease, transform .18s ease, box-shadow .18s ease; } .ds-feature:hover { border-color: oklch(85% 0.007 250); box-shadow: 0 4px 14px oklch(20% 0.012 250 / 0.06); transform: translateY(-1px); } .ds-feature-icon { width: 32px; height: 32px; border-radius: 6px; background: oklch(97.5% 0.003 250); border: 1px solid oklch(92% 0.005 250); display: grid; place-items: center; color: oklch(55% 0.18 255); } .ds-feature-icon svg { width: 16px; height: 16px; } .ds-feature h3 { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 16px; font-weight: 600; letter-spacing: -0.012em; margin: 0; color: oklch(18% 0.012 250); } .ds-feature p { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: oklch(54% 0.012 250); font-size: 14px; line-height: 1.55; margin: 0; } .ds-feature p strong { color: oklch(32% 0.012 250); font-weight: 600; }"
+      "refersTo": "card",
+      "description": "Flat card with a short title and text.",
+      "html": "<div class=\"ds-card\"><h3>One repo or twenty</h3><p>scribe writes decisions and bug fixes into Git.</p></div>",
+      "css": ".ds-card { background: var(--bg-surface); border: 1px solid var(--card-border); border-radius: 10px; padding: 16px 18px; font-family: var(--font-sans); } .ds-card h3 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 500; color: var(--ink-primary); } .ds-card p { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: var(--ink-body); }"
     },
     {
-      "name": "Hero Eyebrow",
+      "name": "Question Row",
       "kind": "custom",
-      "refersTo": "hero-eyebrow",
-      "description": "Status pill above the hero h1 with a live-dot.",
-      "html": "<span class=\"ds-eyebrow\"><span class=\"ds-eyebrow-dot\"></span>Runs on cron &middot; <strong>$0/sync local</strong></span>",
-      "css": ".ds-eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 4px 11px 4px 6px; border: 1px solid oklch(92% 0.005 250); border-radius: 999px; background: oklch(100% 0 0); font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 12.5px; color: oklch(54% 0.012 250); } .ds-eyebrow strong { color: oklch(32% 0.012 250); font-weight: 600; } .ds-eyebrow-dot { width: 6px; height: 6px; border-radius: 50%; background: oklch(58% 0.14 152); box-shadow: 0 0 0 3px color-mix(in oklch, oklch(58% 0.14 152) 22%, transparent); margin-left: 4px; }"
+      "refersTo": "question-row",
+      "description": "Selectable question in the hero showcase. The selected row is Paper with a Prompt Blue border.",
+      "html": "<button class=\"ds-qrow\" aria-selected=\"true\"><span class=\"ds-qrow-scope\">A fix from another repo</span><span class=\"ds-qrow-q\">Why did the retry send a second email?</span></button>",
+      "css": ".ds-qrow { appearance: none; width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; background: var(--bg-surface); border: 1px solid var(--card-border); border-radius: 10px; padding: 13px 15px; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; } .ds-qrow:hover { border-color: var(--border-hover); } .ds-qrow[aria-selected=true] { background: var(--bg-paper); border-color: var(--accent-blue); } .ds-qrow:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; } .ds-qrow-scope { font: 11px/16px var(--font-mono); color: var(--ink-muted); } .ds-qrow[aria-selected=true] .ds-qrow-scope { color: var(--accent-blue); } .ds-qrow-q { font: 500 14.5px/20px var(--font-sans); color: var(--ink-primary); }"
     },
     {
-      "name": "Terminal Demo",
+      "name": "Terminal",
       "kind": "custom",
       "refersTo": "terminal",
-      "description": "Signature hero object: a real scribe run on a dark slate card with ANSI-colored output and a blinking caret. The only thing on the page allowed a deep shadow.",
-      "html": "<div class=\"ds-term\"><div class=\"ds-term-bar\"><span class=\"ds-term-dot\"></span><span class=\"ds-term-dot\"></span><span class=\"ds-term-dot\"></span><span class=\"ds-term-title\">scribe sync</span></div><div class=\"ds-term-body\"><span class=\"ds-line\"><span class=\"u\">scribe</span> sync --sessions</span><span class=\"ds-line\"><span class=\"ok\">✓</span> mined 3 sessions <span class=\"dim\">(BM25 pre-filter)</span></span><span class=\"ds-line\"><span class=\"key\">absorbed</span> 11 articles <span class=\"caret\"></span></span></div></div>",
-      "css": ".ds-term { background: oklch(20% 0.014 250); border-radius: 14px; overflow: hidden; border: 1px solid oklch(30% 0.014 250); box-shadow: 0 1px 1px oklch(20% 0.012 250 / 0.04), 0 10px 30px oklch(20% 0.012 250 / 0.10), 0 28px 60px oklch(20% 0.012 250 / 0.08); } .ds-term-bar { display: flex; align-items: center; gap: 10px; padding: 11px 14px; background: oklch(24% 0.014 250); border-bottom: 1px solid oklch(30% 0.014 250); } .ds-term-dot { width: 11px; height: 11px; border-radius: 50%; background: oklch(40% 0.01 250); } .ds-term-dot:nth-child(1) { background: oklch(62% 0.16 30); } .ds-term-dot:nth-child(2) { background: oklch(78% 0.14 90); } .ds-term-dot:nth-child(3) { background: oklch(70% 0.14 150); } .ds-term-title { flex: 1; text-align: center; color: oklch(64% 0.01 240); font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; } .ds-term-body { padding: 18px; color: oklch(94% 0.005 240); font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 13.25px; line-height: 1.65; } .ds-term-body .ds-line { display: block; white-space: pre-wrap; } .ds-term-body .u { color: oklch(78% 0.15 150); } .ds-term-body .ok { color: oklch(78% 0.15 150); } .ds-term-body .key { color: oklch(78% 0.10 220); } .ds-term-body .dim { color: oklch(64% 0.01 240); } .ds-term-body .caret { display: inline-block; width: 7px; height: 14px; background: oklch(94% 0.005 240); vertical-align: -2px; animation: ds-blink 1s steps(1, end) infinite; } @keyframes ds-blink { 50% { opacity: 0; } }"
+      "description": "Dark evidence panel with a bracketed answer.",
+      "html": "<div class=\"ds-term\"><div class=\"ds-term-muted\">Scriptorium · cross-project lookup</div><div><span class=\"ds-term-accent\">&gt;</span> Why did the retry send a second email?</div><div class=\"ds-term-bracket\">The provider had already accepted the email when the job failed.</div></div>",
+      "css": ".ds-term { background: var(--term-bg); color: var(--term-ink); border: 6px solid rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 18px 20px; font: 12px/20px var(--font-mono); box-shadow: var(--shadow-terminal); } .ds-term-muted { color: var(--term-muted); margin-bottom: 16px; } .ds-term-accent { color: #82aaff; } .ds-term-bracket { position: relative; margin: 14px 0 0; padding: 12px 16px; border-left: 2px solid var(--term-bracket); border-right: 2px solid var(--term-bracket); } .ds-term-bracket::before, .ds-term-bracket::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: linear-gradient(to right, var(--term-bracket) 8px, transparent 8px), linear-gradient(to left, var(--term-bracket) 8px, transparent 8px); } .ds-term-bracket::before { top: 0; } .ds-term-bracket::after { bottom: 0; }"
+    },
+    {
+      "name": "FAQ Row",
+      "kind": "custom",
+      "refersTo": "faq-item",
+      "description": "Borderless disclosure on a one-step tint.",
+      "html": "<details class=\"ds-faq\"><summary>Does scribe work offline?</summary><p>Yes, with a local model.</p></details>",
+      "css": ".ds-faq { background: var(--faq-bg); border-radius: 6px; font-family: var(--font-sans); } .ds-faq:hover { background: var(--faq-hover); } .ds-faq summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 16px; font-size: 15px; line-height: 22px; color: var(--ink-primary); cursor: pointer; } .ds-faq summary::after { content: '+'; font-size: 18px; } .ds-faq[open] summary::after { content: '−'; } .ds-faq summary:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; } .ds-faq p { margin: 0; padding: 0 16px 14px; font-size: 14px; line-height: 20px; color: var(--ink-body); }"
+    },
+    {
+      "name": "Guide Table",
+      "kind": "custom",
+      "refersTo": "table-cell",
+      "description": "The wrapper draws the border and scrolls; the cells carry the space.",
+      "html": "<div class=\"ds-table\"><table><tr><th>Goal</th><th>Recipe</th></tr><tr><td>Join an existing team KB</td><td>Team member</td></tr></table></div>",
+      "css": ".ds-table { overflow: auto; border: 1px solid var(--border); border-radius: 10px; font-family: var(--font-sans); } .ds-table table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.45; color: var(--ink-body); } .ds-table th, .ds-table td { padding: 12px 16px; text-align: left; vertical-align: top; } .ds-table th { font-weight: 500; color: var(--ink-primary); background: var(--bg-surface); } .ds-table td { border-top: 1px solid var(--border); }"
+    },
+    {
+      "name": "Navigation Link",
+      "kind": "nav",
+      "refersTo": "label",
+      "description": "Plain link with an underline that grows on hover.",
+      "html": "<a class=\"ds-nav\" href=\"#\">Setup</a>",
+      "css": ".ds-nav { position: relative; display: inline-flex; padding: 4px 0; font: 14px/20px var(--font-sans); color: var(--ink-primary); text-decoration: none; } .ds-nav::after { content: ''; position: absolute; left: 0; right: 0; bottom: 2px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left center; transition: transform 180ms ease-out; } .ds-nav:hover::after, .ds-nav:focus-visible::after { transform: scaleX(1); } .ds-nav:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; }"
     }
   ],
   "narrative": {
     "northStar": "The Lab Notebook",
-    "overview": "scribe's surface behaves like a careful researcher's bound notebook: dated, measured, and unwilling to assert anything it can't back with a figure. The page is a bright, near-white workspace where the only things that raise their voice are the evidence — a dark terminal showing a real run, monospace metadata carrying exact numbers, and a single blue accent that marks what matters. This is a product-register surface, not a brand campaign: design serves the message, restraint is the floor, and the interface disappears into the content the way scribe disappears into your cron schedule.",
+    "overview": "scribe's site behaves like a careful researcher's bound notebook: dated, measured, and unwilling to assert anything it can't back with a figure. The page is quiet off-white paper with near-black ink. What stands out is the evidence: dark terminal panels showing a question and its answer, measured numbers, and one blue that marks what to do next.",
     "keyCharacteristics": [
-      "Evidence over adjectives: numbers in tabular mono, a live terminal, a knowledge-graph backdrop — not slogans.",
-      "One accent (Prompt Blue), spent sparingly on state and emphasis, never as decoration.",
-      "Flat, bordered surfaces; shadow is reserved for the hero terminal and interaction.",
-      "System-native type (no webfonts) plus a monospace voice for all metadata and labels.",
-      "OKLCH throughout, dual light/dark themes, reduced-motion honored."
+      "Evidence over adjectives: real questions, real terminal output, and measured numbers.",
+      "Off-white paper and near-black ink, with one action color (Prompt Blue) and a quiet sage for labels.",
+      "Large, light, tightly tracked headings in the reader's own system font. No webfonts.",
+      "Flat surfaces separated by hairlines and one-step tints. Shadow belongs to dark evidence panels and the videos.",
+      "Light and dark themes defined together with `light-dark()`, and reduced motion honored."
     ],
     "rules": [
-      { "name": "The One Voice Rule", "body": "Prompt Blue is the only saturated color outside the terminal. It appears on a small fraction of any screen; its rarity is what makes it read as 'look here.' Never add a second accent hue — add emphasis with weight, size, or a number.", "section": "colors" },
-      { "name": "The True-White-Not-Cream Rule", "body": "The body background is oklch(99% 0.002 240) — near-zero chroma, faintly cool. It is never warmed toward beige/sand/cream.", "section": "colors" },
-      { "name": "The Two-Voice Rule", "body": "The system sans is for humans; the monospace is for machines and metadata. A label that names a number, command, tag, or file is mono.", "section": "typography" },
-      { "name": "The One-Kicker Rule", "body": "The mono Prompt-Blue kicker labels a section once, as a deliberate wayfinding system — never stacked with a second eyebrow, never decorative mid-section.", "section": "typography" },
-      { "name": "The Earned-Kicker Rule", "body": "A kicker only appears when it adds a frame the heading does not already carry. When the heading already names the topic, the kicker is dropped — it rides 7 of 10 sections, not every section. An eyebrow on every section is the AI-grammar tell this prevents.", "section": "typography" },
-      { "name": "The Flat-At-Rest Rule", "body": "Cards, panels, tags, and inputs are flat with a hairline border until interacted with. The terminal demo is the only standing exception, because it is the literal subject of the page.", "section": "elevation" }
+      {
+        "name": "The One Action Color Rule",
+        "body": "Prompt Blue marks what you can act on, what is selected, and one phrase in the hero. Sage only labels and confirms. There is no third accent hue; add emphasis with size, weight, or a number instead.",
+        "section": "colors"
+      },
+      {
+        "name": "The Quiet Paper Rule",
+        "body": "The page background is `#f5f5f2`: off-white with a trace of warmth. Don't whiten it to `#fff`, and don't push it further toward beige or cream.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Voice Rule",
+        "body": "The system sans is for people; the monospace is for machine output, commands, paths, and measured figures. Don't set prose in mono to look technical.",
+        "section": "typography"
+      },
+      {
+        "name": "The Light Headline Rule",
+        "body": "Large headings get their weight from size and tight tracking, not from bold. Homepage headings are 400 and guide headings 500.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Tag Rule",
+        "body": "A section gets at most one sage tag above its heading, and never a second eyebrow with it.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-At-Rest Rule",
+        "body": "Cards, tags, rows, and tables are flat. Only evidence (terminals, the code card, the videos) carries a shadow at rest.",
+        "section": "elevation"
+      }
     ],
     "dos": [
-      "Do keep Prompt Blue as the only saturated color outside the terminal — spend it on state, links, and one emphasized word, never as fill-for-interest.",
-      "Do set every number, command, tag, file path, and label in the monospace voice with tabular-nums.",
-      "Do keep surfaces flat with 1px hairline borders at rest; let only the terminal and hover states carry shadow.",
-      "Do hold body prose to 58-75ch and lead large headings with text-wrap pretty/balance and negative tracking.",
-      "Do keep the body background a near-zero-chroma cool white; carry both themes through every contrast check.",
-      "Do add a visible, non-color-only :focus-visible ring to every interactive element (the shipped CSS currently lacks this)."
+      "Do use the tokens in `site/public/site.css`; every page loads it. Define a new color as a `light-dark()` pair there.",
+      "Do keep Prompt Blue for links, selection, focus, and the one hero phrase.",
+      "Do set commands, paths, terminal output, and table figures in mono, with `tabular-nums` where figures line up.",
+      "Do keep the global `:focus-visible` ring (2px Prompt Blue, 3px offset) on every interactive element.",
+      "Do keep prose columns narrow: about 540–640px for homepage and section leads.",
+      "Do check both themes for WCAG 2.2 AA contrast, and check the layout at phone width."
     ],
     "donts": [
-      "Don't ship the generic SaaS template: no gradient hero, no three identical icon+heading+text cards, no pricing-tier grid, no big-number hero-metric block, no 'Trusted by' logo wall.",
-      "Don't drift into AI-startup slop: no purple/violet gradients, no decorative glassmorphism, no emoji bullets, and never background-clip:text gradient text.",
-      "Don't go corporate/enterprise: no stock-photo people, no navy-and-gold, no buzzword soup.",
-      "Don't go over-designed editorial: no display-serif + italic drop caps + broadsheet grid.",
-      "Don't warm the neutrals toward cream/sand/beige, or introduce a second accent hue.",
-      "Don't put a drop shadow on a resting card, stack a second eyebrow above the mono kicker, or use a >1px colored side-stripe border."
+      "Don't ship the generic SaaS template: no gradient hero, identical icon cards, decorative hero metrics, or logo wall.",
+      "Don't drift into AI-startup slop: no purple gradients, glassmorphism, emoji bullets, or `background-clip: text`.",
+      "Don't go corporate: no stock photography, navy-and-gold, or buzzwords. The dark Teams band is the one navy surface.",
+      "Don't go over-designed editorial: no display serif, drop caps, or broadsheet grid.",
+      "Don't add a third accent hue, whiten the page to `#fff`, or warm it into cream.",
+      "Don't put a shadow on a resting card, or use a colored side stripe on cards, callouts, or list items."
     ]
   }
 }
