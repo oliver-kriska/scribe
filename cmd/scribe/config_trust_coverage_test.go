@@ -106,6 +106,7 @@ var nonSensitiveAllowlist = map[string]bool{
 	"Absorb.ChapterThreshold":         true,
 	"Absorb.ChapterParallel":          true,
 	"Absorb.AtomicFacts":              true,
+	"Absorb.FactsReasoning":           true, // a request setting for the locked facts provider; no redirect
 	"Absorb.FactsTimeoutMin":          true,
 	"Absorb.Contextualize.Enabled":    true,
 	"Absorb.Contextualize.TimeoutSec": true,

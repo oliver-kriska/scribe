@@ -59,6 +59,7 @@ func runExtractEnvelope(ctx context.Context, root string, cfg *ScribeConfig, _ *
 
 	timeout := time.Duration(cfg.Extract.TimeoutMin) * time.Minute
 	tagged := withOllamaNumCtx(withOpLabel(ctx, "extract"), cfg.Extract.NumCtx)
+	tagged = withHostedMaxTokens(tagged, hostedExtractMaxOutputTokens)
 	callCtx, cancel := context.WithTimeout(tagged, timeout)
 	defer cancel()
 

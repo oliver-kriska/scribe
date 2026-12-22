@@ -464,6 +464,39 @@ func ollamaNumCtxFromContext(ctx context.Context) int {
 	return 0
 }
 
+// hostedReasoningKey and hostedMaxTokensKey carry per-call request settings
+// to openaiCompatProvider. Other providers ignore both.
+type (
+	hostedReasoningKey struct{}
+	hostedMaxTokensKey struct{}
+)
+
+// withHostedReasoning sets the hidden-reasoning mode for this call: "off",
+// or an effort level ("low", "medium", "high"). Empty keeps the model's
+// default and sends no field.
+func withHostedReasoning(ctx context.Context, mode string) context.Context {
+	if mode == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, hostedReasoningKey{}, mode)
+}
+
+func hostedReasoningFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(hostedReasoningKey{}).(string)
+	return v
+}
+
+// withHostedMaxTokens overrides max_tokens for this call. An endpoint that
+// rejects a raised value gets hostedSchemaMaxOutputTokens instead.
+func withHostedMaxTokens(ctx context.Context, n int) context.Context {
+	return context.WithValue(ctx, hostedMaxTokensKey{}, n)
+}
+
+func hostedMaxTokensFromContext(ctx context.Context) int {
+	v, _ := ctx.Value(hostedMaxTokensKey{}).(int)
+	return v
+}
+
 // appendCostEntry writes one CostEntry to the day's ledger file.
 // Best-effort: any I/O error returns silently — the ledger is an
 // observability nice-to-have and must not block a working absorb.

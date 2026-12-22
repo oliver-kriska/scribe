@@ -4,6 +4,31 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `absorb.facts_reasoning` (`off`, `low`, `medium`, `high`): controls hidden
+  reasoning in the atomic-facts pass on hosted providers. By default some
+  models spend the pass's whole output cap on reasoning and return no JSON
+  (5 of 96 calls usable in the 2026-12-22 benchmark; 60 of 60 with `off` on
+  three models). Unset sends nothing, as before. `off` uses Together's request
+  field, which other providers may reject.
+
+### Changed
+
+- Project extraction on hosted providers now allows 32,768 output tokens, up
+  from 16,384, so reasoning models have room left for the envelope. An endpoint
+  that rejects the larger cap is retried with the old one.
+- The README's hosted budget pick is `DeepSeek-V4.1-Flash-1214-spot`, from the
+  2026-12-22 benchmark. The benchmark harness covers more steps.
+
+### Fixed
+
+- **A hosted account that runs out of credit no longer costs pages.** An HTTP
+  402 now stops the run like a rate limit and leaves its items pending. Before,
+  each call failed separately, and an article that lost only some of its pages
+  was still marked absorbed. The run is recorded as degraded, so `scribe doctor`
+  shows it.
+
 ## [0.7.11] — 2026-12-21
 
 Builds on Go 1.26.12, which fixes GO-2026-7052. Drop files are now judged

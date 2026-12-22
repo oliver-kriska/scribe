@@ -51,6 +51,10 @@ type stubCall struct {
 	// NumCtx is the Ollama num_ctx tagged on the context
 	// (withOllamaNumCtx); 0 when untagged.
 	NumCtx int
+	// Reasoning and MaxTokens are the hosted request settings tagged on
+	// the context; zero when untagged.
+	Reasoning string
+	MaxTokens int
 	// ActiveAtEntry snapshots the prompts of calls already in flight
 	// when this call entered. Used to prove serialization (per-label
 	// mutex) and parallelism (SetLimit).
@@ -126,6 +130,8 @@ func (s *stubLLM) respond(ctx context.Context, prompt string, jsonMode bool) (st
 		JSONMode:      jsonMode,
 		Op:            opLabelFromContext(ctx),
 		NumCtx:        ollamaNumCtxFromContext(ctx),
+		Reasoning:     hostedReasoningFromContext(ctx),
+		MaxTokens:     hostedMaxTokensFromContext(ctx),
 		ActiveAtEntry: append([]string(nil), s.activePrompts...),
 	}
 	s.calls = append(s.calls, call)

@@ -25,6 +25,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -267,6 +268,12 @@ const hostedMaxOutputTokens = 8192
 // all providers accept.
 const hostedSchemaMaxOutputTokens = 16384
 
+// hostedExtractMaxOutputTokens is the max_tokens for project extraction.
+// Reasoning models spend it on hidden reasoning before the envelope: with
+// Inkling-2-Small, 5 of 18 benchmark calls failed at 16384, and none of 6
+// at 32768 (2026-12-22). Billing is per actual token.
+const hostedExtractMaxOutputTokens = 32768
+
 // oaiChatRequest is the subset of the OpenAI /v1/chat/completions request
 // body scribe sends. ResponseFormat is omitted unless JSON mode is on.
 type oaiChatRequest struct {
@@ -275,6 +282,15 @@ type oaiChatRequest struct {
 	Temperature    *float64         `json:"temperature,omitempty"`
 	MaxTokens      int              `json:"max_tokens,omitempty"`
 	ResponseFormat *oaiResponseFmt  `json:"response_format,omitempty"`
+	// Reasoning and ReasoningEffort are sent only when a config asks for
+	// them (absorb.facts_reasoning). Reasoning is Together's field; other
+	// providers may reject it.
+	Reasoning       *oaiReasoning `json:"reasoning,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+}
+
+type oaiReasoning struct {
+	Enabled bool `json:"enabled"`
 }
 
 type oaiChatMessage struct {
@@ -390,6 +406,8 @@ func (p *openaiCompatProvider) generate(ctx context.Context, prompt string, opts
 			entry.ErrKind = "timeout"
 		case errors.Is(ctx.Err(), context.Canceled):
 			entry.ErrKind = "canceled"
+		case errors.Is(err, errOutOfCredit):
+			entry.ErrKind = "no_credit"
 		case errors.Is(err, ErrRateLimit):
 			// A 429 maps to ErrRateLimit in doRequest but leaves ctx.Err()
 			// nil — without this it was mislabeled "other", hiding the one
@@ -424,16 +442,14 @@ func (p *openaiCompatProvider) generate(ctx context.Context, prompt string, opts
 
 // doRequest performs the HTTP call and returns the assistant message
 // content plus the parsed response (for usage accounting). A 429 maps to
-// ErrRateLimit. The response_format is tried as a degrade cascade
-// (json_schema → json_object → none): a tier is abandoned only on a 400 that
-// complains about the format field, so a provider lacking json_schema (or
-// json_object) still completes the call on a looser tier — the envelope
-// prompts constrain shape on their own, making plain text an acceptable floor.
+// ErrRateLimit, and a 402 to errOutOfCredit, which wraps it. The
+// response_format is tried as a degrade cascade (json_schema → json_object →
+// none): a tier is abandoned only on a 400 that complains about the format
+// field, so a provider lacking json_schema (or json_object) still completes
+// the call on a looser tier — the envelope prompts constrain shape on their
+// own, making plain text an acceptable floor.
 func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opts hostedGenOpts) (string, oaiChatResponse, error) {
-	maxTok := opts.maxTokens
-	if maxTok == 0 {
-		maxTok = hostedMaxOutputTokens
-	}
+	maxTok := cmp.Or(hostedMaxTokensFromContext(ctx), opts.maxTokens, hostedMaxOutputTokens)
 	reqBody := oaiChatRequest{
 		Model:       p.model,
 		Messages:    []oaiChatMessage{{Role: "user", Content: prompt}},
@@ -442,6 +458,13 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 	}
 	if _, fixed := fixedSamplerModels.Load(p.baseURL + "|" + p.model); fixed {
 		reqBody.Temperature = nil
+	}
+	switch mode := hostedReasoningFromContext(ctx); mode {
+	case "":
+	case "off":
+		reqBody.Reasoning = &oaiReasoning{Enabled: false}
+	default:
+		reqBody.ReasoningEffort = mode
 	}
 
 	// Ordered response_format tiers, tightest first. schema implies the
@@ -470,6 +493,13 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 	for i, rf := range formats {
 		reqBody.ResponseFormat = rf
 		content, resp, status, body, err = p.postChat(ctx, reqBody)
+		if err == nil && status == http.StatusBadRequest && reqBody.MaxTokens > hostedSchemaMaxOutputTokens && rejectsMaxTokens(resp) {
+			// The model's output limit or context window is smaller than the
+			// raised cap: use the one every schema call has always sent.
+			logMsg("llm", "%s: endpoint rejected max_tokens=%d — retrying with %d", p.providerName, reqBody.MaxTokens, hostedSchemaMaxOutputTokens)
+			reqBody.MaxTokens = hostedSchemaMaxOutputTokens
+			content, resp, status, body, err = p.postChat(ctx, reqBody)
+		}
 		if err == nil && status == http.StatusBadRequest && reqBody.Temperature != nil && rejectsTemperature(resp, body) {
 			// Reasoning models with a fixed sampler (SubQ Savant, OpenAI
 			// o-series) 400 on any temperature but their own. Drop the field
@@ -498,6 +528,12 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 
 	if status == http.StatusTooManyRequests {
 		return "", oaiChatResponse{}, ErrRateLimit
+	}
+	if status == http.StatusPaymentRequired {
+		// Degraded, so `scribe doctor` shows it: unlike a rate limit, this
+		// does not clear until someone tops up the account.
+		logPhaseDegraded("llm", "hosted credit", "%s http 402: the account is out of credit — stopping until it is topped up", p.providerName)
+		return "", oaiChatResponse{}, fmt.Errorf("%s http 402: %w", p.providerName, errOutOfCredit)
 	}
 	if status >= 400 {
 		msg := strings.TrimSpace(body)
@@ -528,6 +564,12 @@ func (p *openaiCompatProvider) doRequest(ctx context.Context, prompt string, opt
 	}
 	return content, resp, nil
 }
+
+// errOutOfCredit is a 402 from a prepaid provider. It wraps ErrRateLimit so
+// every loop stops and leaves its items pending. As an ordinary error it
+// failed page by page, and an article that lost only some pages was still
+// marked absorbed.
+var errOutOfCredit = fmt.Errorf("provider account is out of credit: %w", ErrRateLimit)
 
 // ErrModelUnavailable means the provider does not serve the configured
 // model at all: retired, or never serverless. Every call fails the same
@@ -621,6 +663,21 @@ func rejectsTemperature(resp oaiChatResponse, _ string) bool {
 	}
 	msg := strings.ToLower(resp.Error.Message)
 	return strings.Contains(msg, "temperature") && !strings.Contains(msg, "response_format") && !strings.Contains(msg, "schema")
+}
+
+// rejectsMaxTokens reports whether a 400 is about the output cap: over the
+// model's output limit, or prompt plus cap over its context window.
+func rejectsMaxTokens(resp oaiChatResponse) bool {
+	if resp.Error == nil {
+		return false
+	}
+	hay := strings.ToLower(resp.Error.Param + " " + resp.Error.Message)
+	for _, s := range []string{"max_tokens", "max_new_tokens", "max_completion_tokens", "context length"} {
+		if strings.Contains(hay, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // responseFmtLabel names a response_format tier for the fallback log line.

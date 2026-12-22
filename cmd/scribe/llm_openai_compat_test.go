@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -566,5 +567,88 @@ func TestOpenAICompatKeepsTemperatureOnOtherErrors(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("calls = %d, want 1", calls)
+	}
+}
+
+func TestOpenAICompatOutOfCredit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusPaymentRequired)
+		_, _ = w.Write([]byte(`{"error":{"message":"Credit limit exceeded"}}`))
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	p := &openaiCompatProvider{providerName: "together", baseURL: srv.URL + "/v1", apiKey: "k", model: "m", root: root}
+	_, err := p.Generate(context.Background(), "hi")
+	if !errors.Is(err, errOutOfCredit) || !errors.Is(err, ErrRateLimit) {
+		t.Fatalf("402 must be errOutOfCredit wrapping ErrRateLimit, got %v", err)
+	}
+	if rows := readTodaysCostEntries(t, root); len(rows) != 1 || rows[0].ErrKind != "no_credit" {
+		t.Errorf("want one no_credit ledger row, got %+v", rows)
+	}
+}
+
+// The reasoning fields go out only when asked for: some providers reject them.
+func TestOpenAICompatReasoningFields(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeJSONT(t, w, map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": "ok"}}}})
+	}))
+	defer srv.Close()
+	p := &openaiCompatProvider{providerName: "together", baseURL: srv.URL + "/v1", apiKey: "k", model: "m"}
+
+	for _, tc := range []struct{ mode, reasoning, effort string }{
+		{"", "<nil>", "<nil>"},
+		{"off", "map[enabled:false]", "<nil>"},
+		{"low", "<nil>", "low"},
+	} {
+		if _, err := p.Generate(withHostedReasoning(context.Background(), tc.mode), "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if r, e := fmt.Sprint(got["reasoning"]), fmt.Sprint(got["reasoning_effort"]); r != tc.reasoning || e != tc.effort {
+			t.Errorf("mode %q sent reasoning=%s reasoning_effort=%s", tc.mode, r, e)
+		}
+	}
+}
+
+// A raised cap goes out as asked. An endpoint that rejects it gets the
+// ordinary schema cap once, with the response_format kept.
+func TestOpenAICompatRaisedMaxTokensFallsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, reject string
+		want         []int
+	}{
+		{"accepted", "", []int{32768}},
+		{"over the output limit", "max_tokens must be less than or equal to 16384", []int{32768, 16384}},
+		{"over the context window", "This model's maximum context length is 32768 tokens", []int{32768, 16384}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req oaiChatRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				seen = append(seen, req.MaxTokens)
+				if responseFmtLabel(req.ResponseFormat) != "json_schema" {
+					t.Errorf("response_format = %s, want json_schema", responseFmtLabel(req.ResponseFormat))
+				}
+				if tc.reject != "" && req.MaxTokens > 16384 {
+					w.WriteHeader(http.StatusBadRequest)
+					writeJSONT(t, w, map[string]any{"error": map[string]string{"message": tc.reject}})
+					return
+				}
+				writeJSONT(t, w, map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": "{}"}}}})
+			}))
+			defer srv.Close()
+			p := &openaiCompatProvider{providerName: "groq", baseURL: srv.URL + "/v1", apiKey: "k", model: "m"}
+			ctx := withHostedMaxTokens(context.Background(), hostedExtractMaxOutputTokens)
+			if _, err := p.GenerateJSONSchema(ctx, "go", jsonSchemaSpec{Name: "E", Schema: map[string]any{"type": "object"}}); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(seen) != fmt.Sprint(tc.want) {
+				t.Errorf("max_tokens sent = %v, want %v", seen, tc.want)
+			}
+		})
 	}
 }

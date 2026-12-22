@@ -86,6 +86,36 @@ func TestAbsorbDenseTwoPass_FactsBudgetStopPropagates(t *testing.T) {
 	}
 }
 
+// An account out of credit stops the article like a rate limit, so it stays
+// queued instead of being marked absorbed with pages missing. The same run
+// checks that absorb.facts_reasoning reaches the facts calls and only them.
+func TestAbsorbDenseTwoPass_OutOfCreditStopsAndFactsReasoningIsScoped(t *testing.T) {
+	yaml := strings.Replace(chapteredYAML(t, "1"), "chapter_aware: true", "chapter_aware: true\n  atomic_facts: true\n  facts_reasoning: off", 1)
+	root := stubHarnessKB(t, yaml)
+	rawFile, rawName := writeChapteredRaw(t, root, "2026-06-01-credit.md")
+
+	stub := &stubLLM{DefaultReply: `{"facts":[]}`}
+	stub.Rules = []*stubRule{{MatchOp: "absorb-pass1-chapter", Err: fmt.Errorf("together http 402: %w", errOutOfCredit)}}
+	installStubLLM(t, stub)
+
+	err := (&SyncCmd{Model: "sonnet"}).absorbDenseTwoPass(root, rawFile, rawName)
+	if !errors.Is(err, ErrRateLimit) {
+		t.Fatalf("err = %v, want a stop wrapping ErrRateLimit", err)
+	}
+	facts, pass1 := stub.CallsWithOp("absorb-facts"), stub.CallsWithOp("absorb-pass1-chapter")
+	if len(facts) != 3 || len(pass1) != 1 {
+		t.Fatalf("calls: facts %d, pass 1 %d; want 3 and 1 (stop-the-world)", len(facts), len(pass1))
+	}
+	for _, c := range facts {
+		if c.Reasoning != "off" {
+			t.Errorf("facts reasoning = %q, want off", c.Reasoning)
+		}
+	}
+	if pass1[0].Reasoning != "" {
+		t.Errorf("pass 1 reasoning = %q, want unset", pass1[0].Reasoning)
+	}
+}
+
 // TestContextualizeRawArticles_BudgetStopBreaks: the loop used to log one
 // "failed" line per pending article (44 every two hours on 2026-12-10)
 // once the budget was spent; it now stops at the first.

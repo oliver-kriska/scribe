@@ -41,6 +41,11 @@ func TestExtractEnvelope_BareEmptyObjectIsRetried(t *testing.T) {
 	if len(calls) != 2 || !strings.Contains(calls[1].Prompt, "## CORRECTION") {
 		t.Fatalf("want 2 calls, the second corrective; got %d", len(calls))
 	}
+	for i, c := range calls {
+		if c.MaxTokens != hostedExtractMaxOutputTokens {
+			t.Errorf("call %d max_tokens = %d, want %d", i, c.MaxTokens, hostedExtractMaxOutputTokens)
+		}
+	}
 }
 
 func TestExtractEnvelope_TwoBareEmptyRepliesFail(t *testing.T) {

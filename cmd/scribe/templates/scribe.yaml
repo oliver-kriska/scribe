@@ -316,6 +316,7 @@ absorb:
   # default; flip to ollama to keep this cheap-but-numerous pass off
   # Anthropic quota. ollama_url comes from absorb.contextualize below.
   # facts_provider: anthropic       # default: anthropic (alternatives: ollama)
+  # facts_reasoning: off            # hosted providers only: off | low | medium | high (default: the model's own). Reasoning models can use up the output cap before writing any JSON.
 
   # Phase 4B pass-2 JSON-envelope mode. The default "tools" path uses
   # `claude -p` with Read/Write/Edit/Glob/Grep. Setting pass2_mode=json

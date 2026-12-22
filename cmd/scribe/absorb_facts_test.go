@@ -254,6 +254,16 @@ func TestApplyAbsorbDefaults_AtomicFactsExplicitFalsePreserved(t *testing.T) {
 	}
 }
 
+func TestApplyAbsorbDefaults_FactsReasoning(t *testing.T) {
+	for in, want := range map[string]string{"": "", "off": "off", "Low": "low", "none": ""} {
+		cfg := AbsorbConfig{FactsReasoning: in}
+		applyAbsorbDefaults(&cfg)
+		if cfg.FactsReasoning != want {
+			t.Errorf("facts_reasoning %q = %q, want %q", in, cfg.FactsReasoning, want)
+		}
+	}
+}
+
 // Phase 4A: FactsProvider defaults to anthropic so existing scribe.yaml
 // files (no facts_provider key) keep using `claude -p` — we don't want
 // flipping providers to be a silent default change.

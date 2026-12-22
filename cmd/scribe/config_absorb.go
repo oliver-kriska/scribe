@@ -104,6 +104,13 @@ type AbsorbConfig struct {
 	// a log line so misconfiguration never silently no-ops.
 	FactsProvider string `yaml:"facts_provider"`
 
+	// FactsReasoning controls hidden reasoning in the facts pass on hosted
+	// providers: "off", "low", "medium", "high", or empty for the model's
+	// default. Reasoning models can spend the whole output cap on it and
+	// return no JSON (5 of 96 calls usable, 2026-12-22). Opt-in because
+	// "off" uses Together's request field. Ignored by anthropic and ollama.
+	FactsReasoning string `yaml:"facts_reasoning"`
+
 	// Pass2Mode picks the pass-2 protocol. "tools" (default) keeps the
 	// historical `claude -p` path with Read/Write/Edit/Glob/Grep tool
 	// access. "json" switches to the Phase 4B JSON-action-envelope
@@ -299,6 +306,7 @@ absorb:
   # default; flip to ollama to keep this cheap-but-numerous pass off
   # Anthropic quota. ollama_url comes from absorb.contextualize above.
   # facts_provider: %s         # default: anthropic (alternatives: ollama)
+  # facts_reasoning: off            # hosted providers only: off | low | medium | high (default: the model's own). Reasoning models can use up the output cap before writing any JSON.
 
   # Phase 4B pass-2 JSON-envelope mode. The default "tools" path uses
   # `+"`claude -p`"+` with Read/Write/Edit/Glob/Grep. Setting pass2_mode=json
@@ -422,6 +430,12 @@ func applyAbsorbDefaultsWithLLM(cfg *AbsorbConfig, llm LLMConfig) {
 	// recommended local default and log so the user notices.
 	cfg.FactsModel = inheritHostedModel(cfg.FactsProvider, cfg.FactsModel, llm)
 	cfg.FactsProvider, cfg.FactsModel = coerceProviderModel("absorb.facts", cfg.FactsProvider, cfg.FactsModel)
+	switch cfg.FactsReasoning = strings.ToLower(strings.TrimSpace(cfg.FactsReasoning)); cfg.FactsReasoning {
+	case "", "off", "low", "medium", "high":
+	default:
+		logMsg("config", "absorb.facts_reasoning: unknown value %q (want off, low, medium or high) — using the model's default", cfg.FactsReasoning)
+		cfg.FactsReasoning = ""
+	}
 	if cfg.Pass2Provider == "" {
 		cfg.Pass2Provider = llm.Provider
 	}

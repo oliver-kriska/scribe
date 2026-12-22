@@ -211,7 +211,7 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 			if err != nil {
 				return fmt.Errorf("load facts prompt %d: %w", r.index, err)
 			}
-			callCtx, cancel := context.WithTimeout(withOpLabel(gctx, "absorb-facts"), timeout)
+			callCtx, cancel := context.WithTimeout(withHostedReasoning(withOpLabel(gctx, "absorb-facts"), cfg.FactsReasoning), timeout)
 			out, err := provider.Generate(callCtx, prompt)
 			cancel()
 			if err != nil {
