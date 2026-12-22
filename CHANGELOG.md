@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.12] — 2026-12-22
+
+Fixes for hosted reasoning models: the facts pass can turn hidden reasoning
+off, project extraction has room to finish its reply, and an account that runs
+out of credit stops the run instead of losing pages.
+
 ### Added
 
 - `absorb.facts_reasoning` (`off`, `low`, `medium`, `high`): controls hidden
