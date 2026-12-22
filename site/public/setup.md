@@ -216,9 +216,10 @@ unless you passed `--kb-name`):
 qmd collection add "$KB" --name "$(basename "$KB")"
 ```
 
-Then add `ignore: ["output/**"]` under that collection in
-`~/.config/qmd/index.yml`, so drop-file staging and absorb chunks stay out of
-search. `scribe doctor` warns while no collection covers the KB or `output/` is
+Then add `ignore: ["output/**", "wiki/_index.md"]` under that collection in
+`~/.config/qmd/index.yml`. That keeps drop-file staging and absorb chunks out of
+search, and stops qmd from embedding the whole page list again after almost
+every sync. `scribe doctor` warns while no collection covers the KB or `output/` is
 indexed.
 
 ### Set a spend ceiling (Anthropic and hosted providers)

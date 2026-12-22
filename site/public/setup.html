@@ -323,9 +323,11 @@ does not create the collection. Name it after the KB's
 <code>kb_name</code> (the directory name unless you passed
 <code>--kb-name</code>):</p>
 <pre class="sh"><code>qmd collection add &quot;$KB&quot; --name &quot;$(basename &quot;$KB&quot;)&quot;</code></pre>
-<p>Then add <code>ignore: ["output/**"]</code> under that collection in
-<code>~/.config/qmd/index.yml</code>, so drop-file staging and absorb
-chunks stay out of search. <code>scribe doctor</code> warns while no
+<p>Then add <code>ignore: ["output/**", "wiki/_index.md"]</code> under
+that collection in <code>~/.config/qmd/index.yml</code>. That keeps
+drop-file staging and absorb chunks out of search, and stops qmd from
+embedding the whole page list again after almost every sync.
+<code>scribe doctor</code> warns while no
 collection covers the KB or <code>output/</code> is indexed.</p>
 <h3 id="set-a-spend-ceiling-anthropic-and-hosted-providers">Set a spend
 ceiling (Anthropic and hosted providers)</h3>
