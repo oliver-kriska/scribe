@@ -459,6 +459,9 @@ func TestRunHotDream_AppliesEnvelopeScopedToSelectedDomain(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("dream-hot calls = %d, want 1", len(calls))
 	}
+	if got := calls[0].MaxTokens; got != hostedReasoningMaxOutputTokens {
+		t.Errorf("max_tokens = %d, want %d", got, hostedReasoningMaxOutputTokens)
+	}
 	prompt := calls[0].Prompt
 	for _, want := range []string{"tools-a.md", "tools-b.md", "tools-c.md"} {
 		if !strings.Contains(prompt, want) {

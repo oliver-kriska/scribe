@@ -57,7 +57,7 @@ func (s *SyncCmd) runPass1Whole(ctx context.Context, root, rawFile, planFile str
 	}
 	pass1Timeout := time.Duration(cfg.Pass1TimeoutMin) * time.Minute
 	provider := newLLMProvider(cfg.Pass1Provider, cfg.Pass1Model, cfg.Contextualize.OllamaURL, root)
-	callCtx, cancel := context.WithTimeout(withOpLabel(ctx, "absorb-pass1-whole"), pass1Timeout)
+	callCtx, cancel := context.WithTimeout(withHostedMaxTokens(withOpLabel(ctx, "absorb-pass1-whole"), hostedReasoningMaxOutputTokens), pass1Timeout)
 	defer cancel()
 	out, err := generateMaybeJSON(callCtx, provider, pass1Prompt)
 	if err != nil {
@@ -235,7 +235,7 @@ func (s *SyncCmd) runPass1Chaptered(ctx context.Context, root, rawFile, rawName 
 			if err != nil {
 				return fmt.Errorf("load chapter prompt %d: %w", r.index, err)
 			}
-			callCtx, cancel := context.WithTimeout(withOpLabel(gctx, "absorb-pass1-chapter"), pass1Timeout)
+			callCtx, cancel := context.WithTimeout(withHostedMaxTokens(withOpLabel(gctx, "absorb-pass1-chapter"), hostedReasoningMaxOutputTokens), pass1Timeout)
 			out, err := generateMaybeJSON(callCtx, provider, prompt)
 			cancel()
 			if err != nil {

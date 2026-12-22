@@ -17,6 +17,10 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 - Blank rolling-memory notes no longer log a "domain required" error. Some
   models send one to say a session has nothing to add; no text was lost.
+- Absorb pass 1 and the dream passes now allow 32,768 output tokens on hosted
+  providers. Reasoning models could use up the old 8,192 before the reply
+  started, which failed the article ("pass1: no JSON object in provider
+  output (0 bytes)") or the dream.
 
 ## [0.7.12] — 2026-12-22
 

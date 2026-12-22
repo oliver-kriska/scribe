@@ -691,7 +691,7 @@ output tokens on hidden reasoning, and only 5 of 96 facts calls returned usable
 JSON. With `facts_reasoning: off`, 60 of 60 worked on the three models tried (both
 V4.1-Flash builds and MiniMax); with `low`, 24 of 24 on Inkling. Extract ran with
 a 16,384-token output cap here. scribe now sends 32,768 for extract, where Inkling
-returned 6 of 6.
+returned 6 of 6, and for absorb pass 1 and dreams.
 
 **Hosted-model benchmark (2026-12-09, Together + SubQ).** The harness drives scribe's
 real code paths:

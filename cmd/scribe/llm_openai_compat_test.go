@@ -642,7 +642,7 @@ func TestOpenAICompatRaisedMaxTokensFallsBack(t *testing.T) {
 			}))
 			defer srv.Close()
 			p := &openaiCompatProvider{providerName: "groq", baseURL: srv.URL + "/v1", apiKey: "k", model: "m"}
-			ctx := withHostedMaxTokens(context.Background(), hostedExtractMaxOutputTokens)
+			ctx := withHostedMaxTokens(context.Background(), hostedReasoningMaxOutputTokens)
 			if _, err := p.GenerateJSONSchema(ctx, "go", jsonSchemaSpec{Name: "E", Schema: map[string]any{"type": "object"}}); err != nil {
 				t.Fatal(err)
 			}

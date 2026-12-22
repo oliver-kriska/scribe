@@ -49,6 +49,7 @@ func runDreamOrchestrator(ctx context.Context, root string, cfg *ScribeConfig, t
 	}
 	timeout := time.Duration(cfg.Dream.TimeoutMin) * time.Minute
 	tagged := withOllamaNumCtx(withOpLabel(ctx, "dream"), cfg.Dream.NumCtx)
+	tagged = withHostedMaxTokens(tagged, hostedReasoningMaxOutputTokens)
 	callCtx, cancel := context.WithTimeout(tagged, timeout)
 	defer cancel()
 	out, err := generateMaybeJSON(callCtx, provider, prompt)

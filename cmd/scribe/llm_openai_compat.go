@@ -268,11 +268,14 @@ const hostedMaxOutputTokens = 8192
 // all providers accept.
 const hostedSchemaMaxOutputTokens = 16384
 
-// hostedExtractMaxOutputTokens is the max_tokens for project extraction.
-// Reasoning models spend it on hidden reasoning before the envelope: with
-// Inkling-2-Small, 5 of 18 benchmark calls failed at 16384, and none of 6
-// at 32768 (2026-12-22). Billing is per actual token.
-const hostedExtractMaxOutputTokens = 32768
+// hostedReasoningMaxOutputTokens is the max_tokens for project extraction,
+// absorb pass 1 and the dream passes. Reasoning models spend it on hidden
+// reasoning before the envelope. Measured 2026-12-22: extract on
+// Inkling-2-Small failed 5 of 18 calls at 16384 and none of 6 at 32768;
+// whole-article pass 1 on DeepSeek-V4.1-Flash-1214-spot failed 4 of 20 at
+// 8192 and none of 20 at 32768; dreams on Inkling hit 8192 in 5 of 15.
+// Billing is per actual token.
+const hostedReasoningMaxOutputTokens = 32768
 
 // oaiChatRequest is the subset of the OpenAI /v1/chat/completions request
 // body scribe sends. ResponseFormat is omitted unless JSON mode is on.

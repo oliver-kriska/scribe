@@ -572,7 +572,7 @@ func runExtractBench(t *testing.T, models []string, reps int, root string) {
 		}
 		for rep := 1; rep <= reps; rep++ {
 			jobs = append(jobs, benchJob{item: name, rep: rep, run: func(ctx context.Context, p *openaiCompatProvider, r *benchRec) {
-				cctx, cancel := context.WithTimeout(withHostedMaxTokens(withOpLabel(ctx, "bench-extract"), hostedExtractMaxOutputTokens), 10*time.Minute)
+				cctx, cancel := context.WithTimeout(withHostedMaxTokens(withOpLabel(ctx, "bench-extract"), hostedReasoningMaxOutputTokens), 10*time.Minute)
 				defer cancel()
 				env, err := runMetaEnvelopeOnce(cctx, p, prompt, "extract")
 				if err != nil {
