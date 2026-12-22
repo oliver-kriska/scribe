@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.13] — 2026-12-22
+
+More room for hosted reasoning models: planning a whole article and dreaming no
+longer fail on an empty reply, and `scribe doctor` shows when facts or
+rolling-memory notes are being lost.
+
 ### Added
 
 - `scribe doctor --section telemetry` warns when a quarter or more of recent
