@@ -32,7 +32,8 @@ import (
 // Returns the staged drop files the model actually received, so the
 // caller removes exactly those from staging (drops past the files budget
 // stay staged for the next extraction instead of being deleted unseen).
-func runExtractEnvelope(ctx context.Context, root string, cfg *ScribeConfig, _ *Manifest, pname string, entry *ProjectEntry, changed []string) ([]string, error) {
+func runExtractEnvelope(ctx context.Context, root string, cfg *ScribeConfig, pname string, job extractJob) ([]string, error) {
+	entry := job.entry
 	provider := newLLMProvider(cfg.Extract.Provider, cfg.Extract.Model, cfg.Extract.OllamaURL, root)
 	// Always the envelope prompt. promptForProvider picks
 	// extract-anthropic.md for every non-Ollama provider, and that is the
@@ -43,7 +44,10 @@ func runExtractEnvelope(ctx context.Context, root string, cfg *ScribeConfig, _ *
 	const promptName = extractEnvelopePrompt
 
 	dropStaging := dropStagingDir(root, pname)
-	filesContent, consumed := gatherExtractFiles(root, entry, changed, dropStaging, cfg.Extract.MaxFileChars, cfg.Extract.MaxTotalChars)
+	pagesBudget := cfg.Extract.MaxTotalChars / knownPagesShare
+	files := gatherExtractFiles(root, job, dropStaging, cfg.Extract.MaxFileChars, cfg.Extract.MaxTotalChars-pagesBudget)
+	consumed := files.consumed
+	filesContent := files.text + knownPagesBlock(root, entry, pname, files.subject, pagesBudget)
 
 	prompt, err := loadPrompt(promptName, map[string]string{
 		"KB_DIR":        root,
@@ -241,30 +245,37 @@ func extractEnvelopeSchema() jsonSchemaSpec {
 	}
 }
 
+// extractFiles is what gatherExtractFiles collected for one prompt.
+type extractFiles struct {
+	text string // the FILES_CONTENT block
+	// subject is text without the KB conventions: the project's own
+	// words, which knownPagesBlock matches page titles against.
+	subject string
+	// consumed lists the staged drop files that made it into the block.
+	// Drops that did not fit stay staged for the next extraction.
+	consumed []string
+}
+
 // gatherExtractFiles assembles the FILES_CONTENT block. Reads in
-// priority order — drops first (highest-value structured handoffs
-// from other projects), then KB-level CLAUDE.md for schema/convention
-// grounding, then the project's own CLAUDE.md / README, then the
-// changed files, then a small sample of the project's .md docs.
+// priority order: drops first (highest-value structured handoffs from
+// other projects), then KB-level CLAUDE.md for schema/convention
+// grounding, then what changed since the last extraction. The project's
+// CLAUDE.md, README and docs come along only on a full (first or forced)
+// extraction. They used to lead every prompt, which left about a fifth of
+// the budget for the change itself and had the model extract the same
+// standing facts again and again.
 // Stops adding files when maxTotal is exceeded; truncates each file
 // at maxFile with a head/tail split (mirrors deep_orchestrator).
-//
-// The second result lists the staged drop files that made it into the
-// block. Drops that did not fit are NOT silently dropped — the caller
-// leaves them staged for the next extraction.
-func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, dropStaging string, maxFile, maxTotal int) (string, []string) {
+func gatherExtractFiles(root string, job extractJob, dropStaging string, maxFile, maxTotal int) extractFiles {
+	entry := job.entry
 	var sb strings.Builder
 	used := 0
+	seen := map[string]bool{}
 
-	appendFile := func(label, path string) bool {
+	appendText := func(label, path, text string) bool {
 		if used >= maxTotal {
 			return false
 		}
-		data, err := readRegularFile(path)
-		if err != nil {
-			return false
-		}
-		text := string(data)
 		if len(text) > maxFile {
 			half := maxFile / 2
 			text = truncateBytes(text, half) + "\n…(truncated)…\n" + tailBytes(text, half)
@@ -288,7 +299,15 @@ func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, drop
 		sb.WriteString(text)
 		sb.WriteString("\n\n")
 		used += len(header) + len(text) + 2
+		seen[filepath.Clean(path)] = true
 		return true
+	}
+	appendFile := func(label, path string) bool {
+		data, err := readRegularFile(path)
+		if err != nil || seen[filepath.Clean(path)] {
+			return false
+		}
+		return appendText(label, path, string(data))
 	}
 
 	// 1. Drop files — structured handoffs from other projects' Claude
@@ -320,12 +339,16 @@ func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, drop
 	// the LLM what `type:` values exist, what `confidence:` means,
 	// rolling-memory layout, etc.
 	kbClaude := filepath.Join(root, "CLAUDE.md")
+	drops := sb.Len()
 	appendFile("KB CONVENTIONS (CLAUDE.md)", kbClaude)
+	conventions := sb.Len()
 
 	// 3. Project's own CLAUDE.md + README — the most concentrated
-	// source of project-specific framing.
-	for _, name := range []string{"CLAUDE.md", "README.md", "README"} {
-		appendFile(name, filepath.Join(entry.Path, name))
+	// source of project-specific framing, for a first look at it.
+	if job.full {
+		for _, name := range []string{"CLAUDE.md", "README.md", "README"} {
+			appendFile(name, filepath.Join(entry.Path, name))
+		}
 	}
 
 	// 4. Changed files since last extraction (caller passes up to 50).
@@ -334,7 +357,10 @@ func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, drop
 	// three of its branches; a relative entry is taken as repo-relative.
 	// Issue #138: joining an absolute path onto entry.Path again read
 	// <repo>/<repo>/file and silently dropped the whole delta.
-	for _, p := range changed {
+	// A long file is sent as its diff: cut to head and tail, an edit in
+	// the middle of a README or CHANGELOG never reached the model.
+	canDiff := !job.full && len(job.changed) > 0 && gitCommitExists(entry.Path, entry.LastSHA)
+	for _, p := range job.changed {
 		abs := p
 		if !filepath.IsAbs(abs) {
 			abs = filepath.Join(entry.Path, abs)
@@ -343,14 +369,21 @@ func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, drop
 		if err != nil || strings.HasPrefix(rel, "..") {
 			rel = abs
 		}
+		if canDiff && !seen[abs] && sendAsDiff(abs, maxFile) {
+			if diff := gitFileDiff(entry.Path, entry.LastSHA, abs); diff != "" {
+				appendText("CHANGED (diff): "+rel, abs, diff)
+				continue
+			}
+		}
 		appendFile("CHANGED: "+rel, abs)
 	}
+	logUnreadChanges(job, seen)
 
 	// 5. Knowledge-dense .md docs as a tail — only if budget remains.
 	// Mirrors the legacy extract.md's "Read docs/, decisions/, plans/"
 	// instruction but does the walking in Go so the LLM never has to
 	// glob filesystem.
-	if used < maxTotal {
+	if job.full && used < maxTotal {
 		for _, dir := range []string{"docs", "decisions", "research", "plans", "analysis", ".claude/research", ".claude/plans", ".claude/analysis", ".claude/solutions", ".claude/lessons"} {
 			abs := filepath.Join(entry.Path, dir)
 			if !dirExists(abs) {
@@ -373,7 +406,37 @@ func gatherExtractFiles(root string, entry *ProjectEntry, changed []string, drop
 	if used == 0 {
 		// Empty body block is legal but the model produces better output
 		// when it knows there's *something* — explicit marker.
-		return "(no readable files gathered)", nil
+		return extractFiles{text: "(no readable files gathered)\n\n"}
 	}
-	return sb.String(), consumed
+	text := sb.String()
+	return extractFiles{text: text, subject: text[:drops] + text[conventions:], consumed: consumed}
+}
+
+// sendAsDiff reports whether a changed file goes to the model as a diff:
+// one too long to show whole, or a standing doc, whose unchanged part was
+// extracted before.
+func sendAsDiff(path string, maxFile int) bool {
+	switch filepath.Base(path) {
+	case "CLAUDE.md", "AGENTS.md", "README.md", "CHANGELOG.md":
+		return true
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Size() > int64(maxFile)
+}
+
+// logUnreadChanges reports changed files that were left out of the prompt. The
+// project's marker still moves past them, so this line is their only trace.
+func logUnreadChanges(job extractJob, seen map[string]bool) {
+	unread := 0
+	for _, p := range job.changed {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(job.entry.Path, p)
+		}
+		if !seen[filepath.Clean(p)] {
+			unread++
+		}
+	}
+	if unread > 0 {
+		logMsg("sync", " [%s] %d of %d changed file(s) did not fit extract.max_total_chars and were not read", job.entry.Name, unread, len(job.changed))
+	}
 }

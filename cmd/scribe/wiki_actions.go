@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -337,6 +338,9 @@ type ApplyResult struct {
 	Applied []string // Paths actually written to disk
 	Skipped []string // Paths skipped due to DryRun or no-op equivalence
 	Errors  []string // Per-action failure messages, formatted for logs
+	// Refused holds creates turned away because the page exists; their
+	// text is saved under output/refused-pages/.
+	Refused []WikiAction
 }
 
 // applyWikiActions processes an envelope's actions in order, applying
@@ -507,6 +511,9 @@ func applyWikiActions(root string, env WikiActionEnvelope, opts ApplyOptions) (A
 			res.Errors = append(res.Errors, fmt.Sprintf("action[%d] unknown op %q (path=%q)", i, a.Op, a.Path))
 		}
 	}
+	if !opts.DryRun {
+		saveRefusedPages(root, res.Refused)
+	}
 	for i, m := range env.Meta {
 		rolling := m.Op == "rolling_memory_append"
 		if rolling && strings.TrimSpace(m.Content) == "" {
@@ -607,6 +614,7 @@ func applyCreateAction(res *ApplyResult, i int, abs string, a WikiAction, opts A
 	if _, err := os.Stat(abs); err == nil {
 		if !opts.AllowOverwrite {
 			res.Errors = append(res.Errors, fmt.Sprintf("action[%d] create %q: file exists and AllowOverwrite=false", i, a.Path))
+			res.Refused = append(res.Refused, a)
 			return
 		}
 		if opts.OverwriteSource != "" && !pageOwnedBySource(abs, opts.OverwriteSource) {
@@ -1369,15 +1377,25 @@ func tempPathFor(path string) (string, error) {
 // error — append assumes the article already exists. The model
 // should have emitted `create` for new files.
 func appendToFile(path, content string) error {
-	if _, err := os.Stat(path); err != nil {
+	old, err := os.ReadFile(path)
+	if err != nil {
 		return fmt.Errorf("append target missing: %w", err)
+	}
+	// Models often leave out the final newline of a page. Without one here the
+	// appended heading would land on the end of the page's last line.
+	sep := ""
+	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
+		sep = "\n"
+	}
+	if len(old) > 0 && strings.HasPrefix(content, "#") && !bytes.HasSuffix(old, []byte("\n\n")) {
+		sep += "\n"
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	_, err = f.WriteString(content)
+	_, err = f.WriteString(sep + content)
 	return err
 }
 

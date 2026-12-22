@@ -557,7 +557,7 @@ func runExtractBench(t *testing.T, models []string, reps int, root string) {
 		if len(changed) > 50 {
 			changed = changed[:50]
 		}
-		files, _ := gatherExtractFiles(root, entry, changed, filepath.Join(root, "no-drops"), cfg.Extract.MaxFileChars, cfg.Extract.MaxTotalChars)
+		files := gatherExtractFiles(root, extractJob{entry: entry, changed: changed}, filepath.Join(root, "no-drops"), cfg.Extract.MaxFileChars, cfg.Extract.MaxTotalChars).text
 		prompt, err := loadPrompt(extractEnvelopePrompt, map[string]string{
 			"KB_DIR": root, "PROJECT": name, "P_PATH": entry.Path, "DOMAIN": entry.Domain,
 			"TODAY": time.Now().UTC().Format("2006-01-02"), "FILES_CONTENT": files,

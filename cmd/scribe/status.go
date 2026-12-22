@@ -513,7 +513,7 @@ func renderBacklog(w io.Writer, root string, cfg *ScribeConfig) {
 				// sync.max_extract_files is skipped every run until the user
 				// runs `scribe deep`, so it's held, not pending.
 				held := cfg.Sync.MaxExtractFiles > 0 &&
-					exceedsExtractFileCap(cfg, len(gitChangedFiles(entry.Path, entry.LastSHA, extractScanPatterns)))
+					exceedsExtractFileCap(cfg, len(projectChangedFiles(entry, extractScanPatterns)))
 				mu.Lock()
 				defer mu.Unlock()
 				if held {

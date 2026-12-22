@@ -35,7 +35,8 @@ func TestGatherExtractFilesReportsConsumedDrops(t *testing.T) {
 	c := writeDrop(t, staging, "2026-09-01-c.md", body)
 	entry := &ProjectEntry{Name: "proj", Path: t.TempDir()}
 
-	content, consumed := gatherExtractFiles(root, entry, nil, staging, 10000, 1400)
+	got := gatherExtractFiles(root, extractJob{entry: entry}, staging, 10000, 1400)
+	content, consumed := got.text, got.consumed
 	if len(consumed) != 2 || consumed[0] != a || consumed[1] != b {
 		t.Fatalf("want a,b consumed in name order, got %v", consumed)
 	}
@@ -45,12 +46,12 @@ func TestGatherExtractFilesReportsConsumedDrops(t *testing.T) {
 	_ = c
 
 	// Everything fits → everything consumed.
-	_, all := gatherExtractFiles(root, entry, nil, staging, 10000, 100000)
+	all := gatherExtractFiles(root, extractJob{entry: entry}, staging, 10000, 100000).consumed
 	if len(all) != 3 {
 		t.Errorf("want all 3 consumed under a big budget, got %v", all)
 	}
 	// No staging dir → nothing consumed, no panic.
-	if _, none := gatherExtractFiles(root, entry, nil, filepath.Join(root, "nope"), 10000, 100000); none != nil {
+	if none := gatherExtractFiles(root, extractJob{entry: entry}, filepath.Join(root, "nope"), 10000, 100000).consumed; none != nil {
 		t.Errorf("want nil consumed without staging, got %v", none)
 	}
 }

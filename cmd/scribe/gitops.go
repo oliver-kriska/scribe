@@ -76,6 +76,76 @@ func gitChangedFiles(repoPath, oldSHA string, patterns []string) []string {
 	return excludeClaudeTooling(repoPath, files)
 }
 
+// projectChangedFiles lists a project's files changed since its last
+// extraction. Unlike a bare gitChangedFiles it does not read "nothing
+// changed" out of a failed diff: after a rebase or a force-push last_sha
+// may be gone, git then errors, and an empty list would let sync skip real
+// commits. Those repos, and projects without git, go by the date of the
+// last extraction instead. Files that no longer exist are left out.
+func projectChangedFiles(entry *ProjectEntry, patterns []string) []string {
+	since, dateErr := time.Parse(time.RFC3339, entry.LastExtracted)
+	var files []string
+	switch {
+	case entry.LastSHA == "":
+		files = gitChangedFiles(entry.Path, "", patterns)
+	case hasGit(entry.Path) && gitCommitExists(entry.Path, entry.LastSHA):
+		files = gitChangedFiles(entry.Path, entry.LastSHA, patterns)
+	case dateErr != nil:
+		files = gitChangedFiles(entry.Path, "", patterns)
+	case hasGit(entry.Path):
+		logMsg("git", "last extracted commit %.8s is not in %s any more: using commits since %s", sanitizeLogLine(entry.LastSHA), sanitizeLogLine(entry.Path), entry.LastExtracted)
+		files = gitFilesSince(entry.Path, since, patterns)
+	default:
+		for _, f := range gitChangedFiles(entry.Path, "", patterns) {
+			if info, err := os.Stat(f); err == nil && info.ModTime().After(since) {
+				files = append(files, f)
+			}
+		}
+	}
+	var kept []string
+	for _, f := range files {
+		if fileExists(f) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+// gitFilesSince lists the files touched by commits made after since.
+func gitFilesSince(repoPath string, since time.Time, patterns []string) []string {
+	args := make([]string, 0, 7+len(patterns))
+	args = append(args, "-C", repoPath, "log", "--since="+since.Format(time.RFC3339), "--name-only", "--format=", "--")
+	args = append(args, patterns...)
+	seen := map[string]bool{}
+	var files []string
+	for line := range strings.SplitSeq(runCmd("", "git", args...), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !seen[line] {
+			seen[line] = true
+			files = append(files, filepath.Join(repoPath, line))
+		}
+	}
+	return excludeClaudeTooling(repoPath, files)
+}
+
+// gitCommitExists reports whether sha names a commit the repo still has.
+func gitCommitExists(repoPath, sha string) bool {
+	if !gitSHARE.MatchString(sha) {
+		return false
+	}
+	_, err := runCmdRaw(repoPath, "git", "cat-file", "-e", sha+"^{commit}")
+	return err == nil
+}
+
+// gitFileDiff returns what changed in one file since sha, or "" when git
+// cannot say. The repo's own diff drivers and text converters stay off:
+// they are commands taken from the scanned project's config.
+func gitFileDiff(repoPath, sha, path string) string {
+	if !gitSHARE.MatchString(sha) {
+		return ""
+	}
+	return runCmd(repoPath, "git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U2", sha, "HEAD", "--", path)
+}
+
 // gitListFiles lists the files git would consider part of repoPath —
 // tracked plus untracked-but-not-ignored — filtered by pathspec. It is the
 // .gitignore-aware counterpart to findFiles, used for a project's first

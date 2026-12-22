@@ -37,6 +37,7 @@ func exceedsExtractFileCap(cfg *ScribeConfig, changedCount int) bool {
 func (s *SyncCmd) extract(root string, manifest *Manifest) (int, error) {
 	cfg := loadConfig(root)
 	jobs := planExtractions(root, cfg, manifest, s.projectsNeedingExtraction(root, manifest), s.DryRun)
+	jobs = s.settleUnchanged(root, manifest, jobs)
 
 	logMsg("sync", "%d projects need extraction (max: %d)", len(jobs), s.Max)
 	if len(jobs) == 0 {
@@ -103,7 +104,7 @@ func (s *SyncCmd) extract(root string, manifest *Manifest) (int, error) {
 				logMsg("sync", " [%s] extracting (%d files to scan) from %s", entry.Name, len(j.changed), entry.Path)
 			}
 
-			if err := s.extractProject(root, manifest, entry.Name, entry, j.changed, j.dropsOnly); err != nil { //nolint:contextcheck // errgroup cancellation is sufficient; extractProject shells out to runCmdErr wrappers
+			if err := s.extractProject(root, manifest, j); err != nil { //nolint:contextcheck // errgroup cancellation is sufficient; extractProject shells out to runCmdErr wrappers
 				if errors.Is(err, ErrRateLimit) {
 					logMsg("sync", " [%s] rate limited — stopping extraction, will resume next run", entry.Name)
 					mu.Lock()
@@ -155,6 +156,45 @@ type extractJob struct {
 	// left for `scribe deep`, and last_sha does not move.
 	dropsOnly bool
 	held      int // changed files held back by the size gate
+	// full marks a first or forced extraction: the model also gets the
+	// project's CLAUDE.md, README and docs, not only what changed.
+	full bool
+}
+
+// settleUnchanged drops the jobs that have nothing to read: new commits,
+// but none that touched a scanned file, and no staged drops. Sending the
+// project's CLAUDE.md and README again for those only produced the same
+// pages a second time (31 of 284 extractions in three weeks on the
+// reference KB). The marker moves on so they don't come back every run.
+func (s *SyncCmd) settleUnchanged(root string, manifest *Manifest, jobs []extractJob) []extractJob {
+	kb := kbName(root)
+	kept := make([]extractJob, 0, len(jobs))
+	settled := 0
+	for _, j := range jobs {
+		j.full = !j.dropsOnly && (s.Force || j.entry.LastSHA == "")
+		if j.full || j.dropsOnly || len(j.changed) > 0 || dropsToExtract(root, kb, j.entry, s.DryRun) > 0 {
+			kept = append(kept, j)
+			continue
+		}
+		settled++
+		if s.DryRun {
+			continue
+		}
+		if sha := gitSHA(j.entry.Path); hasGit(j.entry.Path) && sha != "" {
+			j.entry.LastSHA = sha
+		} else {
+			j.entry.LastExtracted = time.Now().UTC().Format(time.RFC3339)
+		}
+	}
+	if settled > 0 {
+		logMsg("sync", "%d project(s) have new commits but no changed docs: nothing to extract (--force extracts anyway)", settled)
+		if !s.DryRun {
+			if err := manifest.save(); err != nil {
+				logPhaseFailure("sync", "manifest save", err)
+			}
+		}
+	}
+	return kept
 }
 
 // planExtractions applies the sync.max_extract_files size gate before
@@ -169,7 +209,7 @@ func planExtractions(root string, cfg *ScribeConfig, manifest *Manifest, keys []
 	kb := kbName(root)
 	for _, key := range keys {
 		entry := manifest.Projects[key]
-		changed := gitChangedFiles(entry.Path, entry.LastSHA, extractScanPatterns)
+		changed := projectChangedFiles(entry, extractScanPatterns)
 		if !exceedsExtractFileCap(cfg, len(changed)) {
 			jobs = append(jobs, extractJob{entry: entry, changed: changed})
 			continue
@@ -358,7 +398,9 @@ func (s *SyncCmd) hasNewerFiles(entry *ProjectEntry) bool {
 }
 
 // extractProject runs the full extraction pipeline for a single project.
-func (s *SyncCmd) extractProject(root string, manifest *Manifest, pname string, entry *ProjectEntry, changed []string, dropsOnly bool) error {
+func (s *SyncCmd) extractProject(root string, manifest *Manifest, job extractJob) error {
+	entry, changed, dropsOnly := job.entry, job.changed, job.dropsOnly
+	pname := entry.Name
 	// Pre-scan: run scribe scan to produce a structured manifest.
 	scanOutput := filepath.Join(root, "output", "scan-"+pname+".md")
 	scribeExe, _ := os.Executable()
@@ -439,7 +481,7 @@ func (s *SyncCmd) extractProject(root string, manifest *Manifest, pname string, 
 	cfg := loadConfig(root)
 	if strings.EqualFold(cfg.Extract.Mode, "envelope") {
 		_ = prompt // legacy tool-mode prompt unused in envelope path
-		seen, err := runExtractEnvelope(ctx, root, cfg, manifest, pname, entry, changed)
+		seen, err := runExtractEnvelope(ctx, root, cfg, pname, job)
 		if err != nil {
 			return fmt.Errorf("extract envelope: %w", err)
 		}

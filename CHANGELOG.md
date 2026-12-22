@@ -4,6 +4,37 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+Project extraction now adds to the pages a KB already has instead of writing
+them again.
+
+### Changed
+
+- Project extraction shows the model the existing pages closest to the change
+  and the project's current overview, and asks it to add to them. It used to
+  see neither, so it kept proposing pages that already existed. Those were
+  refused, and near-copies were saved under slightly different names. The
+  prompt does not get longer: the list takes a quarter of
+  `extract.max_total_chars`.
+- Changed files come first. `CLAUDE.md` and `README.md` are sent whole only on
+  a project's first extraction (or with `--force`); after that, only what
+  changed in them. Long changed files are sent as a diff.
+- A project whose new commits touch no files that scribe reads no longer costs a
+  model call.
+
+### Added
+
+- Text refused because the page already exists is saved under
+  `output/refused-pages/<date>/` in the KB. It used to be lost.
+- The sync log says how many changed files did not fit
+  `extract.max_total_chars`.
+
+### Fixed
+
+- Text added to a page that does not end in a newline no longer lands on the
+  end of its last line.
+- A project whose last extracted commit is gone (after a rebase, for example)
+  is compared by date instead of being read as having no changes.
+
 ## [0.7.13] — 2026-12-22
 
 More room for hosted reasoning models: planning a whole article and dreaming no

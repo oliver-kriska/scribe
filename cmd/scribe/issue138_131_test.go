@@ -33,12 +33,12 @@ func TestGatherExtractFilesAcceptsAbsoluteChangedPaths(t *testing.T) {
 		t.Fatalf("precondition: gitChangedFiles must return the absolute path, got %v", changed)
 	}
 	entry := &ProjectEntry{Name: "proj", Path: repo}
-	content, _ := gatherExtractFiles(t.TempDir(), entry, changed, filepath.Join(repo, "no-staging"), 10000, 100000)
+	content := gatherExtractFiles(t.TempDir(), extractJob{entry: entry, changed: changed}, filepath.Join(repo, "no-staging"), 10000, 100000).text
 	if !strings.Contains(content, "### CHANGED: notes/delta.md") || !strings.Contains(content, "the delta") {
 		t.Fatalf("CHANGED section missing for an absolute changed path:\n%s", content)
 	}
 	// Repo-relative input keeps working.
-	content, _ = gatherExtractFiles(t.TempDir(), entry, []string{"notes/delta.md"}, filepath.Join(repo, "no-staging"), 10000, 100000)
+	content = gatherExtractFiles(t.TempDir(), extractJob{entry: entry, changed: []string{"notes/delta.md"}}, filepath.Join(repo, "no-staging"), 10000, 100000).text
 	if !strings.Contains(content, "### CHANGED: notes/delta.md") {
 		t.Fatalf("CHANGED section missing for a relative changed path:\n%s", content)
 	}

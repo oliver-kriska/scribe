@@ -25,7 +25,7 @@ func runExtractInKB(t *testing.T, stub *stubLLM, root string) (string, []string,
 	}
 	installStubLLM(t, stub)
 	cfg := loadConfig(root)
-	consumed, err := runExtractEnvelope(context.Background(), root, cfg, nil, "p", &ProjectEntry{Path: proj, Domain: "general"}, nil)
+	consumed, err := runExtractEnvelope(context.Background(), root, cfg, "p", extractJob{entry: &ProjectEntry{Path: proj, Domain: "general"}, full: true})
 	return root, consumed, err
 }
 
@@ -148,7 +148,7 @@ func TestExtractEnvelope_FillsEmptyMetaFields(t *testing.T) {
 	installStubLLM(t, stub)
 	proj := t.TempDir()
 	cfg := loadConfig(root)
-	if _, err := runExtractEnvelope(context.Background(), root, cfg, nil, "p", &ProjectEntry{Path: proj, Domain: "general"}, nil); err != nil {
+	if _, err := runExtractEnvelope(context.Background(), root, cfg, "p", extractJob{entry: &ProjectEntry{Path: proj, Domain: "general"}, full: true}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "projects", "general", "learnings.md"))
