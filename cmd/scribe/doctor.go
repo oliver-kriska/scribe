@@ -159,7 +159,10 @@ func (c *DoctorCmd) runSection(name, root string, cfg *ScribeConfig, qmd func() 
 	case "errors":
 		return checkRecentErrors(root, time.Now(), c.ErrorWindow)
 	case "telemetry":
-		return checkTelemetry(root, time.Now())
+		return concatChecks(
+			func() []check { return checkTelemetry(root, time.Now()) },
+			func() []check { return checkFactsYield(root, cfg, time.Now()) },
+		)
 	case "contradictions":
 		return checkContradictions(root)
 	case "stale":

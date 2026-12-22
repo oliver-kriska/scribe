@@ -367,6 +367,8 @@ The same section also watches the *input* side. `scribe doctor --section freshne
 
 `scribe doctor --section telemetry` reads the dream rows of the cost ledger (`output/costs/`, last 30 days) and warns on two kinds of silent drift. **Model drift:** the latest `dream` (or `dream-hot`) run resolved its alias to different model ids than the previous run under the same alias, e.g. `sonnet: claude-sonnet-5 → claude-sonnet-5-5 (since 2026-10-18)`. **Denial spike:** the latest run's refused tool calls exceed `max(3, 2 × median)` of the previous 5 runs of the same op, the usual sign that a Claude Code update narrowed the dream's tool grant. Rows written before 0.6.0 carry no envelope telemetry and are ignored.
 
+With `absorb.atomic_facts` on, the same section has an `atomic facts` row. It reads the newest files in `output/facts/` (about 50 chapters, last 30 days) and warns when 25% or more of the chapters got no usable facts, for example because a hosted reasoning model spent its whole output cap before answering. It needs at least 8 chapters to warn, and clears as new articles are absorbed with facts.
+
 ---
 
 ## Configuration

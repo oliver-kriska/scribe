@@ -4,6 +4,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- `scribe doctor --section telemetry` warns when a quarter or more of recent
+  chapters got no usable facts from the atomic-facts pass. Until now the only
+  sign was a line per chapter in the sync log, while the articles were written
+  without those facts and every run reported ok.
+
 ## [0.7.12] — 2026-12-22
 
 Fixes for hosted reasoning models: the facts pass can turn hidden reasoning

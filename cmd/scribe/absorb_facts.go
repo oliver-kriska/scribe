@@ -99,6 +99,10 @@ type factsChapterEntry struct {
 	IDStart string `json:"id_start"`
 	IDEnd   string `json:"id_end"`
 	Count   int    `json:"count"`
+	// Failed marks a chapter whose latest facts call gave no usable JSON.
+	// Count alone can't show that: facts kept from an earlier run of the
+	// same article still count. Read by doctor (checkFactsYield).
+	Failed bool `json:"failed,omitempty"`
 }
 
 const factsSchemaVersion = 1
@@ -189,6 +193,7 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 	g.SetLimit(parallel)
 
 	var stop stopRecorder
+	usable := make([]bool, len(runs)) // one writer per index
 
 	for i := range runs {
 		g.Go(func() error {
@@ -236,6 +241,7 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 				logMsg("sync", "facts chapter %d (%s) write: %v", r.index, fmtChapterTitle(r.chunk.Title), err)
 				return nil
 			}
+			usable[i] = true
 			return nil
 		})
 	}
@@ -247,6 +253,9 @@ func (s *SyncCmd) runFactsPass(ctx context.Context, root, rawFile, rawName strin
 	}
 
 	merged := mergeFacts(rawFile, sourceTitle, runs, factsPaths)
+	for i := range merged.Chapters {
+		merged.Chapters[i].Failed = !usable[i]
+	}
 	_, merged.SourceSHA = absorbContentSHAs(rawFile)
 
 	// Write merged file under output/facts/. Stable consumer-facing
