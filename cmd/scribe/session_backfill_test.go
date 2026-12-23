@@ -220,10 +220,11 @@ func TestSessionsBackfillWatermarksMargin(t *testing.T) {
 }
 
 func TestEstimateRemineQueue(t *testing.T) {
-	cfg := SessionMineConfig{RemineMinNewChars: 1000, TranscriptMaxChars: 400, RemineMaxPerRun: 2}
+	cfg := SessionMineConfig{RemineMinNewChars: 1000, TranscriptMaxChars: 400, RemineMaxPerRun: 2, RemineMaxPasses: 3}
 	results := []backfillResult{
 		{ID: "big", Mark: mineMark{ThroughSeq: 5}, Remaining: 1000},                   // 3 calls
 		{ID: "partial", Mark: mineMark{ThroughSeq: 5, Partial: true}, Remaining: 100}, // 1 call
+		{ID: "huge", Mark: mineMark{ThroughSeq: 5, Partial: true}, Remaining: 1201},   // 4 calls, over the pass limit
 		{ID: "small", Mark: mineMark{ThroughSeq: 5}, Remaining: 999},                  // below min, not partial
 		{ID: "done", Mark: mineMark{ThroughSeq: 5}},                                   // nothing past the mark
 		{ID: "ignored", Mark: mineMark{ThroughSeq: 5}, Remaining: 5000},               // out of scope
@@ -237,10 +238,10 @@ func TestEstimateRemineQueue(t *testing.T) {
 		}
 		return kept
 	})
-	if q.partial != 1 || q.withRemainder != 4 || q.remainingChars != 7099 {
+	if q.partial != 2 || q.withRemainder != 5 || q.remainingChars != 8300 {
 		t.Errorf("counts: %+v", q)
 	}
-	if len(q.queued) != 2 || q.queuedChars != 1100 || q.calls != 4 || q.runs != 2 {
-		t.Errorf("queue: %+v, want big+partial, 1100 chars, 4 calls, 2 runs", q)
+	if len(q.queued) != 2 || q.queuedChars != 1100 || q.calls != 4 || q.runs != 2 || q.tooLong != 1 {
+		t.Errorf("queue: %+v, want big+partial, 1100 chars, 4 calls, 2 runs, 1 too long", q)
 	}
 }

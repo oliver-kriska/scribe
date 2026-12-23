@@ -221,11 +221,31 @@ type SessionMineConfig struct {
 	// when the first reply does not parse).
 	// Default 2.
 	RemineMaxPerRun int `yaml:"remine_max_per_run"`
+	// RemineMaxPasses leaves out a session whose unread part needs more
+	// re-mines than this (each reads transcript_max_chars). A few huge
+	// sessions otherwise hold most of the backlog and take the slots of
+	// the ones that can be finished. Default 10; negative means no limit.
+	RemineMaxPasses int `yaml:"remine_max_passes"`
 }
 
 // remineEnabled reports whether the remine lane runs (nil = default on).
 func (c SessionMineConfig) remineEnabled() bool {
 	return c.Remine == nil || *c.Remine
+}
+
+// reminePasses is how many re-mines it takes to read chars of transcript.
+func (c SessionMineConfig) reminePasses(chars int) int {
+	perPass := c.TranscriptMaxChars
+	if perPass <= 0 {
+		perPass = defaultTranscriptMaxChars
+	}
+	return (chars + perPass - 1) / perPass
+}
+
+// remineTooLong reports whether chars of unread transcript need more
+// passes than remine_max_passes allows.
+func (c SessionMineConfig) remineTooLong(chars int) bool {
+	return c.RemineMaxPasses > 0 && c.reminePasses(chars) > c.RemineMaxPasses
 }
 
 // CodexConfig controls C3 Codex session mining: distilling Codex CLI
@@ -548,6 +568,9 @@ func applySessionMineDefaults(cfg *SessionMineConfig, llm LLMConfig) {
 	}
 	if cfg.RemineMaxPerRun <= 0 {
 		cfg.RemineMaxPerRun = 2
+	}
+	if cfg.RemineMaxPasses == 0 {
+		cfg.RemineMaxPasses = 10
 	}
 	// Default TranscriptMaxChars 24000 + prompt skeleton + related
 	// sessions block lands at 6-7K tokens. 16384 is the floor; raising

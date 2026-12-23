@@ -139,6 +139,7 @@ var nonSensitiveAllowlist = map[string]bool{
 	"SessionMine.RemineMinNewChars": true,
 	"SessionMine.RemineQuietHours":  true,
 	"SessionMine.RemineMaxPerRun":   true,
+	"SessionMine.RemineMaxPasses":   true,
 
 	// Codex mining tuning (the Mine enable flag itself is locked).
 	"Codex.SessionsMax":   true,

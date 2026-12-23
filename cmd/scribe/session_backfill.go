@@ -274,6 +274,9 @@ func (c *SessionsBackfillWatermarksCmd) Run() error {
 	fmt.Printf("  watermark derived : %d (%d partial: unread content the session held at mine time)\n", len(results), q.partial)
 	fmt.Printf("  content past mark : %d sessions, ~%d chars\n", q.withRemainder, q.remainingChars)
 	fmt.Printf("  remine queue      : %d sessions, ~%d chars (in scope, and partial or past remine_min_new_chars)\n", len(q.queued), q.queuedChars)
+	if q.tooLong > 0 {
+		fmt.Printf("  too long          : %d sessions (in scope, but more than remine_max_passes %d to read; left out)\n", q.tooLong, cfg.SessionMine.RemineMaxPasses)
+	}
 	if len(q.queued) > 0 {
 		fmt.Printf("  remine cost       : ~%d LLM calls at transcript_max_chars %d, ~%d sync runs at remine_max_per_run %d\n",
 			q.calls, cfg.SessionMine.TranscriptMaxChars, q.runs, cfg.SessionMine.RemineMaxPerRun)
@@ -343,11 +346,14 @@ type remineQueueEstimate struct {
 	queued                                 []string
 	queuedChars                            int
 	calls, runs                            int
+	// tooLong counts in-scope sessions past remine_max_passes, which the
+	// lane leaves out.
+	tooLong int
 }
 
 // estimateRemineQueue counts the backfilled sessions the remine lane
 // would actually pick (shouldRemine's size rule, then scope, which is
-// filterSessionsByScope in production) and what draining them costs: a
+// filterSessionsByScope in production, then remine_max_passes) and what draining them costs: a
 // re-mine reads one cap-sized prefix of the remainder per call.
 func estimateRemineQueue(cfg SessionMineConfig, results []backfillResult, scope func([]string) []string) remineQueueEstimate {
 	var q remineQueueEstimate
@@ -368,12 +374,16 @@ func estimateRemineQueue(cfg SessionMineConfig, results []backfillResult, scope 
 		}
 	}
 	if len(eligible) > 0 {
-		q.queued = scope(eligible)
+		eligible = scope(eligible)
 	}
-	perCall := max(cfg.TranscriptMaxChars, 1)
-	for _, id := range q.queued {
+	for _, id := range eligible {
+		if cfg.remineTooLong(chars[id]) {
+			q.tooLong++
+			continue
+		}
+		q.queued = append(q.queued, id)
 		q.queuedChars += chars[id]
-		q.calls += (chars[id] + perCall - 1) / perCall
+		q.calls += cfg.reminePasses(chars[id])
 	}
 	if perRun := cfg.RemineMaxPerRun; perRun > 0 {
 		q.runs = (q.calls + perRun - 1) / perRun

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -596,6 +597,77 @@ func TestMineGrownSessionsRemineSkipReporting(t *testing.T) {
 	setProcessed(few)
 	if degraded, noMsgs, _ := run(); len(degraded) != 0 || noMsgs != remineSkipMassThreshold {
 		t.Fatalf("at threshold: degraded = %v, new no-messages = %v; want silent, %d", degraded, noMsgs, remineSkipMassThreshold)
+	}
+}
+
+// A few huge sessions must not take the slots of the ones that can be
+// read to the end.
+func TestPickRemine(t *testing.T) {
+	ids := []string{"huge", "atLimit", "small", "overLimit", "third"}
+	newChars := map[string]int{"huge": 50000, "atLimit": 1000, "small": 1, "overLimit": 1001, "third": 5}
+	cases := []struct {
+		name      string
+		maxPasses int
+		want      []string
+		tooLong   int
+	}{
+		{"limit", 10, []string{"atLimit", "small"}, 2},
+		{"no limit", -1, []string{"huge", "atLimit"}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := SessionMineConfig{TranscriptMaxChars: 100, RemineMaxPerRun: 2, RemineMaxPasses: tc.maxPasses}
+			got, tooLong := pickRemine(ids, newChars, cfg)
+			if !slices.Equal(got, tc.want) || tooLong != tc.tooLong {
+				t.Errorf("got %v, %d too long; want %v, %d", got, tooLong, tc.want, tc.tooLong)
+			}
+		})
+	}
+}
+
+func TestRemineMaxPassesDefault(t *testing.T) {
+	for in, want := range map[int]int{0: 10, 3: 3, -1: -1} {
+		c := SessionMineConfig{RemineMaxPasses: in}
+		applySessionMineDefaults(&c, LLMConfig{})
+		if c.RemineMaxPasses != want {
+			t.Errorf("remine_max_passes %d became %d, want %d", in, c.RemineMaxPasses, want)
+		}
+	}
+}
+
+// When every grown session is too long, nothing is mined, and the run
+// record and the log say why.
+func TestMineGrownSessionsAllTooLong(t *testing.T) {
+	origStats := runStats
+	runStats = nil
+	t.Cleanup(func() { runStats = origStats; resetRunOutcome() })
+
+	db, dbPath := newCcriderDB(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "wiki"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour).Format("2006-01-02 15:04:05.999999999 -0700 MST")
+	row := insertFixtureSession(t, db, "grown", "/p", 2, old, old, "")
+	insertSeqMessage(t, db, row, "user", "start", 1)
+	insertSeqMessage(t, db, row, "assistant", strings.Repeat("n", 301), 2)
+	if err := saveJSONMap(filepath.Join(root, "wiki", "_sessions_log.json"), map[string]any{"processed": map[string]any{
+		"grown": map[string]any{"extracted": time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339), "through_seq": 1},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &ScribeConfig{CcriderDB: dbPath, SessionMine: SessionMineConfig{
+		TranscriptMaxChars: 100, RemineMaxPerRun: 1, RemineMinNewChars: 1, RemineQuietHours: 6, RemineMaxPasses: 3,
+	}}
+	buf := captureSyncLog(t)
+	mined, _ := (&SyncCmd{}).mineGrownSessions(root, cfg)
+	out := buf.String()
+	if mined != 0 || runStats["remine_in_scope"] != 1 || runStats["remine_too_long"] != 1 {
+		t.Errorf("mined %d, in scope %v, too long %v; want 0, 1, 1", mined, runStats["remine_in_scope"], runStats["remine_too_long"])
+	}
+	if !strings.Contains(out, "1 left out (more than 3 passes to read), mining 0") {
+		t.Errorf("log does not say what was left out: %q", out)
 	}
 }
 

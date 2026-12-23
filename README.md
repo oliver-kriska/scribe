@@ -435,6 +435,8 @@ session_mine:
   remine_min_new_chars: 20000   # new transcript text needed before a remine
   remine_quiet_hours: 6         # the session must be idle this long
   remine_max_per_run: 2
+  remine_max_passes: 10         # leave out a session that needs more re-mines
+                                # than this to read to the end; -1 = no limit
 
 absorb:
   # Re-absorb regenerates a page from its source. report (default) logs the

@@ -526,24 +526,33 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 	}
 	reportRemineSkips(skips)
 	ids := make([]string, 0, len(grown))
+	newChars := make(map[string]int, len(grown))
 	for _, g := range grown {
 		ids = append(ids, g.ID)
+		newChars[g.ID] = g.NewChars
 	}
 	// Same scope rules as first mines: a project that was un-approved or
 	// ignored since does not get re-mined.
 	ids = filterSessionsByScope(root, cfg.CcriderDB, ids)
 	inScope := len(ids)
-	if len(ids) > cfg.SessionMine.RemineMaxPerRun {
-		ids = ids[:cfg.SessionMine.RemineMaxPerRun]
-	}
-	// Both counts go in the run record: candidates alone reads as a
-	// backlog when most of them belong to projects this KB does not mine.
+	ids, tooLong := pickRemine(ids, newChars, cfg.SessionMine)
+	// All counts go in the run record: candidates alone reads as a
+	// backlog when most of them belong to projects this KB does not mine,
+	// or are too long to be read to the end.
 	setRunStat("remine_candidates", len(grown))
 	setRunStat("remine_in_scope", inScope)
+	setRunStat("remine_too_long", tooLong)
+	if inScope == 0 {
+		return 0, false
+	}
+	leftOut := ""
+	if tooLong > 0 {
+		leftOut = fmt.Sprintf(", %d left out (more than %d passes to read)", tooLong, cfg.SessionMine.RemineMaxPasses)
+	}
+	logMsg("sync", "remine: %d grown session(s) since last mine, %d in scope%s, mining %d", len(grown), inScope, leftOut, len(ids))
 	if len(ids) == 0 {
 		return 0, false
 	}
-	logMsg("sync", "remine: %d grown session(s) since last mine, %d in scope, mining %d", len(grown), inScope, len(ids))
 	remineCfg := *cfg
 	if !strings.EqualFold(cfg.SessionMine.Mode, "envelope") && s.Model != "" {
 		// Tools-mode installs pick the model with `sync --model`; the
@@ -551,6 +560,22 @@ func (s *SyncCmd) mineGrownSessions(root string, cfg *ScribeConfig) (int, bool) 
 		remineCfg.SessionMine.Model = s.Model
 	}
 	return s.mineSessionBatchesEnvelope(root, ids, 1, remineLabel, &remineCfg)
+}
+
+// pickRemine takes the first remine_max_per_run sessions of ids that are
+// not too long to finish, and counts the ones that are. newChars holds the
+// unread size of each session.
+func pickRemine(ids []string, newChars map[string]int, cfg SessionMineConfig) (picked []string, tooLong int) {
+	for _, id := range ids {
+		if cfg.remineTooLong(newChars[id]) {
+			tooLong++
+			continue
+		}
+		if len(picked) < cfg.RemineMaxPerRun {
+			picked = append(picked, id)
+		}
+	}
+	return picked, tooLong
 }
 
 // reportRemineSkips records how many sessions were newly marked this run,
