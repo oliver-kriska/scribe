@@ -164,6 +164,60 @@ func TestMergeArticle_DatedSectionNotDuplicated(t *testing.T) {
 	}
 }
 
+// TestMergeArticle_DuplicateAbsorb: two machines absorbed the same raw
+// article before either pulled (add/add, no base). Each page cites the raw
+// file by its own machine's absolute path and has its own title, so the
+// field merge would stop on title. One page is kept whole (#194).
+func TestMergeArticle_DuplicateAbsorb(t *testing.T) {
+	pageA := "---\ntitle: Alpha Wording\ncontributor: machine-a\nsources: [/home/a/kb/raw/articles/2026-12-01-topic.md]\nrelated: [\"[[One]]\"]\n---\nalpha body\n"
+	pageB := "---\ntitle: Beta Wording\ncontributor: machine-b\nsources:\n  - /Users/b/kb/raw/articles/2026-12-01-topic.md\nrelated: [\"[[Two]]\"]\n---\nbeta body\n"
+	got, class, ok := mergeBothWays(t, "wiki/topic.md", "", pageA, pageB)
+	if !ok || class != classArticle {
+		t.Fatalf("duplicate absorb not resolved: ok=%v class=%q", ok, class)
+	}
+	if got != pageA && got != pageB {
+		t.Errorf("want one side kept whole, got:\n%s", got)
+	}
+
+	// Same path, but the pages came from different raw articles: not a
+	// duplicate, so the human-owned title conflict stands.
+	other := strings.Replace(pageB, "2026-12-01-topic.md", "2026-12-02-other.md", 1)
+	if _, _, ok := mergeBothWays(t, "wiki/topic.md", "", pageA, other); ok {
+		t.Error("pages from different raw articles must not resolve as a duplicate")
+	}
+
+	// A URL with a /raw/ segment is not a raw article: no match.
+	urlA := strings.Replace(pageA, "/home/a/kb/raw/articles/2026-12-01-topic.md", "https://github.com/x/one/raw/main/README.md", 1)
+	urlB := strings.Replace(pageB, "/Users/b/kb/raw/articles/2026-12-01-topic.md", "https://github.com/y/two/raw/main/README.md", 1)
+	if _, _, ok := mergeBothWays(t, "wiki/topic.md", "", urlA, urlB); ok {
+		t.Error("URL sources with a /raw/ segment must not match as a raw article")
+	}
+
+	// `sources` written as a single string still matches.
+	scalar := strings.Replace(pageB, "sources:\n  - /Users/b/kb/raw/articles/2026-12-01-topic.md", "sources: raw/articles/2026-12-01-topic.md", 1)
+	if _, _, ok := mergeBothWays(t, "wiki/topic.md", "", pageA, scalar); !ok {
+		t.Error("a scalar sources entry must match the list entry")
+	}
+
+	// A raw article is never merged this way: only articles.
+	if _, _, ok := mergeKBFile("raw/articles/2026-12-01-topic.md", nil, []byte(pageA), []byte(pageB)); ok {
+		t.Error("raw articles must not take the duplicate-absorb path")
+	}
+
+	// A later local commit that edits machine A's page, replayed onto the
+	// page that won, is an ordinary merge: it resolves (no stuck pull), but
+	// A's text lands in a merged section. Accepted: once per backlog.
+	winner, loser := lexOrder(pageA, pageB)
+	if _, _, ok := mergeKBFile("wiki/topic.md", []byte(loser), []byte(winner), []byte(loser+"later edit\n")); !ok {
+		t.Error("a later edit to the dropped page must still resolve")
+	}
+
+	// With a base it is an ordinary edit/edit merge, not a duplicate absorb.
+	if _, _, ok := mergeBothWays(t, "wiki/topic.md", pageA, pageA+"x\n", strings.Replace(pageA, "Alpha", "Gamma", 1)); !ok {
+		t.Error("an edit/edit merge with a base must still resolve")
+	}
+}
+
 func TestMergeRawArticle(t *testing.T) {
 	fm := "---\ntitle: R\nsource: https://example.com\n---\n"
 	body := "# R\n\nraw body\n"

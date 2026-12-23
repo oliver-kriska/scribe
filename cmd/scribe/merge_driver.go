@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -151,6 +152,16 @@ func mergeKBFile(rel string, base, current, other []byte) ([]byte, specialFileCl
 	case classAppendOnly:
 		return mergeAppendOnly(base, current, other, spec.Merge), spec.Class, true
 	case classArticle, classRawArticle:
+		if spec.Class == classArticle && len(base) == 0 {
+			if raw, ok := sharedRawSource(current, other); ok {
+				kept, dropped := lexOrder(current, other)
+				// Read by relayMergeDriverLines into the sync log; the dropped
+				// title is the only trace left for links that pointed at it.
+				fmt.Fprintf(os.Stderr, "%swarning: %s: both machines absorbed %s; kept one page, dropped the one titled %q\n",
+					mergeDriverLogPrefix, sanitizeLogLine(rel), sanitizeLogLine(raw), sanitizeLogLine(frontmatterTitle(dropped)))
+				return kept, spec.Class, true
+			}
+		}
 		var picked []string
 		merge := mergeArticle
 		if spec.Class == classRawArticle {
@@ -168,6 +179,48 @@ func mergeKBFile(rel string, base, current, other []byte) ([]byte, specialFileCl
 	default:
 		return nil, spec.Class, false
 	}
+}
+
+// sharedRawSource reports a raw article that both pages cite in `sources`.
+// Two machines that absorb one raw article before either pulls each add
+// the same page (#194). Absorb writes each machine's absolute path, so
+// entries match by file name. Returns the file name.
+func sharedRawSource(a, b []byte) (string, bool) {
+	inA := map[string]bool{}
+	for _, name := range rawSourceNames(a) {
+		inA[name] = true
+	}
+	for _, name := range rawSourceNames(b) {
+		if inA[name] {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// rawSourceNames returns the file names of the raw/articles/ entries in
+// an article's `sources`.
+func rawSourceNames(article []byte) []string {
+	fm, err := parseFrontmatter(article)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, source := range toStringSlice(fm.Sources) {
+		source = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(source), "[["), "]]")
+		if isRawArticle(source) {
+			names = append(names, strings.TrimSuffix(path.Base(filepath.ToSlash(source)), ".md"))
+		}
+	}
+	return names
+}
+
+// frontmatterTitle returns an article's title, or "" when it has none.
+func frontmatterTitle(article []byte) string {
+	if fm, err := parseFrontmatter(article); err == nil {
+		return fm.Title
+	}
+	return ""
 }
 
 // lexOrder returns a and b sorted lexically: the symmetric tie-break
