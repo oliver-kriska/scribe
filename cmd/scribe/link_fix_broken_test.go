@@ -155,3 +155,34 @@ func TestFixSafeBrokenLinks_BeforeDreamReport(t *testing.T) {
 		t.Errorf("link needing review dropped from the report:\n%s", got)
 	}
 }
+
+// A wrapped link is rewritten in place only when its title is wrong, and the
+// rewrite settles the Broken entry the link graph recorded for it.
+func TestPlanBrokenLinkFixes_WrappedLink(t *testing.T) {
+	root := t.TempDir()
+	head := func(title string) string {
+		return "---\ntitle: \"" + title + "\"\ntype: tool\ndomain: general\n---\n\n"
+	}
+	writeKBFile(t, root, "tools/go-modules.md", head("Go Modules")+"body\n")
+	writeKBFile(t, root, "wiki/user.md", head("User")+
+		"See [[go\n  modules|the\nlabel]], [[go\n  modules|modules]] end.\nKeep [[Go\nModules]] and `[[go\nmodules]]`.\n")
+	g := buildTestGraph(t, root)
+	plan, err := planBrokenLinkFixes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Broken) != 1 || !plan.settles(g.Broken[0]) {
+		t.Errorf("Broken = %+v, want one entry settled by the plan", g.Broken)
+	}
+	if len(plan.Files) != 1 {
+		t.Fatalf("planned files = %d, want 1", len(plan.Files))
+	}
+	want := head("User") +
+		"See [[Go Modules|the label]], [[Go Modules|modules]] end.\nKeep [[Go\nModules]] and `[[go\nmodules]]`.\n"
+	if got := string(plan.Files[0].Content); got != want {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+	if got := plan.Files[0].Rewrites; len(got) != 2 || got[0].Old != "go modules|the label" || got[1].Old != "go modules|modules" {
+		t.Errorf("rewrites = %+v, want Old on one line", got)
+	}
+}

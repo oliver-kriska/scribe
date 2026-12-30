@@ -725,6 +725,21 @@ func TestNormalizeRelatedFrontmatter(t *testing.T) {
 			in:   "---\ntitle: X\nrelated:\n  - Some Title\n  - Other Thing\nsources: [s]\n---\nbody\n",
 			want: []string{"[[Some Title]]", "[[Other Thing]]"},
 		},
+		{
+			name: "characters YAML rejects are dropped",
+			in:   "---\ntitle: X\nrelated: [\"[[A\ufffeB]]\", \"[[\uffff]]\", \"[[C]]\"]\n---\nbody\n",
+			want: []string{"[[AB]]", "[[C]]"},
+		},
+		{
+			name: "wrapped title in a flow list is one link",
+			in:   "---\ntitle: X\nrelated: [\"[[Go\n  Modules]]\", \"[[Other\n  Long\n  Title]]\"]\nsources: [s]\n---\nbody\n",
+			want: []string{"[[Go Modules]]", "[[Other Long Title]]"},
+		},
+		{
+			name: "wrapped title in a block list is one link",
+			in:   "---\ntitle: X\nrelated:\n  - \"[[Go\r\n    Modules]]\"\n  - \"[[Other]]\"\n---\nbody\n",
+			want: []string{"[[Go Modules]]", "[[Other]]"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

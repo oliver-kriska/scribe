@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"slices"
+	"strings"
 )
 
 // byteRange is a half-open [Start, End) byte range of a document.
@@ -78,6 +79,15 @@ func wikilinkTextRanges(content []byte, fences []byteRange) []byteRange {
 		out = append(out, byteRange{Start: m[2], End: m[3]})
 	}
 	return out
+}
+
+// unwrapLinkText joins the text of a hard-wrapped [[wikilink]] into one line.
+// Single-line text is returned unchanged: its spacing may be part of the title.
+func unwrapLinkText(text string) string {
+	if !strings.Contains(text, "\n") {
+		return text
+	}
+	return collapseSpace(text)
 }
 
 func containedInAny(r byteRange, ranges []byteRange) bool {

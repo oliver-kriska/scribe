@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -189,6 +190,19 @@ func TestApplyWikiActions_UpdateFrontmatterRejoinsSplitRelated(t *testing.T) {
 	}
 	if len(env.Actions[0].Frontmatter["related"].([]any)) != 3 {
 		t.Error("the caller's frontmatter map must not be mutated")
+	}
+}
+
+// A wrapped title sent as a decoded value is written on one line; YAML would
+// otherwise store the line break as a literal \n inside the title.
+func TestRepairRelatedValue_UnwrapsTitles(t *testing.T) {
+	in := []any{"[[Go\n  Modules]]", "[[Other]]"}
+	got, notes := repairRelatedValue(in, nil)
+	if want := []any{"[[Go Modules]]", "[[Other]]"}; !reflect.DeepEqual(got, want) || len(notes) != 1 {
+		t.Errorf("got %q, notes %q, want %q and one note", got, notes, want)
+	}
+	if in[0] != "[[Go\n  Modules]]" {
+		t.Error("the caller's list must not be mutated")
 	}
 }
 

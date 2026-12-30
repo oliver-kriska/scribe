@@ -37,7 +37,7 @@ func (c *DebugWikilinksCmd) Run() error {
 	rawMatches := wikilinkRE.FindAllSubmatch(cleaned, -1)
 	rawTargets := make([]string, 0, len(rawMatches))
 	for _, m := range rawMatches {
-		rawTargets = append(rawTargets, string(m[1]))
+		rawTargets = append(rawTargets, unwrapLinkText(string(m[1])))
 	}
 
 	// Canonical dedupped list (same logic as extractWikilinks).
@@ -48,7 +48,7 @@ func (c *DebugWikilinksCmd) Run() error {
 	naiveMatches := wikilinkRE.FindAllSubmatch(content, -1)
 	naiveTargets := make([]string, 0, len(naiveMatches))
 	for _, m := range naiveMatches {
-		naiveTargets = append(naiveTargets, string(m[1]))
+		naiveTargets = append(naiveTargets, unwrapLinkText(string(m[1])))
 	}
 
 	// Diff: which raw matches the code-stripping removed (likely false positives).

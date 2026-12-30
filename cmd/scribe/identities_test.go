@@ -95,7 +95,8 @@ Mail from jane@corp.example and noise@example.com (stopword domain).
 Test account e2e-test-user@corp.example and alias e2e-test-user+e2e-1a2b@CORP.example (stopword address).
 Lookalike e2e-test-userx@corp.example is a different address.
 Handle @janedoe appears here; module attribute @moduledoc must not.
-Linked person [[Mark Webber]] and [[Mark Webber]] again and [[Mark Webber]] once more.
+Linked person [[Mark Webber]] and [[Mark Webber]] again and [[Mark
+  Webber]] once more.
 Known [[Lisa Chen]] is already cataloged. Tool page [[Claude Plugin]] is not a person.
 Rare name [[Once Only]] appears a single time.
 

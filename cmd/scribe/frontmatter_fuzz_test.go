@@ -173,6 +173,7 @@ func FuzzExtractWikilinks(f *testing.F) {
 		"inline `[[code link]]` and ``double `tick` span [[hidden]]`` then [[Visible]]\n",
 		"[[]] [[ ]] [[|pipe-first]] [[a|b|c]]\n",
 		"unclosed [[link\nnext [[Real Link]] line\n",
+		"wrapped [[Real\n  Link|label]] and `[[in\ncode]]`\n",
 		"[[A]][[A]][[B]]\n",
 		"related: [\"[[Quoted Link]]\"]\n",
 		"nested [[a[b]] weird\n",
