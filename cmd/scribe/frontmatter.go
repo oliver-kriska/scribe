@@ -286,14 +286,15 @@ func deduplicateYAMLKeys(yamlStr string) string {
 // Strips fenced code blocks AND inline code spans before scanning to avoid
 // false positives from code (see codeRanges). A code span inside the link
 // text stays: [[The `foo` flag]] yields "The `foo` flag".
-// Handles piped links [[Target|Display]] by extracting just the target.
+// Handles piped links [[Target|Display]] by extracting just the target, and
+// titles hard-wrapped across one line break (see unwrapLinkText).
 func extractWikilinks(content []byte) []string {
 	cleaned := stripCode(content)
 	matches := wikilinkRE.FindAllSubmatch(cleaned, -1)
 	seen := make(map[string]bool)
 	var links []string
 	for _, m := range matches {
-		target := string(m[1])
+		target := unwrapLinkText(string(m[1]))
 		// Handle piped links: [[Target|Display Text]]
 		if idx := strings.Index(target, "|"); idx > 0 {
 			target = target[:idx]

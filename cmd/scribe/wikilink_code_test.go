@@ -65,3 +65,60 @@ func TestLinkGraph_TitleWithCodeIsExact(t *testing.T) {
 		}
 	}
 }
+
+// A [[wikilink]] may be hard-wrapped across one line break. An unclosed [[
+// must still never consume the lines after it.
+func TestExtractWikilinks_Wrapped(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"wrapped", "See [[Foo\nBar]] now.", []string{"Foo Bar"}},
+		{"wrapped with indent", "- See [[Foo \n   Bar]] now.", []string{"Foo Bar"}},
+		{"wrapped with CRLF", "[[Foo\r\nBar]]", []string{"Foo Bar"}},
+		{"wrapped target with label", "[[Foo\nBar|label]]", []string{"Foo Bar"}},
+		{"wrapped label", "[[Foo Bar|the\nlabel]]", []string{"Foo Bar"}},
+		{"wrapped title with code", "[[The `foo`\nflag]]", []string{"The `foo` flag"}},
+		{"wrapped and single-line forms are one link", "[[Foo\nBar]] [[Foo Bar]]", []string{"Foo Bar"}},
+		{"single-line spacing is kept", "[[Foo  Bar]]", []string{"Foo  Bar"}},
+		{"unclosed then later link", "cut [[Foo\nnext [[Real]] line", []string{"Real"}},
+		{"unclosed then wrapped link", "cut [[Foo\nnext [[Real\nTitle]] line", []string{"Real Title"}},
+		{"two line breaks", "[[Foo\nBar\nBaz]] [[Real]]", []string{"Real"}},
+		{"blank line", "[[Foo\n\nBar]] [[Real]]", []string{"Real"}},
+		{"nothing after the break", "[[Foo\n  ]] [[Real]]", []string{"Real"}},
+		{"blockquote marker is not title text", "> [[Foo\n> Bar]] [[Real]]", []string{"Real"}},
+		{"in a fenced block", "```\n[[Foo\nBar]]\n```\n[[Real]]", []string{"Real"}},
+		{"in a wrapped code span", "`see [[Foo\nBar]] x` [[Real]]", []string{"Real"}},
+		{"two in one code span", "`[[Foo\nBar]] and [[Baz\nQux]]` [[Real]]", []string{"Real"}},
+		{"in a wrapped double-tick span", "``[[Foo\nBar]]`` [[Real]]", []string{"Real"}},
+		{"between code spans", "`a` [[Foo\nBar]] `b`", []string{"Foo Bar"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := extractWikilinks([]byte(c.in)); !slices.Equal(got, c.want) {
+				t.Errorf("extractWikilinks(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}
+
+// A page whose only inbound link is wrapped is not an orphan.
+func TestLinkGraph_WrappedLinkIsInbound(t *testing.T) {
+	root := t.TempDir()
+	head := func(title string) string {
+		return "---\ntitle: \"" + title + "\"\ntype: solution\ndomain: general\n---\n\n"
+	}
+	writeKBFile(t, root, "wiki/go-modules.md", head("Go Modules")+"body\n")
+	writeKBFile(t, root, "wiki/user.md", head("User")+"Uses [[Go\n  Modules]].\n")
+	g := buildTestGraph(t, root)
+	if got := backlinksMap(g)["Go Modules"]; !slices.Equal(got, []string{"User"}) {
+		t.Errorf("backlinks = %v, want [User]", got)
+	}
+	if slices.Contains(graphOrphans(g), "Go Modules") {
+		t.Error("Go Modules is listed as an orphan")
+	}
+	if len(g.Broken) != 0 || len(g.Missing) != 0 {
+		t.Errorf("Broken = %v, Missing = %v, want none", g.Broken, g.Missing)
+	}
+}

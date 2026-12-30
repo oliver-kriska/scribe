@@ -69,7 +69,9 @@ func separatorCaseOnly(target, canonical string) bool {
 // canonical title only by case or separators is a safe rewrite: newInner
 // names the canonical title and keeps any #anchor, |label and table-escape
 // backslash. raw is the cleaned target the graph records as Broken.Raw.
+// A wrapped inner is unwrapped first, so its rewrite is on one line.
 func brokenRewriteFor(resolver linkResolver, inner string) (newInner, raw string, verdict brokenVerdict) {
+	inner = unwrapLinkText(inner)
 	targetPart, label := inner, ""
 	if idx := strings.Index(inner, "|"); idx > 0 {
 		targetPart, label = inner[:idx], inner[idx:]
@@ -177,7 +179,7 @@ func rewriteBrokenLinks(content []byte, resolver linkResolver) (fix brokenFileFi
 	}
 	fix = brokenFileFix{Original: content, Content: out}
 	for _, e := range edits {
-		fix.Rewrites = append(fix.Rewrites, brokenRewrite{Old: string(content[e.inner.Start:e.inner.End]), New: e.newInner})
+		fix.Rewrites = append(fix.Rewrites, brokenRewrite{Old: unwrapLinkText(string(content[e.inner.Start:e.inner.End])), New: e.newInner})
 		fixed = append(fixed, e.raw)
 	}
 	return fix, fixed, declined

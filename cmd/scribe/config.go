@@ -919,15 +919,23 @@ var (
 	// link, and `\n` prevents the regex from eating across a line boundary
 	// when a nearby line has an unclosed `[[` (as can happen in the index if
 	// a summary is truncated mid-wikilink).
-	wikilinkRE = regexp.MustCompile(`\[\[([^\]\n]+)\]\]`)
+	//
+	// The second alternative accepts a title hard-wrapped across one line
+	// break. It keeps that protection: neither half may contain `[`, so an
+	// unclosed `[[` cannot reach the next link, and the second line must start
+	// with title text, not a blank or a `>` blockquote marker. Pass the match
+	// through unwrapLinkText before comparing or printing it.
+	wikilinkRE = regexp.MustCompile(`\[\[([^\]\n]+|[^\[\]\n]+\n[ \t]*[^\[\]\s>][^\[\]\n]*)\]\]`)
 	// Code-span stripping is two-pass: double-backtick escapes (``...``) first,
 	// then single-backtick spans. Each pattern anchors to a single line so an
 	// unmatched backtick can't eat content across line boundaries — that was
 	// the bug where `[[references]]` in learnings.md leaked through because an
 	// earlier unmatched backtick on line 46 paired with a backtick many lines
-	// later, leaving the `[[references]]` span intact.
+	// later, leaving the `[[references]]` span intact. The one exception is a
+	// single-backtick span that contains wrapped [[wikilinks]]: it may cross
+	// the line breaks inside those links, so they still count as code.
 	codeSpanDoubleRE = regexp.MustCompile("``[^\n]*?``")
-	codeSpanRE       = regexp.MustCompile("`[^`\n]+`")
+	codeSpanRE       = regexp.MustCompile("`[^`\n]+`|`[^`\n]*(?:\\[\\[[^\\[\\]`\n]+\n[^\\[\\]`\n]+\\]\\][^`\n]*)+`")
 	codeFenceRE      = regexp.MustCompile("(?s)```[^\n]*\n.*?```")
 	titleLineRE      = regexp.MustCompile(`(?m)^title:\s*["']?(.+?)["']?\s*$`)
 )

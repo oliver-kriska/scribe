@@ -12,6 +12,14 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   most of the backlog and took slots from sessions that could be finished. The
   sync log and the run record (`remine_too_long`) say how many were left out.
 
+### Fixed
+
+- A `[[wikilink]]` whose title is hard-wrapped across one line break now counts
+  as a link. It used to be dropped, so `_backlinks.json` missed it and the weekly
+  dream could list the linked page as having no inbound links. Expect link counts
+  to rise once on the first run after upgrading. `scribe link --fix-broken` can
+  now correct such a link too, and puts the ones it corrects on one line.
+
 ## [0.7.14] — 2026-12-22
 
 Project extraction now adds to the pages a KB already has instead of writing

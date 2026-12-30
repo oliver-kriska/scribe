@@ -285,7 +285,7 @@ func harvestMentions(root string, existing []existingPerson) map[string]int {
 		// person we haven't cataloged yet. Far higher precision than
 		// running a proper-name regex against free prose.
 		for _, m := range wikilinkRE.FindAllStringSubmatch(s, -1) {
-			target := strings.TrimSpace(m[1])
+			target := strings.TrimSpace(unwrapLinkText(m[1]))
 			lc := strings.ToLower(target)
 			if known[lc] || nonPerson[lc] {
 				continue
