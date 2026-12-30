@@ -66,7 +66,7 @@ func TestLinkGraph_TitleWithCodeIsExact(t *testing.T) {
 	}
 }
 
-// A [[wikilink]] may be hard-wrapped across one line break. An unclosed [[
+// A [[wikilink]] may be hard-wrapped over two or three lines. An unclosed [[
 // must still never consume the lines after it.
 func TestExtractWikilinks_Wrapped(t *testing.T) {
 	cases := []struct {

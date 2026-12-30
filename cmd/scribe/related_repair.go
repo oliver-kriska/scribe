@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -189,14 +190,22 @@ func relatedStrings(v any) ([]string, bool) {
 	}
 }
 
-// repairRelatedValue applies repairSplitRelated to a decoded related: value.
+// repairRelatedValue joins hard-wrapped titles in a decoded related: value
+// (see unwrapLinkText), then applies repairSplitRelated.
 // A value that is not a list of strings is returned unchanged.
 func repairRelatedValue(v any, known *knownTitles) (any, []string) {
 	entries, ok := relatedStrings(v)
 	if !ok {
 		return v, nil
 	}
-	repaired, notes := repairSplitRelated(entries, known)
+	unwrapped := make([]string, len(entries))
+	for i, entry := range entries {
+		unwrapped[i] = unwrapLinkText(entry)
+	}
+	repaired, notes := repairSplitRelated(unwrapped, known)
+	if !slices.Equal(unwrapped, entries) {
+		notes = append(notes, "joined wrapped related titles")
+	}
 	if len(notes) == 0 {
 		return v, nil
 	}

@@ -934,6 +934,8 @@ var (
 	// later, leaving the `[[references]]` span intact. The one exception is a
 	// single-backtick span that contains wrapped [[wikilinks]]: it may cross
 	// the line breaks inside those links, so they still count as code.
+	// shortcut: a span that also wraps outside the link is not seen as code;
+	// widen only if real pages hit it, a stray backtick could then hide links.
 	codeSpanDoubleRE = regexp.MustCompile("``[^\n]*?``")
 	codeSpanRE       = regexp.MustCompile("`[^`\n]+`|`[^`\n]*(?:\\[\\[[^\\[\\]`\n]+(?:\n[^\\[\\]`\n]+){1,2}\\]\\][^`\n]*)+`")
 	codeFenceRE      = regexp.MustCompile("(?s)```[^\n]*\n.*?```")

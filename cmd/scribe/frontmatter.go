@@ -287,7 +287,7 @@ func deduplicateYAMLKeys(yamlStr string) string {
 // false positives from code (see codeRanges). A code span inside the link
 // text stays: [[The `foo` flag]] yields "The `foo` flag".
 // Handles piped links [[Target|Display]] by extracting just the target, and
-// titles hard-wrapped across one line break (see unwrapLinkText).
+// titles hard-wrapped over two or three lines (see unwrapLinkText).
 func extractWikilinks(content []byte) []string {
 	cleaned := stripCode(content)
 	matches := wikilinkRE.FindAllSubmatch(cleaned, -1)
