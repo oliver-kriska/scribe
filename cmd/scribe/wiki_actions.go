@@ -1659,10 +1659,11 @@ func normalizeRelatedFrontmatter(content string) string {
 	var names []string
 	if m := relatedWikiRE.FindAllStringSubmatch(region, -1); len(m) > 0 {
 		// One [[…]] is one link: a comma inside it belongs to the title
-		// ("Default Target Stack (Verified Current Versions, 2026-10-09)").
-		// Splitting it here wrote the halves back as two broken links.
+		// ("Default Target Stack (Verified Current Versions, 2026-10-09)"),
+		// and a line break is a hard-wrapped title. Splitting at either
+		// wrote the parts back as separate broken links.
 		for _, g := range m {
-			names = append(names, splitRelatedLines(g[1])...)
+			names = append(names, unwrapLinkText(g[1]))
 		}
 	} else if m := relatedBracketRE.FindAllStringSubmatch(region, -1); len(m) > 0 {
 		for _, g := range m {
@@ -1753,11 +1754,6 @@ func splitRelatedTokens(s string) []string {
 		}
 	}
 	return out
-}
-
-// splitRelatedLines splits a captured [[…]] body on line breaks only.
-func splitRelatedLines(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' })
 }
 
 // normalizeEnvelopeRelated applies normalizeRelatedFrontmatter to every

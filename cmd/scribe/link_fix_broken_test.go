@@ -177,13 +177,12 @@ func TestPlanBrokenLinkFixes_WrappedLink(t *testing.T) {
 	if len(plan.Files) != 1 {
 		t.Fatalf("planned files = %d, want 1", len(plan.Files))
 	}
-	// The first link spans two breaks, so it is not a link and stays.
 	want := head("User") +
-		"See [[go\n  modules|the\nlabel]], [[Go Modules|modules]] end.\nKeep [[Go\nModules]] and `[[go\nmodules]]`.\n"
+		"See [[Go Modules|the label]], [[Go Modules|modules]] end.\nKeep [[Go\nModules]] and `[[go\nmodules]]`.\n"
 	if got := string(plan.Files[0].Content); got != want {
 		t.Errorf("content = %q, want %q", got, want)
 	}
-	if got := plan.Files[0].Rewrites; len(got) != 1 || got[0].Old != "go modules|modules" {
+	if got := plan.Files[0].Rewrites; len(got) != 2 || got[0].Old != "go modules|the label" || got[1].Old != "go modules|modules" {
 		t.Errorf("rewrites = %+v, want Old on one line", got)
 	}
 }

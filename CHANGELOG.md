@@ -14,11 +14,13 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ### Fixed
 
-- A `[[wikilink]]` whose title is hard-wrapped across one line break now counts
-  as a link. It used to be dropped, so `_backlinks.json` missed it and the weekly
+- A `[[wikilink]]` whose title is hard-wrapped over two or three lines now
+  counts as a link. It used to be dropped, so `_backlinks.json` missed it and the weekly
   dream could list the linked page as having no inbound links. Expect link counts
   to rise once on the first run after upgrading. `scribe link --fix-broken` can
   now correct such a link too, and puts the ones it corrects on one line.
+- A wrapped title inside `related:` stays one link when scribe writes a page. It
+  used to be saved as one broken link per line.
 
 ## [0.7.14] — 2026-12-22
 
