@@ -21,6 +21,8 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
   can now correct such a link too, and puts the ones it corrects on one line.
 - A wrapped title inside `related:` stays one link when scribe writes a page. It
   used to be saved as one broken link per line.
+- A U+FFFE or U+FFFF character in a `related:` name is dropped. It used to make
+  the page's frontmatter invalid YAML.
 
 ## [0.7.14] — 2026-12-22
 

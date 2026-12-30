@@ -165,6 +165,7 @@ func FuzzNormalizeRelatedFrontmatter(f *testing.F) {
 		"---\nrelated: [[A]], [[B]]\n",
 		"---\nrelated: [[A|Display]]\n---\n",
 		"---\nrelated: [\"[[A\n  B]]\"]\n---\n",
+		"---\nrelated:\ufffe\n---",
 	}
 	for _, s := range seeds {
 		f.Add(s)

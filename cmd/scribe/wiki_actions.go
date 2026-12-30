@@ -1722,12 +1722,13 @@ func normalizeRelatedFrontmatter(content string) string {
 
 // sanitizeRelatedName makes a recovered related: name safe to embed in
 // a double-quoted YAML scalar: drops invalid UTF-8, control characters,
-// and double quotes, then re-trims. See the call site in
-// normalizeRelatedFrontmatter for the reasoning.
+// double quotes, and U+FFFE/U+FFFF (yaml.v3 rejects them too), then
+// re-trims. See the call site in normalizeRelatedFrontmatter for the
+// reasoning.
 func sanitizeRelatedName(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	s = strings.Map(func(r rune) rune {
-		if r == '"' || unicode.IsControl(r) {
+		if r == '"' || r == 0xFFFE || r == 0xFFFF || unicode.IsControl(r) {
 			return -1
 		}
 		return r
