@@ -627,6 +627,7 @@ one backend. Built-in provider names carry their endpoint + key env var:
 | `fireworks`     | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
 | `huggingface`   | `https://router.huggingface.co/v1`   | `HF_TOKEN`            |
 | `subq`          | `https://api.subq.ai/v1`             | `SUBQ_API_KEY`        |
+| `aiapi-network` | `https://api.aiapi.network/v1`       | `AIAPI_NETWORK_API_KEY` |
 | `openai-compat` | _set `llm.base_url` yourself_        | _set `llm.api_key_env`_ |
 
 **Move the whole pipeline to the cloud** (one top-level block — every op
@@ -846,7 +847,7 @@ Resolution order is **env var → this file**: the per-provider env var (or the 
 | `SCRIBE_BYPASS_BUDGET`     | Bypass `sync.daily_output_token_ceiling` and `daily_cost_ceiling_usd` for one invocation (cron-safe ceiling otherwise aborts and exits 0) |
 | `SCRIBE_DOCTOR_SKIP_OLLAMA`| Skip the Ollama `/api/tags` probe in `scribe doctor --section localmode` (offline CI)                                     |
 | `SCRIBE_GIT_TIMEOUT`       | Limit for one `git pull` or `git push` (a duration such as `15m`; default `5m`)                                           |
-| `TOGETHER_API_KEY` etc.    | Hosted-provider API key, per provider (`TOGETHER_API_KEY`, `GROQ_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`, `SUBQ_API_KEY`) |
+| `TOGETHER_API_KEY` etc.    | Hosted-provider API key, per provider (`TOGETHER_API_KEY`, `GROQ_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`, `SUBQ_API_KEY`, `AIAPI_NETWORK_API_KEY`) |
 | `SCRIBE_LLM_API_KEY`       | Generic hosted-provider key fallback when the per-provider env var (or `llm.api_key_env`) is unset                        |
 | `SCRIBE_NO_CONFIG_BACKFILL`| Stop `sync` from appending newly added default keys to a hand-curated `scribe.yaml`                                      |
 | `SCRIBE_LOG_LEVEL`         | `debug`, `warn`, or `error` (default info)                                                                                |

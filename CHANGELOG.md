@@ -4,6 +4,12 @@ All notable changes to scribe are documented here. Format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- **`provider: aiapi-network`.** AI API's OpenAI-compatible endpoint
+  (`https://api.aiapi.network/v1`, key in `AIAPI_NETWORK_API_KEY`) is a
+  built-in hosted provider.
+
 ### Changed
 
 - Re-mining leaves out a session that would need more than 10 further passes to

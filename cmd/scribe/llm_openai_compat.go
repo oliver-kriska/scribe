@@ -59,6 +59,7 @@ var hostedProviderDefaultsByName = map[string]hostedProviderDefaults{
 	"fireworks":     {baseURL: "https://api.fireworks.ai/inference/v1", keyEnv: "FIREWORKS_API_KEY"},
 	"huggingface":   {baseURL: "https://router.huggingface.co/v1", keyEnv: "HF_TOKEN"},
 	"subq":          {baseURL: "https://api.subq.ai/v1", keyEnv: "SUBQ_API_KEY"},
+	"aiapi-network": {baseURL: "https://api.aiapi.network/v1", keyEnv: "AIAPI_NETWORK_API_KEY"},
 	"openai-compat": {baseURL: "", keyEnv: ""},
 }
 
@@ -78,7 +79,7 @@ func isHostedProvider(name string) bool {
 // against an OpenAI-compatible /v1/chat/completions endpoint. Safe for
 // concurrent use (no mutable state after construction).
 type openaiCompatProvider struct {
-	providerName string // "together" | "groq" | "fireworks" | "huggingface" | "subq" | "openai-compat"
+	providerName string // "together" | "groq" | "fireworks" | "huggingface" | "subq" | "aiapi-network" | "openai-compat"
 	baseURL      string // resolved, no trailing slash, includes /v1
 	apiKey       string // resolved from env at construction; "" → Generate errors clearly
 	keyEnvName   string // env var the key should have come from (for the error message)
