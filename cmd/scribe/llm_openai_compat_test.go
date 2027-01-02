@@ -411,7 +411,7 @@ llm_api_keys:
 }
 
 func TestIsHostedProvider(t *testing.T) {
-	for _, name := range []string{"together", "groq", "fireworks", "huggingface", "subq", "openai-compat", "TOGETHER", " groq "} {
+	for _, name := range []string{"together", "groq", "fireworks", "huggingface", "subq", "aiapi-network", "openai-compat", "TOGETHER", " groq "} {
 		if !isHostedProvider(name) {
 			t.Errorf("isHostedProvider(%q) = false, want true", name)
 		}
@@ -429,6 +429,7 @@ func TestNewLLMProviderRoutesHosted(t *testing.T) {
 		"groq":          "groq/qwen3-30b-a3b",
 		"fireworks":     "fireworks/qwen3-30b-a3b",
 		"huggingface":   "huggingface/qwen3-30b-a3b",
+		"aiapi-network": "aiapi-network/qwen3-30b-a3b",
 		"openai-compat": "openai-compat/qwen3-30b-a3b",
 	}
 	for provider, want := range cases {
@@ -436,6 +437,25 @@ func TestNewLLMProviderRoutesHosted(t *testing.T) {
 		if got != want {
 			t.Errorf("newLLMProvider(%q).Name() = %q, want %q", provider, got, want)
 		}
+	}
+}
+
+func TestAIAPINetworkDefaults(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(genericAPIKeyEnv, "")
+	t.Setenv("TOGETHER_API_KEY", "together-key")
+	t.Setenv("AIAPI_NETWORK_API_KEY", "")
+	p := newOpenAICompatProvider("aiapi-network", "glm-5.3-flash", "")
+	if p.baseURL != "https://api.aiapi.network/v1" {
+		t.Errorf("baseURL = %q", p.baseURL)
+	}
+	if p.apiKey != "" {
+		t.Errorf("another provider's key was used: %q", p.apiKey)
+	}
+	t.Setenv("AIAPI_NETWORK_API_KEY", "own-key")
+	if got := newOpenAICompatProvider("aiapi-network", "glm-5.3-flash", "").apiKey; got != "own-key" {
+		t.Errorf("apiKey = %q, want own-key", got)
 	}
 }
 

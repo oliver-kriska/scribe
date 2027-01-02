@@ -171,7 +171,7 @@ llm:
 #   input). The API key is read from an ENV VAR, never from this file.
 #
 #   llm:
-#     provider: together             # together | groq | fireworks | huggingface | subq | openai-compat
+#     provider: together             # together | groq | fireworks | huggingface | subq | aiapi-network | openai-compat
 #     model: thinkingmachines/Inkling-2-Small  # a real hosted model id — NOT a Claude alias.
 #                                    # NB: confirm it's SERVERLESS — a catalog slug can be
 #                                    # dedicated-endpoint-only and 400 with model_not_available.
